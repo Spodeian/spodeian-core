@@ -11,7 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - CI checks the crates the templates use for `aarch64-apple-ios` and the simulator on a macOS runner (the iOS target was installed but never built).
 
 ### Changed
-- `UndoStack` moved from `spodeian-ui` (which requires egui) to `spodeian-persist` 0.1.3, so Leptos and other non-egui apps can use it. `spodeian_ui::UndoStack` and `spodeian_ui::undo` re-export it, so existing code keeps working (`spodeian-ui` 1.0.1).
+- `UndoStack` moved from `spodeian-ui` (which requires egui) to `spodeian-persist` 0.1.3, so Leptos and other non-egui apps can use it. `spodeian_ui::UndoStack` and `spodeian_ui::undo` re-export it, so existing code keeps working (`spodeian-ui` 1.0.1). Its semver gate warns instead of failing on `module_missing` and `struct_missing`, because cargo-semver-checks reports items re-exported from another crate as removed.
 - `docs/TEMPLATE_INTEGRATION_GUIDE.md` and the README match the current templates: two templates, `include_desktop`/`include_mobile`, `invoke_tauri_command`, tag v3.5.0.
 
 ## [3.4.0] - 2026-11-28

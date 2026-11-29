@@ -19,3 +19,10 @@ spodeian-persist = { workspace = true }
 
 [lints]
 workspace = true
+
+[package.metadata.cargo-semver-checks.lints]
+# UndoStack moved to spodeian-persist in 1.0.1 and is re-exported here, so both paths still
+# work. cargo-semver-checks reads one crate at a time and reports items re-exported from
+# another crate as removed, so these two lints only warn for this crate.
+module_missing = "warn"
+struct_missing = "warn"
