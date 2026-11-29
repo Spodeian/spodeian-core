@@ -26,7 +26,7 @@ members = [
 # Release version of the workspace as a whole: the `spodeian-core` umbrella crate
 # inherits it and each release is tagged `v<version>`. Every other crate sets its
 # own version in its manifest, bumped by semver for that crate's own changes.
-version = "3.4.0"
+version = "3.5.0"
 authors = ["Liam <spodeian@proton.me>"]
 edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"

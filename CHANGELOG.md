@@ -3,7 +3,7 @@
 All notable changes to `spodeian-core` are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
-## [Unreleased]
+## [3.5.0] - 2026-11-29
 
 ### Added
 - `spodeian-telemetry` 1.2.0: on Android, logs go to logcat (`paranoid-android`); on iOS, to the unified system log (`tracing-oslog`). Both are tagged with the app name. Before, mobile logs went to stdout, which Android discards.
