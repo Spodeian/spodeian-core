@@ -1,6 +1,6 @@
 [package]
 name = "spodeian-ui"
-version = "1.0.0"
+version = "1.0.1"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,7 @@ serde_json = { workspace = true }
 spodeian-tokens = { workspace = true }
 spodeian-telemetry = { workspace = true }
 spodeian-web-utils = { workspace = true }
+spodeian-persist = { workspace = true }
 
 [lints]
 workspace = true

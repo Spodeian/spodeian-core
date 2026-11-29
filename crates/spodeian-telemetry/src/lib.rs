@@ -356,7 +356,7 @@ pub fn init_telemetry_with_buffer(
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use tracing_subscriber::{EnvFilter, fmt, prelude::*};
+        use tracing_subscriber::{EnvFilter, prelude::*};
         let filter =
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
 
@@ -364,11 +364,18 @@ pub fn init_telemetry_with_buffer(
             buffer: buffer.clone(),
         };
 
-        let _ = tracing_subscriber::registry()
-            .with(fmt::layer())
-            .with(ring_layer)
-            .with(filter)
+        let registry = tracing_subscriber::registry().with(ring_layer).with(filter);
+
+        // Mobile apps have no console: stdout is discarded on Android and hidden on iOS,
+        // so logs go to the system log instead (logcat / os_log, tagged with `app_name`).
+        #[cfg(target_os = "android")]
+        let _ = registry.with(paranoid_android::layer(app_name)).try_init();
+        #[cfg(target_os = "ios")]
+        let _ = registry
+            .with(tracing_oslog::OsLogger::new(app_name, "default"))
             .try_init();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let _ = registry.with(tracing_subscriber::fmt::layer()).try_init();
     }
 
     #[cfg(target_arch = "wasm32")]

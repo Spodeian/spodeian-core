@@ -14,6 +14,7 @@
 - **Structured Tracing**: Native support for `tracing`, `tracing-subscriber`, and `tracing-web`.
 - **In-Memory Ring Buffer (`LogRingBuffer`)**: Zero-allocation thread-safe log sink with zero-copy visitors (`for_each_recent`) designed for 60 FPS egui diagnostic consoles.
 - **Panic Diagnostic Hooks**: Intercepts panics, captures backtraces and memory statistics, and logs structured diagnostic reports before crash.
+- **Mobile System Logs**: On Android, logs go to logcat; on iOS, to the unified system log (os_log). Both are tagged with the `app_name` passed to `init_telemetry_with_buffer` (`spodeian_app` for `init_default`).
 - **Web Console Forwarding**: On WASM, automatically directs logs to browser developer tools with color-coded severity, and captures them in the ring buffer as on desktop.
 - **Metrics Snapshot (`metrics_snapshot`)**: Uptime and event counts by level since initialisation, plus ring buffer usage, for diagnostic dashboards.
 

@@ -20,6 +20,10 @@ use tracing::{error, info, warn};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 
+pub mod undo;
+#[doc = "**Stability: Stable** — moved here from `spodeian-ui` in v0.1.3"]
+pub use undo::UndoStack;
+
 #[cfg(target_arch = "wasm32")]
 pub mod web_state;
 #[cfg(target_arch = "wasm32")]

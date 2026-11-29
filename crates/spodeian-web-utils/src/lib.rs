@@ -279,6 +279,68 @@ pub fn is_tauri_desktop() -> bool {
     }
 }
 
+/// Calls the Tauri v2 command `command` with `args_json` (a JSON object, or empty for none)
+/// and returns its result as JSON text (`"null"` when the command returns nothing).
+///
+/// # Errors
+///
+/// [`WebUtilsError::Unavailable`] outside a Tauri webview (always on native builds),
+/// [`WebUtilsError::Failed`] for invalid JSON arguments or a rejected command.
+#[doc = "**Stability: Unstable** — added in 1.2"]
+pub async fn invoke_tauri_command(command: &str, args_json: &str) -> Result<String, WebUtilsError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+
+        let unavailable = |msg: &str| WebUtilsError::Unavailable(msg.to_string());
+        let window = web_sys::window().ok_or_else(|| unavailable("no browser window"))?;
+        let internals = js_sys::Reflect::get(
+            &window,
+            &wasm_bindgen::JsValue::from_str("__TAURI_INTERNALS__"),
+        )
+        .ok()
+        .filter(|v| !v.is_undefined() && !v.is_null())
+        .ok_or_else(|| unavailable("not running inside a Tauri v2 webview"))?;
+        let invoke = js_sys::Reflect::get(&internals, &wasm_bindgen::JsValue::from_str("invoke"))
+            .ok()
+            .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+            .ok_or_else(|| unavailable("__TAURI_INTERNALS__.invoke is not callable"))?;
+
+        let args = if args_json.trim().is_empty() {
+            "{}"
+        } else {
+            args_json
+        };
+        let args = js_sys::JSON::parse(args)
+            .map_err(|_| WebUtilsError::Failed("invalid JSON arguments".to_string()))?;
+        let failed = || WebUtilsError::Failed(format!("Tauri command '{command}' failed"));
+        let promise: js_sys::Promise = invoke
+            .call2(&internals, &wasm_bindgen::JsValue::from_str(command), &args)
+            .map_err(|_| failed())?
+            .dyn_into()
+            .map_err(|_| failed())?;
+        let resolved = wasm_bindgen_futures::JsFuture::from(promise)
+            .await
+            .map_err(|_| WebUtilsError::Failed(format!("Tauri command '{command}' rejected")))?;
+
+        if resolved.is_undefined() || resolved.is_null() {
+            return Ok("null".to_string());
+        }
+        Ok(js_sys::JSON::stringify(&resolved)
+            .ok()
+            .and_then(|s| s.as_string())
+            .unwrap_or_else(|| "null".to_string()))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (command, args_json);
+        Err(WebUtilsError::Unavailable(
+            "Tauri IPC is only available in a wasm32 Tauri webview".to_string(),
+        ))
+    }
+}
+
 /// Returns `true` when executing inside a standard browser tab (excluding Tauri webviews and native hosts).
 #[doc = "**Stability: Stable** — browser target detection"]
 pub fn is_wasm_browser() -> bool {
@@ -411,6 +473,10 @@ mod tests {
         assert_eq!(RuntimeTarget::detect(), RuntimeTarget::NativeHost);
         assert_eq!(RuntimeTarget::NativeHost.label(), "Native Host");
         assert!(!is_tauri_desktop());
+        assert!(matches!(
+            pollster::block_on(invoke_tauri_command("any", "")),
+            Err(WebUtilsError::Unavailable(_))
+        ));
         assert!(!is_wasm_browser());
         assert!(has_webgpu_support());
         assert!(hardware_concurrency() >= 1);

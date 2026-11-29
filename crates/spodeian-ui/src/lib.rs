@@ -11,7 +11,8 @@ pub mod log_viewer;
 pub mod pacing;
 pub mod telemetry_modal;
 pub mod theme;
-pub mod undo;
+/// Undo/redo history; lives in `spodeian-persist` so non-egui apps can use it too.
+pub use spodeian_persist::undo;
 pub mod widgets;
 
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]

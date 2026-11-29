@@ -3,6 +3,17 @@
 All notable changes to `spodeian-core` are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [Unreleased]
+
+### Added
+- `spodeian-telemetry` 1.2.0: on Android, logs go to logcat (`paranoid-android`); on iOS, to the unified system log (`tracing-oslog`). Both are tagged with the app name. Before, mobile logs went to stdout, which Android discards.
+- `spodeian-web-utils` 1.2.0: `invoke_tauri_command(command, args_json)` calls a Tauri v2 command from a wasm webview and returns its JSON result; outside Tauri it returns `WebUtilsError::Unavailable`. The README and integration guide named it `invoke_tauri_ipc`, which never existed.
+- CI checks the crates the templates use for `aarch64-apple-ios` and the simulator on a macOS runner (the iOS target was installed but never built).
+
+### Changed
+- `UndoStack` moved from `spodeian-ui` (which requires egui) to `spodeian-persist` 0.1.3, so Leptos and other non-egui apps can use it. `spodeian_ui::UndoStack` and `spodeian_ui::undo` re-export it, so existing code keeps working (`spodeian-ui` 1.0.1).
+- `docs/TEMPLATE_INTEGRATION_GUIDE.md` and the README match the current templates: two templates, `include_desktop`/`include_mobile`, `invoke_tauri_command`, tag v3.5.0.
+
 ## [3.4.0] - 2026-11-28
 
 ### Added
