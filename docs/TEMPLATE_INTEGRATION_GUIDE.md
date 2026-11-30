@@ -1,6 +1,6 @@
 # Spodeian Template & Ecosystem Integration Guide
 
-This guide explains how **`spodeian-core`** supports all three Spodeian application templates and how developers can combine **`tauri`**, **`egui`**, **`leptos`**, **`rayon` (`spodeian-parallel`)**, **`wasm32`**, and **`wgpu` (`sml-kernel`)** cleanly inside one workspace.
+This guide explains how **`spodeian-core`** supports both Spodeian application templates (`efficient-leptos-template`, with its desktop and edge modes, and `efficient-egui-template`) and how developers can combine **`tauri`**, **`egui`**, **`leptos`**, **`rayon` (`spodeian-parallel`)**, **`wasm32`**, and **`wgpu` (`sml-kernel`)** cleanly inside one workspace.
 
 ---
 
@@ -8,9 +8,9 @@ This guide explains how **`spodeian-core`** supports all three Spodeian applicat
 
 | Template | Primary Use Case | Crates Included | Deployment Targets |
 |---|---|---|---|
-| **`efficient-leptos-template`**, edge mode (`-d include_tauri_desktop=false`) | Content sites, SEO landing pages, static dashboards, interactive calculators, zero-backend PWAs | `shared`, `app`, `web`, `ssg` | Cloudflare Pages, GitHub Pages, Netlify, AWS S3/CloudFront (Static SSR + WASM Hydration only) |
-| **`efficient-leptos-template`**, desktop mode (default) | Apps that ship **both** a pre-rendered website **and** a Tauri v2 desktop binary sharing one reactive DOM UI | `shared`, `app`, `web`, `ssg`, `desktop` | Cloudflare Pages / GitHub Pages (SSR+Hydration) **and** Windows/macOS/Linux desktop (`Tauri v2` CSR) |
-| **`efficient-egui-template`** | Custom 2D/3D viewports, CAD/audio/science workstations, high-FPS plotting, immediate-mode canvases, single-binary GUI apps | `shared`, `app`, `desktop`, `web` | Native Desktop (`winit` + `wgpu`/`glow` + `mimalloc`), Static WASM SPA (Trunk), Android/iOS scaffolds |
+| **`efficient-leptos-template`**, edge mode (`-d include_desktop=false`) | Content sites, SEO landing pages, static dashboards, interactive calculators, zero-backend PWAs | `shared`, `app`, `web`, `ssg` | Cloudflare Pages, GitHub Pages, Netlify, AWS S3/CloudFront (Static SSR + WASM Hydration only) |
+| **`efficient-leptos-template`**, desktop mode (default) | Apps that ship **both** a pre-rendered website **and** a Tauri v2 desktop binary sharing one reactive DOM UI | `shared`, `app`, `web`, `ssg`, `desktop` | Cloudflare Pages / GitHub Pages (SSR+Hydration) **and** Windows/macOS/Linux desktop plus Android/iOS (`Tauri v2` CSR; `-d include_mobile=false` drops mobile) |
+| **`efficient-egui-template`** | Custom 2D/3D viewports, CAD/audio/science workstations, high-FPS plotting, immediate-mode canvases, single-binary GUI apps | `shared`, `app`, `desktop`, `web` | Native Desktop (`winit` + `wgpu`/`glow` + `mimalloc`), Static WASM SPA (Trunk), Android/iOS (`-d include_mobile=false` drops them) |
 
 ---
 
@@ -20,15 +20,15 @@ You can depend either on individual focused micro-crates (recommended for minima
 
 ### Minimal Individual Dependencies (Used Inside Template Crates)
 ```toml
-spodeian-parallel  = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" }
-spodeian-tokens    = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" }
-spodeian-export    = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" }
-spodeian-persist   = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" }
-spodeian-cache     = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" }
-spodeian-telemetry = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" }
-spodeian-web-utils = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" }
-spodeian-leptos-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" } # Leptos templates
-spodeian-ui        = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.3.0" } # egui template
+spodeian-parallel  = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" }
+spodeian-tokens    = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" }
+spodeian-export    = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" }
+spodeian-persist   = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" }
+spodeian-cache     = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" }
+spodeian-telemetry = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" }
+spodeian-web-utils = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" }
+spodeian-leptos-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" } # Leptos templates
+spodeian-ui        = { git = "https://github.com/Spodeian/spodeian-core", tag = "v3.5.0" } # egui template
 ```
 
 ### Umbrella Presets (`crates/spodeian-core`)
@@ -57,7 +57,7 @@ pub fn harmonic_batch(inputs: &[f32]) -> Vec<f32> {
 }
 ```
 
-- **`crates/shared`** across all three templates enables `spodeian-parallel` so domain algorithms run multi-threaded inside native desktops, Tauri IPC handlers, and SSR generators while remaining 100% compatible with single-threaded `wasm32` browser targets and `--target-feature=+simd128` vectorization (configured in `.cargo/config.toml`).
+- **`crates/shared`** across both templates enables `spodeian-parallel` so domain algorithms run multi-threaded inside native desktops, Tauri IPC handlers, and SSR generators while remaining 100% compatible with single-threaded `wasm32` browser targets and `--target-feature=+simd128` vectorization (configured in `.cargo/config.toml`).
 
 ---
 
@@ -97,9 +97,14 @@ In the hybrid Leptos template, heavy local compute (file ingestion, Rayon batch 
    #[tauri::command]
    pub fn compute_harmonic_sweep_native(/* args */) -> Vec<Vec<(f32, f32)>> { /* ... */ }
    ```
-2. Detect the host at runtime and invoke safely from `crates/app` using `spodeian_web_utils::is_tauri_desktop()` and `spodeian_web_utils::invoke_tauri_ipc(command, args_json)`:
+2. Detect the host at runtime and invoke safely from `crates/app` using `spodeian_web_utils::is_tauri_desktop()` and `spodeian_web_utils::invoke_tauri_command(command, args_json).await` (JSON in, JSON text out):
    - Inside Tauri desktop builds (`window.__TAURI_INTERNALS__` present), calls run natively via Rust.
    - When the same UI runs on the serverless web edge, `is_tauri_desktop()` returns `false` and execution cleanly stays in-browser via `shared` + WASM.
+
+## 5a. Shared State Helpers
+
+- `spodeian_persist::UndoStack` is the bounded undo/redo history for any UI framework (`spodeian_ui::UndoStack` re-exports it for egui apps).
+- `spodeian_telemetry::init_default()` logs to stdout on desktop, the browser console on the web, logcat on Android and the unified system log (os_log) on iOS.
 
 ---
 

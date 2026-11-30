@@ -69,6 +69,29 @@ jobs:
           fi
           cargo ndk -t arm64-v8a check --workspace
 
+  ios:
+    name: iOS Check (template crates)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          components: clippy
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      # The crates the templates build for iOS. The ML crates are left out: they target
+      # servers and desktops, and candle's C dependencies do not build for iOS.
+      - name: Clippy for iOS device and simulator
+        run: |
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo clippy --target "$target" --all-targets -p spodeian-cache -p spodeian-export               -p spodeian-leptos-ui -p spodeian-parallel -p spodeian-persist -p spodeian-telemetry               -p spodeian-tokens -p spodeian-ui -p spodeian-web-utils -- -D warnings
+          done
+
   licenses:
     name: Dependency Licenses
     runs-on: ubuntu-latest
