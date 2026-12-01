@@ -6,7 +6,10 @@
 //! is idle, conserving battery and reducing GPU/CPU power consumption.
 
 use egui::Context;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// std::time::Instant::now() panics on wasm32-unknown-unknown; web-time reads
+// performance.now() there and is std::time::Instant everywhere else.
+use web_time::Instant;
 
 /// Reactive repaint manager that paces UI redraws based on user interactions and animations.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]

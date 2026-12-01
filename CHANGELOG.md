@@ -3,6 +3,11 @@
 All notable changes to `spodeian-core` are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Semantic Versioning.
 
+## [3.5.1] - 2026-12-01
+
+### Fixed
+- `spodeian-ui` 1.0.2: `ReactiveFramePacer::new` (and `Default`) panicked in browsers with "time not implemented on this platform", because `std::time::Instant::now()` is unsupported on `wasm32-unknown-unknown`. Any egui web app that created a pacer crashed on startup. It now uses `web_time::Instant` (`performance.now()` in browsers, `std::time::Instant` elsewhere). Found by the egui template's new end-to-end tests.
+
 ## [3.5.0] - 2026-11-29
 
 ### Added

@@ -1,3 +1,6 @@
+// Native only: these tests sleep a thread, which browsers cannot do.
+#![cfg(not(target_arch = "wasm32"))]
+
 use egui::Context;
 use spodeian_ui::{ScreenConstraints, ThemeMode, apply_theme};
 

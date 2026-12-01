@@ -26,7 +26,7 @@ members = [
 # Release version of the workspace as a whole: the `spodeian-core` umbrella crate
 # inherits it and each release is tagged `v<version>`. Every other crate sets its
 # own version in its manifest, bumped by semver for that crate's own changes.
-version = "3.5.0"
+version = "3.5.1"
 authors = ["Liam <spodeian@proton.me>"]
 edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -94,6 +94,7 @@ console_error_panic_hook = "0.1.7"
 
 # UI
 egui = { version = "0.36", default-features = false, features = ["default_fonts"] }
+web-time = "1.1"
 
 # WASM Web Bindings
 wasm-bindgen = "0.2"

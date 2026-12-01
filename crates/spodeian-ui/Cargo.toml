@@ -1,6 +1,6 @@
 [package]
 name = "spodeian-ui"
-version = "1.0.1"
+version = "1.0.2"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,6 +16,7 @@ spodeian-tokens = { workspace = true }
 spodeian-telemetry = { workspace = true }
 spodeian-web-utils = { workspace = true }
 spodeian-persist = { workspace = true }
+web-time = { workspace = true }
 
 [lints]
 workspace = true
@@ -26,3 +27,6 @@ workspace = true
 # another crate as removed, so these two lints only warn for this crate.
 module_missing = "warn"
 struct_missing = "warn"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }
