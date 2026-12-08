@@ -4,8 +4,8 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 RUSTC_WRAPPER=""
 
 step "fmt" cargo fmt --all -- --check
 step "clippy" cargo clippy --workspace --all-targets -- -D warnings
-step "tests" cargo nextest run --workspace --all-targets --exclude sml-py-bridge --profile ci
-step "wasm32 check" cargo check --workspace --exclude sml-py-bridge --target wasm32-unknown-unknown
+step "tests" cargo nextest run --workspace --all-targets --profile ci
+step "wasm32 check" cargo check --workspace --target wasm32-unknown-unknown
 
 if [ -n "${CHROMEDRIVER:-}" ]; then
   step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
@@ -35,7 +35,7 @@ else
   skip "ios clippy" "needs macOS"
 fi
 
-step "licences and advisories" cargo deny --all-features check licenses advisories
+step "licences and advisories" cargo deny --all-features check licenses advisories bans
 
 if command -v cargo-semver-checks >/dev/null; then
   semver() {
@@ -48,10 +48,4 @@ if command -v cargo-semver-checks >/dev/null; then
   step "semver" semver
 else
   missing "semver" cargo-semver-checks
-fi
-
-if command -v uv >/dev/null; then
-  step "python" bash -c 'cd python && uv sync --all-groups && uv run python scripts/build_bridge.py && uv run pytest'
-else
-  missing "python" uv
 fi

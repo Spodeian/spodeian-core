@@ -36,11 +36,10 @@ jobs:
         uses: taiki-e/install-action@nextest
 
       - name: Run Test Suite with Nextest
-        run: cargo nextest run --workspace --all-targets --exclude sml-py-bridge --profile ci
+        run: cargo nextest run --workspace --all-targets --profile ci
 
       - name: Check WebAssembly Compilation
-        # sml-py-bridge links CPython through PyO3 and cannot target wasm32.
-        run: cargo check --workspace --exclude sml-py-bridge --target wasm32-unknown-unknown
+        run: cargo check --workspace --target wasm32-unknown-unknown
 
       - name: Install wasm-bindgen Test Runner (version from Cargo.lock)
         run: |
@@ -57,8 +56,6 @@ jobs:
           export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
           cargo test --target wasm32-unknown-unknown --lib --tests -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui
 
-      # tokenizers (via candle) builds oniguruma from C, so the Android check
-      # needs the NDK's clang; cargo-ndk points cc-rs at it.
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
         with:
@@ -86,8 +83,6 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
 
-      # The crates the templates build for iOS. The ML crates are left out: they target
-      # servers and desktops, and candle's C dependencies do not build for iOS.
       - name: Clippy for iOS device and simulator
         run: |
           for target in aarch64-apple-ios aarch64-apple-ios-sim; do
@@ -108,8 +103,8 @@ jobs:
         with:
           tool: cargo-deny
 
-      - name: Check dependency licenses
-        run: cargo deny --all-features check licenses advisories
+      - name: Check dependency licenses, advisories and bans
+        run: cargo deny --all-features check licenses advisories bans
 
   semver-checks:
     name: Semver Stability Gate
@@ -137,37 +132,3 @@ jobs:
             cargo semver-checks check-release -p "$crate" --baseline-rev origin/main || status=1
           done
           exit $status
-
-  python:
-    name: Python (uv + pytest)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: python
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
-        with:
-          enable-cache: true
-          cache-dependency-glob: python/uv.lock
-
-      - name: Set up Python
-        run: uv python install
-
-      - name: Install dependencies
-        run: uv sync --all-groups
-
-      - name: Install Rust Toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
-
-      # The tests import the compiled spodeian_py_bridge (crates/sml-py-bridge).
-      - name: Build the Rust bridge
-        run: uv run python scripts/build_bridge.py
-
-      - name: Run Test Suite
-        run: uv run pytest
