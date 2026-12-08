@@ -3,74 +3,104 @@
 //! **Stability: Stable** — semver-guaranteed since v1.0
 
 use egui::{Color32, Context, Stroke, Visuals};
-pub use spodeian_tokens::ThemeMode;
+pub use spodeian_tokens::{ThemeMode, ThemePalette};
+
+fn rgba([r, g, b, a]: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
+/// Builds `egui::Visuals` from a [`ThemePalette`] via [`ThemePalette::to_egui_rgba`].
+pub fn visuals_from_palette(mode: ThemeMode, palette: &ThemePalette) -> Visuals {
+    let p = palette.to_egui_rgba();
+    let mut visuals = if mode.is_dark() {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
+
+    let bg = rgba(p.background);
+    let surface = rgba(p.surface);
+    let border = rgba(p.border);
+    let text_primary = rgba(p.text_primary);
+    let text_secondary = rgba(p.text_secondary);
+    let accent = rgba(p.accent);
+    let error = rgba(p.error);
+
+    let fg_width = if mode.is_high_contrast() { 1.5 } else { 1.0 };
+    let border_width = if mode.is_high_contrast() { 2.0 } else { 1.0 };
+
+    visuals.panel_fill = bg;
+    visuals.window_fill = surface;
+    visuals.faint_bg_color = surface;
+    visuals.extreme_bg_color = bg;
+
+    visuals.widgets.noninteractive.bg_fill = surface;
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(fg_width, text_primary);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(border_width, border);
+
+    visuals.widgets.inactive.bg_fill = surface;
+    visuals.widgets.inactive.fg_stroke = Stroke::new(fg_width, text_secondary);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(border_width, border);
+
+    visuals.widgets.hovered.bg_fill = surface;
+    visuals.widgets.hovered.fg_stroke = Stroke::new(fg_width.max(1.5), accent);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(border_width, accent);
+
+    visuals.widgets.active.bg_fill = surface;
+    visuals.widgets.active.fg_stroke = Stroke::new(fg_width.max(1.5), text_primary);
+    visuals.widgets.active.bg_stroke = Stroke::new(border_width, accent);
+
+    visuals.selection.stroke = Stroke::new(border_width, accent);
+    visuals.hyperlink_color = accent;
+    visuals.error_fg_color = error;
+
+    visuals
+}
+
+/// Applies an explicit [`ThemePalette`] to an egui [`Context`].
+pub fn apply_palette(ctx: &Context, mode: ThemeMode, palette: &ThemePalette) {
+    ctx.set_visuals(visuals_from_palette(mode, palette));
+}
 
 /// Applies the selected ThemeMode to an egui Context.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 pub fn apply_theme(ctx: &Context, mode: ThemeMode) {
-    let visuals = match mode {
-        ThemeMode::Light => {
-            let mut light = Visuals::light();
+    apply_palette(ctx, mode, &ThemePalette::for_mode(mode));
+}
 
-            // Soothing neutral/warm light backgrounds
-            light.panel_fill = Color32::from_rgb(245, 244, 241);
-            light.window_fill = Color32::from_rgb(252, 250, 246);
-            light.extreme_bg_color = Color32::from_rgb(238, 236, 231);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-            // Soft charcoal for high-contrast, comfortable reading
-            light.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(45, 44, 42);
-            light.widgets.inactive.fg_stroke.color = Color32::from_rgb(55, 54, 52);
-            light.widgets.hovered.fg_stroke.color = Color32::from_rgb(20, 20, 18);
-            light.widgets.active.fg_stroke.color = Color32::from_rgb(0, 0, 0);
+    #[test]
+    fn visuals_match_palette_for_all_modes() {
+        for mode in [
+            ThemeMode::Dark,
+            ThemeMode::Light,
+            ThemeMode::HighContrastDark,
+            ThemeMode::HighContrastLight,
+        ] {
+            let palette = ThemePalette::for_mode(mode);
+            let p = palette.to_egui_rgba();
+            let visuals = visuals_from_palette(mode, &palette);
 
-            // Muted border strokes
-            light.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(222, 220, 215);
-            light.widgets.inactive.bg_stroke.color = Color32::from_rgb(212, 210, 205);
-
-            // Buttons background
-            light.widgets.inactive.bg_fill = Color32::from_rgb(252, 251, 248);
-            light.widgets.hovered.bg_fill = Color32::from_rgb(236, 234, 229);
-            light.widgets.active.bg_fill = Color32::from_rgb(220, 218, 212);
-
-            light
+            assert_eq!(visuals.dark_mode, mode.is_dark());
+            assert_eq!(visuals.panel_fill, rgba(p.background));
+            assert_eq!(visuals.window_fill, rgba(p.surface));
+            assert_eq!(
+                visuals.widgets.noninteractive.fg_stroke.color,
+                rgba(p.text_primary)
+            );
+            assert_eq!(
+                visuals.widgets.inactive.fg_stroke.color,
+                rgba(p.text_secondary)
+            );
+            assert_eq!(
+                visuals.widgets.noninteractive.bg_stroke.color,
+                rgba(p.border)
+            );
+            assert_eq!(visuals.hyperlink_color, rgba(p.accent));
+            assert_eq!(visuals.error_fg_color, rgba(p.error));
         }
-        ThemeMode::Dark => Visuals::dark(),
-        ThemeMode::HighContrastDark => {
-            let mut hc = Visuals::dark();
-            hc.panel_fill = Color32::BLACK;
-            hc.window_fill = Color32::BLACK;
-            hc.extreme_bg_color = Color32::from_rgb(10, 10, 10);
-            hc.widgets.noninteractive.fg_stroke = Stroke::new(1.5, Color32::WHITE);
-            hc.widgets.inactive.fg_stroke = Stroke::new(1.5, Color32::WHITE);
-            hc.widgets.hovered.fg_stroke = Stroke::new(2.0, Color32::from_rgb(255, 255, 0));
-            hc.widgets.active.fg_stroke = Stroke::new(2.0, Color32::from_rgb(255, 255, 0));
-            hc.widgets.noninteractive.bg_stroke = Stroke::new(2.0, Color32::WHITE);
-            hc.widgets.inactive.bg_stroke = Stroke::new(2.0, Color32::WHITE);
-            hc.widgets.hovered.bg_stroke = Stroke::new(2.5, Color32::from_rgb(255, 255, 0));
-            hc.widgets.active.bg_stroke = Stroke::new(2.5, Color32::from_rgb(255, 255, 0));
-            hc.widgets.inactive.bg_fill = Color32::BLACK;
-            hc.widgets.hovered.bg_fill = Color32::from_rgb(30, 30, 0);
-            hc.widgets.active.bg_fill = Color32::from_rgb(50, 50, 0);
-            hc
-        }
-        ThemeMode::HighContrastLight => {
-            let mut hc = Visuals::light();
-            hc.panel_fill = Color32::WHITE;
-            hc.window_fill = Color32::WHITE;
-            hc.extreme_bg_color = Color32::WHITE;
-            hc.widgets.noninteractive.fg_stroke = Stroke::new(1.5, Color32::BLACK);
-            hc.widgets.inactive.fg_stroke = Stroke::new(1.5, Color32::BLACK);
-            hc.widgets.hovered.fg_stroke = Stroke::new(2.0, Color32::from_rgb(0, 0, 180));
-            hc.widgets.active.fg_stroke = Stroke::new(2.0, Color32::from_rgb(0, 0, 220));
-            hc.widgets.noninteractive.bg_stroke = Stroke::new(2.0, Color32::BLACK);
-            hc.widgets.inactive.bg_stroke = Stroke::new(2.0, Color32::BLACK);
-            hc.widgets.hovered.bg_stroke = Stroke::new(2.5, Color32::from_rgb(0, 0, 180));
-            hc.widgets.active.bg_stroke = Stroke::new(2.5, Color32::from_rgb(0, 0, 220));
-            hc.widgets.inactive.bg_fill = Color32::WHITE;
-            hc.widgets.hovered.bg_fill = Color32::from_rgb(230, 235, 255);
-            hc.widgets.active.bg_fill = Color32::from_rgb(210, 220, 255);
-            hc
-        }
-    };
-    ctx.set_visuals(visuals);
+    }
 }
