@@ -1,0 +1,21 @@
+{
+  "config": {
+    "theme": "Dark"
+  },
+  "collection": {
+    "items": [
+      {
+        "id": 1,
+        "title": "Monsoon Canopy Preset",
+        "description": "Balanced spatial rainscape",
+        "priority": "High",
+        "completed": false
+      }
+    ],
+    "next_id": 2
+  },
+  "rain": {
+    "precipitation_mm_h": 18.5,
+    "active_profile": "Balanced Adaptive (Default)"
+  }
+}

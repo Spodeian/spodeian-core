@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "timestamp": 1764806400.0,
+  "payload": {
+    "config": {
+      "theme": "HighContrastDark",
+      "dyslexia_friendly": true
+    },
+    "questionnaire": {
+      "questions": [
+        {
+          "id": 1,
+          "label": "N1",
+          "text": "Worry about things.",
+          "response": "Agree"
+        },
+        {
+          "id": 2,
+          "label": "E1",
+          "text": "Make friends easily.",
+          "response": null
+        }
+      ],
+      "pending_queue": [1],
+      "current_focus_idx": 1,
+      "show_results": false,
+      "show_detailed_stats": false
+    },
+    "profile_history": [
+      {
+        "id": "snap-1-baseline",
+        "label": "v1.6.2 baseline",
+        "timestamp_label": "2026-11-28",
+        "answered_questions": 221,
+        "total_questions": 221,
+        "admin_mode": "Full221",
+        "url_code": "TGA1-TEST"
+      }
+    ]
+  }
+}
