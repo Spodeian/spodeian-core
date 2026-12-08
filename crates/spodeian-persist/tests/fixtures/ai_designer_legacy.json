@@ -1,0 +1,13 @@
+{
+  "theme": "Light",
+  "active_page": "Designer",
+  "saved_spec": {
+    "name": "tiny-decoder-v1",
+    "layers": 6
+  },
+  "canvas_mode": "NodeGraph",
+  "bottom_dock_tab": "Advisor",
+  "left_panel_visible": true,
+  "right_panel_visible": true,
+  "bottom_dock_visible": false
+}
