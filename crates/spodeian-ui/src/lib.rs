@@ -30,7 +30,7 @@ pub use pacing::ReactiveFramePacer;
 #[doc = "**Stability: Experimental** — introduced in v3.0.0"]
 pub use telemetry_modal::{render_kpi_card, render_telemetry_dashboard_modal};
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-pub use theme::{ThemeMode, apply_theme};
+pub use theme::{ThemeMode, apply_palette, apply_theme, visuals_from_palette};
 #[doc = "**Stability: Experimental** — introduced in v3.0.0"]
 pub use undo::UndoStack;
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
