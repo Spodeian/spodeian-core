@@ -26,6 +26,8 @@
 //! assert_eq!(SITE.pages[0].nav_label, "Home");
 //! ```
 
+use spodeian_tokens::ThemeMode;
+
 /// A whole site or app.
 ///
 /// **Stability: Experimental** · **Contexts: const | build | browser | worker | native**
@@ -55,6 +57,8 @@ pub struct SiteManifest {
     pub guard: GuardRules,
     /// Decides the browser storage tiers.
     pub kind: SiteKind,
+    /// Used only when the visitor and system give no theme answer.
+    pub default_theme: ThemeMode,
 }
 
 impl SiteManifest {
@@ -72,6 +76,7 @@ impl SiteManifest {
         ecosystem: None,
         guard: GuardRules::NONE,
         kind: SiteKind::Brochure,
+        default_theme: ThemeMode::Light,
     };
 }
 

@@ -15,7 +15,7 @@ workspace = true
 # The build pipeline, for a project's `xtask`. Never enable it in browser or Worker crates.
 build = ["dep:serde", "dep:serde_json", "dep:spodeian-web-utils"]
 # Browser APIs and runtime.
-web = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
+web = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 # Cloudflare Worker runtime and API server.
 server = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
 
@@ -30,6 +30,10 @@ spodeian-web-utils = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["CssStyleDeclaration", "CustomEvent", "CustomEventInit", "MediaQueryList"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = ["rt", "time"] }
