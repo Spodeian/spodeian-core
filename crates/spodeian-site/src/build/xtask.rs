@@ -1,0 +1,514 @@
+//! The shared `xtask` CLI front end (§11.1): `check`, `css`, `prerender`, `finalise`,
+//! `build`, `ci`, and `new-page`.
+//!
+//! Each project's `xtask` parses its CLI into [`Command`] and calls [`run`] or [`run_with`]
+//! against its [`SiteManifest`].
+//!
+//! **Stability: Experimental**
+//!
+//! **Contexts: build**
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::finalise::{self, FinaliseOptions};
+use super::pipeline::{self, Client, Error, Project, build_id, metadata, step};
+use crate::manifest::{Env, PageDef, SiteManifest};
+
+/// Settings passed by a project's `xtask` binary to [`run`] / [`run_with`].
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone)]
+pub struct XtaskConfig<'a> {
+    /// Workspace root containing `Cargo.toml`.
+    pub root: &'a Path,
+    /// Site manifest.
+    pub site: &'a SiteManifest,
+    /// Wording kept outside the manifest, as `(const id, text)`.
+    pub content: &'a [(&'a str, &'a str)],
+    /// Destination path for `xtask css` when `--out` is omitted (defaults to `style/_kit.scss`).
+    pub css_path: PathBuf,
+}
+
+impl<'a> XtaskConfig<'a> {
+    /// Builds default `xtask` settings for `root`, `site`, and `content`.
+    ///
+    /// **Stability: Experimental** · **Contexts: build**
+    #[must_use]
+    pub fn new(root: &'a Path, site: &'a SiteManifest, content: &'a [(&'a str, &'a str)]) -> Self {
+        Self {
+            root,
+            site,
+            content,
+            css_path: root.join("style/_kit.scss"),
+        }
+    }
+
+    fn project(&self, env: Env) -> Project<'_> {
+        Project {
+            root: self.root,
+            site: self.site,
+            content: self.content,
+            env,
+        }
+    }
+}
+
+/// Parsed `xtask` subcommand (§11.1).
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Stages 1–4 into `dist/`.
+    Build {
+        /// Target environment (`SITE_ENV`).
+        env: Env,
+    },
+    /// Content checks, manifest validation, fmt, and mode clippy.
+    Check {
+        /// Target environment.
+        env: Env,
+    },
+    /// Local CI: `check`, `cargo test --workspace`, and `build`, recording pass/fail per commit.
+    Ci {
+        /// Target environment.
+        env: Env,
+        /// Also serve `dist/` and run Playwright e2e (lands in P3k).
+        e2e: bool,
+    },
+    /// Renders every `Render::Build` page into `public/`.
+    Prerender {
+        /// Output directory (defaults to `<root>/dist/public`).
+        out: Option<PathBuf>,
+    },
+    /// Stage 4: service worker, sitemap, robots, `_headers`, app manifest, and artifact scans.
+    Finalise {
+        /// Target environment.
+        env: Env,
+        /// Treat output as a client-side SPA shell.
+        spa: bool,
+        /// Embedded egui surface (disables SW precaching).
+        embedded: bool,
+        /// Output directory (defaults to `<root>/dist/public`).
+        out: Option<PathBuf>,
+    },
+    /// Regenerates `_kit.scss` from design tokens and `SITE.brand.accent`.
+    Css {
+        /// Output file path (defaults to `XtaskConfig::css_path`).
+        out: Option<PathBuf>,
+    },
+    /// Scaffolds `pages/<id>.rs`, `pages/<id>.scss`, and prints the `PageDef` snippet.
+    NewPage {
+        /// Kebab-case page id (`[a-z0-9-]`).
+        id: String,
+        /// Human-readable page title.
+        title: String,
+    },
+}
+
+fn parse_env(value: &str) -> Result<Env, Error> {
+    match value {
+        "dev" => Ok(Env::Dev),
+        "preview" => Ok(Env::Preview),
+        "production" | "prod" => Ok(Env::Production),
+        other => Err(Error(format!(
+            "unknown --env '{other}' (expected dev, preview, or production)"
+        ))),
+    }
+}
+
+fn next_flag_value<'a>(
+    flag: &str,
+    iter: &mut impl Iterator<Item = &'a str>,
+) -> Result<String, Error> {
+    iter.next()
+        .map(str::to_owned)
+        .ok_or_else(|| Error(format!("{flag} expects a value")))
+}
+
+/// Parses `xtask` CLI arguments (without `argv[0]`).
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// Returns an error if the subcommand is missing/unknown, required positional arguments are
+/// omitted, or an unknown flag is passed.
+pub fn parse_args<I, S>(args: I) -> Result<Command, Error>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let collected: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
+    let mut iter = collected.iter().map(String::as_str);
+    let Some(sub) = iter.next() else {
+        return Err(Error(
+            "expected subcommand: build | check | ci | prerender | finalise | css | new-page"
+                .to_string(),
+        ));
+    };
+
+    match sub {
+        "build" => {
+            let mut env = Env::Preview;
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
+                    other => return Err(Error(format!("unexpected argument for build: {other}"))),
+                }
+            }
+            Ok(Command::Build { env })
+        }
+        "check" => {
+            let mut env = Env::Preview;
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
+                    other => return Err(Error(format!("unexpected argument for check: {other}"))),
+                }
+            }
+            Ok(Command::Check { env })
+        }
+        "ci" => {
+            let mut env = Env::Preview;
+            let mut e2e = false;
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
+                    "--e2e" => e2e = true,
+                    other => return Err(Error(format!("unexpected argument for ci: {other}"))),
+                }
+            }
+            Ok(Command::Ci { env, e2e })
+        }
+        "prerender" => {
+            let mut out = None;
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--out" => out = Some(PathBuf::from(next_flag_value("--out", &mut iter)?)),
+                    other => {
+                        return Err(Error(format!("unexpected argument for prerender: {other}")));
+                    }
+                }
+            }
+            Ok(Command::Prerender { out })
+        }
+        "finalise" => {
+            let mut env = Env::Preview;
+            let mut spa = false;
+            let mut embedded = false;
+            let mut out = None;
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
+                    "--spa" => spa = true,
+                    "--embedded" => embedded = true,
+                    "--out" => out = Some(PathBuf::from(next_flag_value("--out", &mut iter)?)),
+                    other => {
+                        return Err(Error(format!("unexpected argument for finalise: {other}")));
+                    }
+                }
+            }
+            Ok(Command::Finalise {
+                env,
+                spa,
+                embedded,
+                out,
+            })
+        }
+        "css" => {
+            let mut out = None;
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--out" => out = Some(PathBuf::from(next_flag_value("--out", &mut iter)?)),
+                    other => return Err(Error(format!("unexpected argument for css: {other}"))),
+                }
+            }
+            Ok(Command::Css { out })
+        }
+        "new-page" => {
+            let id = next_flag_value("new-page <id>", &mut iter)?;
+            let title = next_flag_value("new-page <title>", &mut iter)?;
+            if let Some(extra) = iter.next() {
+                return Err(Error(format!("unexpected argument for new-page: {extra}")));
+            }
+            Ok(Command::NewPage { id, title })
+        }
+        other => Err(Error(format!("unknown subcommand: {other}"))),
+    }
+}
+
+/// Generates `_kit.scss` from `spodeian-tokens` and optional `site.brand.accent`.
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[must_use]
+pub fn emit_kit_scss(site: &SiteManifest) -> String {
+    let mut out = String::from(
+        "// Generated by `xtask css` from spodeian-tokens + SiteManifest; do not hand-edit.\n\n",
+    );
+    out.push_str(&spodeian_tokens::theme_stylesheet("sk-"));
+    out.push('\n');
+    out.push_str(&spodeian_tokens::MotionPreference::system_preference_css(
+        "sk-",
+    ));
+    if !site.brand.accent.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n:root {{\n  --sk-brand-accent: {};\n}}",
+            site.brand.accent
+        );
+    }
+    out
+}
+
+fn validate_page_id(id: &str) -> Result<(), Error> {
+    let valid = !id.is_empty()
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if valid {
+        Ok(())
+    } else {
+        Err(Error(format!(
+            "page id '{id}' must use lowercase ASCII letters, digits, or internal hyphens"
+        )))
+    }
+}
+
+fn record_ci(root: &Path, result: &Result<(), Error>) -> Result<PathBuf, Error> {
+    let sha = build_id(root);
+    let stamp = root.join("target/ci").join(&sha);
+    if let Some(parent) = stamp.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let body = match result {
+        Ok(()) => format!("pass {sha}\n"),
+        Err(err) => format!("fail {sha}: {err}\n"),
+    };
+    fs::write(&stamp, body)?;
+    Ok(stamp)
+}
+
+fn scaffold_page(root: &Path, id: &str, title: &str) -> Result<String, Error> {
+    validate_page_id(id)?;
+    let module_ident = id.replace('-', "_");
+    let fn_name = format!("{module_ident}_page");
+    let rs_path = root.join("crates/app/src/pages").join(format!("{id}.rs"));
+    let scss_path = root.join("crates/app/src/pages").join(format!("{id}.scss"));
+    for existing in [&rs_path, &scss_path] {
+        if existing.exists() {
+            return Err(Error(format!(
+                "refusing to overwrite existing file {}",
+                existing.display()
+            )));
+        }
+    }
+    for path in [&rs_path, &scss_path] {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let rs = format!(
+        "use leptos::prelude::*;\n\n#[component]\npub fn {fn_name}() -> impl IntoView {{\n    view! {{\n        <section class=\"page-{id}\">\n            <h1>{title}</h1>\n        </section>\n    }}\n}}\n"
+    );
+    let scss = format!(".page-{id} {{\n  display: block;\n}}\n");
+    fs::write(&rs_path, rs)?;
+    fs::write(&scss_path, scss)?;
+    Ok(format!(
+        "created {} and {}; add page(\"{id}\", \"/{id}\", \"{title}\", \"TODO: page summary\") to SITE.pages",
+        rs_path.display(),
+        scss_path.display()
+    ))
+}
+
+/// Runs an `xtask` [`Command`] with a custom page renderer for `Render::Build` pages.
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// Returns an error if the underlying pipeline stage, workspace command, or file write fails.
+pub fn run_with<F>(
+    config: &XtaskConfig<'_>,
+    cmd: Command,
+    mut render_page: F,
+) -> Result<String, Error>
+where
+    F: FnMut(&PageDef) -> Result<String, Error>,
+{
+    match cmd {
+        Command::Build { env } => {
+            let report = pipeline::build_with(&config.project(env), render_page)?;
+            Ok(format!(
+                "built {} page(s) into {}/dist ({}, api={})",
+                report.pages.len(),
+                config.root.display(),
+                report.env,
+                report.api_mode
+            ))
+        }
+        Command::Check { env } => {
+            let findings = pipeline::check(&config.project(env))?;
+            Ok(format!("check passed ({} warning(s))", findings.len()))
+        }
+        Command::Ci { env, e2e } => {
+            if e2e {
+                // shortcut: e2e `serve` + Playwright orchestration lands in P3k, upgrade in P3k
+                return Err(Error(
+                    "ci --e2e requires xtask serve, which lands in P3k".to_string(),
+                ));
+            }
+            let project = config.project(env);
+            let outcome: Result<(), Error> = (|| {
+                pipeline::check(&project)?;
+                pipeline::run(
+                    &project,
+                    &[step("cargo", config.root, ["test", "--workspace"])],
+                )?;
+                pipeline::build_with(&project, render_page)?;
+                Ok(())
+            })();
+            let stamp = record_ci(config.root, &outcome)?;
+            outcome?;
+            Ok(format!("ci passed (recorded at {})", stamp.display()))
+        }
+        Command::Prerender { out } => {
+            let public = out.unwrap_or_else(|| config.root.join("dist/public"));
+            let written = finalise::prerender(&public, config.site, &mut render_page)?;
+            Ok(format!(
+                "prerendered {} file(s) into {}",
+                written.len(),
+                public.display()
+            ))
+        }
+        Command::Finalise {
+            env,
+            spa,
+            embedded,
+            out,
+        } => {
+            let public = out.unwrap_or_else(|| config.root.join("dist/public"));
+            let (shape, _) = metadata(config.root)?;
+            let client = if spa { Client::Csr } else { shape.client };
+            let options = FinaliseOptions {
+                env,
+                client,
+                pwa: shape.pwa && !embedded,
+                build_id: build_id(config.root),
+            };
+            let output = finalise::finalise(&public, config.site, &options)?;
+            Ok(format!(
+                "finalised {} ({} warning(s))",
+                public.display(),
+                output.findings.len()
+            ))
+        }
+        Command::Css { out } => {
+            let path = out.unwrap_or_else(|| config.css_path.clone());
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let css = emit_kit_scss(config.site);
+            let bytes = css.len();
+            fs::write(&path, css)?;
+            Ok(format!("wrote {bytes} bytes to {}", path.display()))
+        }
+        Command::NewPage { id, title } => scaffold_page(config.root, &id, &title),
+    }
+}
+
+/// Runs an `xtask` [`Command`] using [`finalise::default_page_html`] for `Render::Build` pages.
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// As [`run_with`].
+pub fn run(config: &XtaskConfig<'_>, cmd: Command) -> Result<String, Error> {
+    run_with(config, cmd, |page| {
+        Ok(finalise::default_page_html(config.site, page))
+    })
+}
+
+/// Parses `std::env::args().skip(1)` and runs the matching `xtask` command with `render_page`.
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// Returns an error if CLI parsing or execution fails.
+pub fn main_with<F>(config: &XtaskConfig<'_>, render_page: F) -> Result<String, Error>
+where
+    F: FnMut(&PageDef) -> Result<String, Error>,
+{
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = parse_args(args)?;
+    run_with(config, cmd, render_page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::Brand;
+
+    #[test]
+    fn parse_args_covers_every_subcommand_and_rejects_bad_input() {
+        assert_eq!(
+            parse_args(["build", "--env", "production"]).unwrap(),
+            Command::Build {
+                env: Env::Production
+            }
+        );
+        assert_eq!(
+            parse_args(["check"]).unwrap(),
+            Command::Check { env: Env::Preview }
+        );
+        assert_eq!(
+            parse_args(["ci", "--e2e", "--env", "dev"]).unwrap(),
+            Command::Ci {
+                env: Env::Dev,
+                e2e: true
+            }
+        );
+        assert_eq!(
+            parse_args(["prerender", "--out", "out/pub"]).unwrap(),
+            Command::Prerender {
+                out: Some(PathBuf::from("out/pub"))
+            }
+        );
+        assert_eq!(
+            parse_args(["finalise", "--spa", "--embedded"]).unwrap(),
+            Command::Finalise {
+                env: Env::Preview,
+                spa: true,
+                embedded: true,
+                out: None
+            }
+        );
+        assert_eq!(parse_args(["css"]).unwrap(), Command::Css { out: None });
+        assert_eq!(
+            parse_args(["new-page", "pricing", "Pricing"]).unwrap(),
+            Command::NewPage {
+                id: "pricing".to_string(),
+                title: "Pricing".to_string()
+            }
+        );
+        for bad in [&[][..], &["unknown"][..], &["build", "--nope"][..]] {
+            assert!(parse_args(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn emit_kit_scss_includes_tokens_motion_and_accent() {
+        let site = SiteManifest {
+            brand: Brand {
+                accent: "#2d6cdf",
+                ..Brand::EMPTY
+            },
+            ..SiteManifest::DEFAULTS
+        };
+        let css = emit_kit_scss(&site);
+        assert!(css.contains("[data-theme=\"light\"]"));
+        assert!(css.contains("prefers-reduced-motion"));
+        assert!(css.contains("--sk-brand-accent: #2d6cdf;"));
+    }
+}

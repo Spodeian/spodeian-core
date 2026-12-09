@@ -331,13 +331,13 @@ fn content_findings(project: &Project<'_>, shape: &Shape) -> Vec<Finding> {
 
 /// A command and the directory it runs in.
 #[derive(Debug, PartialEq, Eq)]
-struct Step {
+pub(crate) struct Step {
     program: &'static str,
     args: Vec<OsString>,
     dir: PathBuf,
 }
 
-fn step<S: Into<OsString>>(
+pub(crate) fn step<S: Into<OsString>>(
     program: &'static str,
     dir: &Path,
     args: impl IntoIterator<Item = S>,
@@ -471,7 +471,7 @@ fn production_flags(var: impl Fn(&str) -> Option<String>, host: &str) -> Vec<(St
         .to_vec()
 }
 
-fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
+pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
     let flags = if project.env == Env::Production {
         let version = output(Command::new("rustc").arg("-vV"))?;
         let host = version
@@ -509,7 +509,7 @@ fn output(command: &mut Command) -> Result<String, Error> {
 }
 
 /// The project's [`Shape`] and Cargo's target directory.
-fn metadata(root: &Path) -> Result<(Shape, PathBuf), Error> {
+pub(crate) fn metadata(root: &Path) -> Result<(Shape, PathBuf), Error> {
     let json = output(
         Command::new("cargo")
             .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -524,7 +524,7 @@ fn metadata(root: &Path) -> Result<(Shape, PathBuf), Error> {
     Ok((shape, PathBuf::from(target)))
 }
 
-fn build_id(root: &Path) -> String {
+pub(crate) fn build_id(root: &Path) -> String {
     output(
         Command::new("git")
             .args(["rev-parse", "--short=12", "HEAD"])
