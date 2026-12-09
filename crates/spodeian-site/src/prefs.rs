@@ -14,6 +14,11 @@ pub use spodeian_tokens::{ColorblindMode, FontScale, MotionPreference, ThemeMode
 /// **Stability: Experimental** · **Contexts: const | build | browser | worker | native**
 pub const COOKIE_NAME: &str = "sk-prefs";
 
+/// CustomEvent fired on `window` whenever preferences are applied to the document.
+///
+/// **Stability: Experimental** · **Contexts: const | build | browser | worker | native**
+pub const PREFS_EVENT: &str = "sk-prefs";
+
 /// A visitor's saved choices.
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
@@ -52,12 +57,85 @@ const COLORBLIND: [(&str, ColorblindMode); 5] = [
     ("mono", ColorblindMode::Monochrome),
 ];
 
+/// The short token written into `data-colorblind` and preference cookies.
+///
+/// **Stability: Experimental** · **Contexts: build | browser | worker | native**
+#[must_use]
+pub fn colorblind_str(mode: ColorblindMode) -> &'static str {
+    COLORBLIND
+        .iter()
+        .find(|(_, c)| *c == mode)
+        .map_or("none", |(name, _)| *name)
+}
+
 /// The key preferences are stored under: `{id}.prefs`.
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
 #[must_use]
 pub fn storage_key(id: &str) -> String {
     format!("{id}.prefs")
+}
+
+fn escape_js_single(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '<' => out.push_str("\\u003c"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Synchronous `<head>` script that applies saved or system preferences before first paint.
+///
+/// **Stability: Experimental** · **Contexts: build | browser | worker | native**
+#[must_use]
+pub fn head_script(site: &crate::manifest::SiteManifest) -> String {
+    let key = escape_js_single(&storage_key(site.id));
+    let cookie = escape_js_single(COOKIE_NAME);
+    let default_dark = site.default_theme.is_dark();
+    let default_hc = site.default_theme.is_high_contrast();
+    format!(
+        "(function(){{try{{\
+         var r=document.documentElement,raw='';\
+         try{{raw=localStorage.getItem('{key}')||'';}}catch(_){{}}\
+         if(!raw&&document.cookie){{\
+           var ps=document.cookie.split(';');\
+           for(var i=0;i<ps.length;i++){{\
+             var s=ps[i].trim();\
+             if(s.indexOf('{cookie}=')===0){{raw=s.slice({}).replace(/%3b/gi,';');break;}}\
+           }}\
+         }}\
+         var t='',d='',m='',f='',c='',fs=raw.split(';');\
+         for(var i=0;i<fs.length;i++){{\
+           var p=fs[i].trim(),eq=p.indexOf('=');\
+           if(eq<=0)continue;\
+           var k=p.slice(0,eq),v=p.slice(eq+1);\
+           if(k==='t')t=v;else if(k==='d')d=v;else if(k==='m')m=v;else if(k==='f')f=v;else if(k==='c')c=v;\
+         }}\
+         if(t!=='dark'&&t!=='light'&&t!=='high-contrast-dark'&&t!=='high-contrast-light'){{\
+           var mm=function(q){{return window.matchMedia&&window.matchMedia(q).matches;}};\
+           var dk=mm('(prefers-color-scheme: dark)')?true:mm('(prefers-color-scheme: light)')?false:{default_dark};\
+           var hc=mm('(prefers-contrast: more)')||mm('(forced-colors: active)')||{default_hc};\
+           t=(hc?'high-contrast-':'')+(dk?'dark':'light');\
+         }}\
+         var mo=(m==='r'||m==='f')?(m==='r'?'reduced':'full'):\
+           ((window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)?'reduced':'full');\
+         var n=parseFloat(f),sc=isFinite(n)?Math.min(2,Math.max(0.75,n)):1;\
+         var cb=(c==='deut'||c==='prot'||c==='trit'||c==='mono')?c:'none';\
+         r.setAttribute('data-theme',t);\
+         r.setAttribute('data-dyslexia',d==='1'?'true':'false');\
+         r.setAttribute('data-motion',mo);\
+         r.setAttribute('data-colorblind',cb);\
+         r.style.setProperty('--font-scale',String(sc));\
+         }}catch(_){{}}}})();",
+        COOKIE_NAME.len() + 1
+    )
 }
 
 impl Preferences {
@@ -266,5 +344,21 @@ mod tests {
         assert_eq!(chosen.motion_for(loud), MotionPreference::Full);
         assert_eq!(none.motion_for(loud), MotionPreference::Reduced);
         assert_eq!(none.motion_for(silent), MotionPreference::Full);
+    }
+
+    #[test]
+    fn head_script_embeds_site_id_cookie_and_default_theme() {
+        let site = crate::manifest::SiteManifest {
+            id: "demo",
+            default_theme: ThemeMode::HighContrastDark,
+            ..crate::manifest::SiteManifest::DEFAULTS
+        };
+        let js = head_script(&site);
+        assert!(js.contains("demo.prefs"));
+        assert!(js.contains(COOKIE_NAME));
+        assert!(js.contains("?false:true"));
+        assert!(js.contains("||true"));
+        assert!(js.contains("data-theme"));
+        assert!(js.contains("data-colorblind"));
     }
 }

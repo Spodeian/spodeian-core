@@ -124,9 +124,11 @@ pub fn default_page_html(site: &SiteManifest, page: &PageDef) -> String {
     } else {
         format!("{title} — {site_name}")
     };
+    let script = crate::prefs::head_script(site);
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <title>{full_title}</title><meta name=\"description\" content=\"{desc}\"></head>\
+         <title>{full_title}</title><meta name=\"description\" content=\"{desc}\">\
+         <script>{script}</script></head>\
          <body><main><h1>{title}</h1><p>{desc}</p></main></body></html>"
     )
 }

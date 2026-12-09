@@ -14,3 +14,5 @@ pub mod manifest;
 pub mod prefs;
 pub mod rt;
 mod validate;
+#[cfg(feature = "web")]
+pub mod web;
