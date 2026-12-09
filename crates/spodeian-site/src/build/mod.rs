@@ -6,3 +6,4 @@
 
 pub mod finalise;
 pub mod pipeline;
+pub mod xtask;
