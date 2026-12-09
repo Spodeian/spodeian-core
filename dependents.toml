@@ -3,6 +3,10 @@
 # Merging stays manual; PRs target `branch`.
 
 [[dependent]]
+repo = "Spodeian/spodeian-ml"
+branch = "dev"
+
+[[dependent]]
 repo = "Spodeian/page-portal"
 branch = "dev"
 
