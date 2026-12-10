@@ -221,6 +221,11 @@ where
     verdict(&report.findings)?;
     run(project, &check_steps(project.root, shape.client))?;
     run(project, &client_steps(project, shape.client, &target))?;
+    // The project's own assets, then what cargo-leptos built; rendered pages go on top.
+    copy_dir(&project.root.join("public"), &public)?;
+    if matches!(shape.client, Client::Islands | Client::Hydrate) {
+        copy_dir(&project.root.join(leptos_site_root(project.root)?), &public)?;
+    }
     finalise::prerender(&public, project.site, render_page)?;
     let (finalise_out, finalise_res) = finalise::finalise_with_report(
         &public,
@@ -550,6 +555,41 @@ const fn env_name(env: Env) -> &'static str {
     }
 }
 
+/// Where cargo-leptos puts the site: `site-root` of `[…metadata.leptos]`.
+fn leptos_site_root(root: &Path) -> Result<String, Error> {
+    let manifest: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)
+        .map_err(|e| Error(format!("Cargo.toml: {e}")))?;
+    Ok(site_root(&manifest).to_string())
+}
+
+fn site_root(manifest: &toml::Value) -> &str {
+    ["workspace", "package"]
+        .iter()
+        .find_map(|table| manifest.get(table)?.get("metadata")?.get("leptos"))
+        // A workspace lists its projects; a lone package has one table.
+        .and_then(|leptos| leptos.as_array().map_or(Some(leptos), |a| a.first()))
+        .and_then(|leptos| leptos.get("site-root")?.as_str())
+        .unwrap_or("target/site")
+}
+
+/// Copies a folder's files over `to`; a missing folder copies nothing.
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 fn sizes(public: &Path, dir: &Path, into: &mut BTreeMap<String, u64>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
@@ -576,6 +616,17 @@ mod tests {
                 format!("{} {}", s.program, args.join(" ")).replace('\\', "/")
             })
             .collect()
+    }
+
+    #[test]
+    fn site_root_is_read_from_either_table() {
+        let read = |text: &str| site_root(&toml::from_str(text).unwrap()).to_string();
+        assert_eq!(
+            read("[[workspace.metadata.leptos]]\nsite-root = \"a/b\""),
+            "a/b"
+        );
+        assert_eq!(read("[package.metadata.leptos]\nsite-root = \"c\""), "c");
+        assert_eq!(read("[workspace]"), "target/site");
     }
 
     #[test]

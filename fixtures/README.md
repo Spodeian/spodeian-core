@@ -1,0 +1,11 @@
+# Fixture sites
+
+Small projects that use the kit the way a real one does (plan §6.2 rule 7).
+
+```
+npm ci --prefix fixtures        # once: Playwright, axe, wrangler
+cd fixtures/site-static
+cargo xtask css --out public/kit.css
+cargo xtask build               # into dist/
+cd e2e && npx playwright test   # serves with `xtask serve`; BASE_URL=… tests a deployment
+```

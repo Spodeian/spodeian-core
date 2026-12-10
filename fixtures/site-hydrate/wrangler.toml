@@ -1,0 +1,10 @@
+name = "spodeian-fixture-hydrate"
+compatibility_date = "2026-11-23"
+workers_dev = true
+
+[assets]
+directory = "dist/public"
+
+[env.preview]
+name = "spodeian-fixture-hydrate-preview"
+workers_dev = true

@@ -1,0 +1,5 @@
+import path from "node:path";
+
+process.env.SITE_ROOT = path.resolve(__dirname, "..");
+
+export { default } from "../../e2e/config";
