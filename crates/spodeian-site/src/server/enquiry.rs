@@ -6,10 +6,11 @@
 
 use std::{cell::RefCell, collections::BTreeMap};
 
-use http::{HeaderValue, StatusCode, header};
+use http::{StatusCode, header};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiMode, Problem, Request, Response, json};
+use super::{ApiMode, Problem, Request, Response, Turnstile, client_ip, escape, html, json};
+use crate::manifest::{ApiRoute, Auth, Effect, Limit, Method, Trust};
 
 /// One outgoing message.
 ///
@@ -44,7 +45,7 @@ pub trait Mailer {
 pub trait Outbox {
     /// Records one message.
     async fn push(&self, email: &Email) -> Result<(), String>;
-    /// The recorded messages, oldest first.
+    /// The recorded messages, newest first.
     async fn list(&self) -> Result<Vec<Email>, String>;
 }
 
@@ -61,7 +62,7 @@ impl Outbox for MemoryOutbox {
     }
 
     async fn list(&self) -> Result<Vec<Email>, String> {
-        Ok(self.0.borrow().clone())
+        Ok(self.0.borrow().iter().rev().cloned().collect())
     }
 }
 
@@ -105,6 +106,15 @@ impl<L, P> ByMode<L, P> {
     }
 }
 
+impl<L: Turnstile, P: Turnstile> Turnstile for ByMode<L, P> {
+    async fn verify(&self, token: &str, ip: Option<&str>) -> Result<bool, String> {
+        match self {
+            Self::Live(live) => live.verify(token, ip).await,
+            Self::Preview(preview) => preview.verify(token, ip).await,
+        }
+    }
+}
+
 impl<L: Mailer, P: Mailer> Mailer for ByMode<L, P> {
     async fn send(&self, email: &Email) -> Result<(), String> {
         match self {
@@ -135,6 +145,11 @@ pub struct Enquiry {
     #[serde(flatten)]
     pub extra: BTreeMap<String, String>,
 }
+
+/// A field the page hides from people. Anything in it means a bot filled the form.
+const HONEYPOT: &str = "website";
+/// The field the Turnstile widget adds to a form.
+const TOKEN: &str = "cf-turnstile-response";
 
 /// Longest value of one of the site's own fields.
 const EXTRA_MAX: usize = 200;
@@ -246,12 +261,17 @@ pub struct EnquiryConfig {
 
 /// `POST /api/v1/enquiry`: JSON from scripts, or a plain HTML form (which gets a page back).
 ///
+/// A filled `website` honeypot is answered like a success and dropped. The Turnstile token
+/// is read from `cf-turnstile-response`.
+///
 /// # Errors
-/// 415, 400 or 422 for a bad request; 503 when mail is not configured or fails.
+/// 415, 400 or 422 for a bad request, 403 for a failed spam check; 503 when mail or the
+/// check is not configured or fails.
 pub async fn enquiry(
     request: Request,
     config: &EnquiryConfig,
     mailer: Option<&impl Mailer>,
+    turnstile: Option<&impl Turnstile>,
 ) -> Result<Response, Problem> {
     let content_type = request
         .headers()
@@ -261,7 +281,7 @@ pub async fn enquiry(
         .map(str::trim)
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let (fields, form): (Enquiry, bool) = match content_type.as_str() {
+    let (mut fields, form): (Enquiry, bool) = match content_type.as_str() {
         "application/json" => (
             serde_json::from_slice(request.body()).map_err(|_| {
                 Problem::new(StatusCode::BAD_REQUEST, "The request is not valid JSON.")
@@ -283,6 +303,21 @@ pub async fn enquiry(
             ));
         }
     };
+    let accepted = || {
+        if form {
+            thanks_page(&config.brand)
+        } else {
+            json(
+                StatusCode::ACCEPTED,
+                &serde_json::json!({ "status": "accepted" }),
+            )
+        }
+    };
+    if fields.extra.remove(HONEYPOT).is_some_and(|v| !v.is_empty()) {
+        return Ok(accepted());
+    }
+    let token = fields.extra.remove(TOKEN).unwrap_or_default();
+    // Checked before the token, which is single-use, so a typo can be corrected.
     let enquiry = fields
         .validate()
         .map_err(|why| Problem::new(StatusCode::UNPROCESSABLE_ENTITY, why))?;
@@ -296,6 +331,23 @@ pub async fn enquiry(
             ),
         )
     };
+    let passed = turnstile
+        .ok_or_else(unavailable)?
+        .verify(&token, client_ip(&request))
+        .await
+        .map_err(|why| {
+            log_error(&why);
+            unavailable()
+        })?;
+    if !passed {
+        return Err(Problem::new(
+            StatusCode::FORBIDDEN,
+            format!(
+                "The spam check did not pass. Please try again, or email {}.",
+                config.to
+            ),
+        ));
+    }
     mailer
         .ok_or_else(unavailable)?
         .send(&enquiry.to_email(config))
@@ -304,18 +356,11 @@ pub async fn enquiry(
             log_error(&why);
             unavailable()
         })?;
-
-    if form {
-        Ok(thanks_page(&config.brand))
-    } else {
-        Ok(json(
-            StatusCode::ACCEPTED,
-            &serde_json::json!({ "status": "accepted" }),
-        ))
-    }
+    Ok(accepted())
 }
 
 fn log_error(why: &str) {
+    // Never the message itself: it holds personal details.
     #[cfg(target_arch = "wasm32")]
     worker::console_error!("enquiry mail failed: {why}");
     #[cfg(not(target_arch = "wasm32"))]
@@ -323,23 +368,26 @@ fn log_error(why: &str) {
 }
 
 fn thanks_page(brand: &str) -> Response {
-    let brand = brand.replace('&', "&amp;").replace('<', "&lt;");
-    let page = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width\">\
-         <title>Message sent | {brand}</title>\
-         <main><h1>Message sent</h1><p>Thank you. {brand} has your message.</p>\
-         <p><a href=\"/\">Back to the site</a></p></main></html>"
-    );
-    let mut response = Response::new(page.into_bytes());
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    let brand = escape(brand);
+    html(
+        "Message sent",
+        &format!(
+            "<p>Thank you. {brand} has your message.</p><p><a href=\"/\">Back to the site</a></p>"
+        ),
+    )
 }
+
+/// The route of [`outbox`], for `SITE.api`. It is [`Auth::Admin`], so register a check with
+/// [`Router::admin`](super::Router::admin).
+pub const OUTBOX_ROUTE: ApiRoute = ApiRoute {
+    id: "outbox",
+    method: Method::Get,
+    path: "/api/v1/_outbox",
+    why: &[Trust::Private],
+    auth: Auth::Admin,
+    effects: &[] as &[Effect],
+    limit: Limit::per_minute(10),
+};
 
 /// `GET /api/v1/_outbox`: the recorded preview mail. `None` outside preview answers 404.
 ///
@@ -396,11 +444,13 @@ mod cloudflare {
     impl Outbox for KvOutbox {
         async fn push(&self, email: &Email) -> Result<(), String> {
             let body = serde_json::to_string(email).map_err(|e| e.to_string())?;
-            worker::console_log!("preview mail, not sent: {body}");
-            // Time first, so keys list oldest first; the random part avoids collisions.
+            // Not logged: even preview mail can hold a real visitor's details.
+            worker::console_log!("preview mail recorded in the outbox, not sent");
+            // KV lists keys in order, so counting down puts the newest first; the random part
+            // avoids collisions.
             let key = format!(
-                "{PREFIX}{:013}-{:08}",
-                js_sys::Date::now() as u64,
+                "{PREFIX}{:020}-{:08}",
+                u64::MAX - js_sys::Date::now() as u64,
                 (js_sys::Math::random() * 1e8) as u64
             );
             self.0
@@ -413,7 +463,7 @@ mod cloudflare {
         }
 
         async fn list(&self) -> Result<Vec<Email>, String> {
-            // shortcut: first 100 messages, one read each; page when a preview needs more.
+            // shortcut: newest 100 messages, one read each; page when a preview needs more.
             let keys = self
                 .0
                 .list()
@@ -458,6 +508,15 @@ mod tests {
         }
     }
 
+    /// Passes the token "ok".
+    struct Token;
+
+    impl Turnstile for Token {
+        async fn verify(&self, token: &str, _: Option<&str>) -> Result<bool, String> {
+            Ok(token == "ok")
+        }
+    }
+
     fn block<T>(future: impl Future<Output = T>) -> T {
         tokio::runtime::Builder::new_current_thread()
             .build()
@@ -480,8 +539,7 @@ mod tests {
             .unwrap()
     }
 
-    const GOOD: &str =
-        r#"{"name":"Sam","email":"sam@example.test","message":"Hello","topic":"Workshop"}"#;
+    const GOOD: &str = r#"{"name":"Sam","email":"sam@example.test","message":"Hello","topic":"Workshop","cf-turnstile-response":"ok"}"#;
 
     #[test]
     fn preview_never_reaches_a_live_effect() {
@@ -500,6 +558,7 @@ mod tests {
                 post("application/json", GOOD),
                 &config(),
                 mailer.as_ref(),
+                Some(&Token),
             ));
             assert!(!built.get() && sent.get() == 0, "{mode:?} touched live");
             match mailer {
@@ -527,9 +586,9 @@ mod tests {
         let mailer = PreviewMailer(MemoryOutbox::default());
         let request = post(
             "application/x-www-form-urlencoded; charset=UTF-8",
-            "name=Sam+Lee&phone=0400+000+000&message=Hi%0Athere&topic=Workshop",
+            "name=Sam+Lee&phone=0400+000+000&message=Hi%0Athere&topic=Workshop&website=&cf-turnstile-response=ok",
         );
-        let response = block(enquiry(request, &config(), Some(&mailer))).unwrap();
+        let response = block(enquiry(request, &config(), Some(&mailer), Some(&Token))).unwrap();
         assert_eq!(response.status(), 200);
         assert!(String::from_utf8_lossy(response.body()).contains("A &amp; B"));
         let mail = block(mailer.0.list()).unwrap();
@@ -539,13 +598,37 @@ mod tests {
     }
 
     #[test]
+    fn spam_checks() {
+        let mailer = PreviewMailer(MemoryOutbox::default());
+        let send = |body: &str, turnstile: Option<&Token>| {
+            block(enquiry(
+                post("application/json", body),
+                &config(),
+                Some(&mailer),
+                turnstile,
+            ))
+        };
+        let wrong = GOOD.replace(r#"response":"ok"#, r#"response":"no"#);
+        assert_eq!(send(&wrong, Some(&Token)).unwrap_err().status, 403);
+        assert_eq!(send(GOOD, None).unwrap_err().status, 503);
+        let bot = GOOD.replace(r#""name""#, r#""website":"spam","name""#);
+        assert_eq!(send(&bot, Some(&Token)).unwrap().status(), 202);
+        assert!(block(mailer.0.list()).unwrap().is_empty());
+    }
+
+    #[test]
     fn bad_enquiries_are_refused() {
         let status = |content_type: &str, body: &str| {
             let mailer = PreviewMailer(MemoryOutbox::default());
-            block(enquiry(post(content_type, body), &config(), Some(&mailer)))
-                .unwrap_err()
-                .status
-                .as_u16()
+            block(enquiry(
+                post(content_type, body),
+                &config(),
+                Some(&mailer),
+                Some(&Token),
+            ))
+            .unwrap_err()
+            .status
+            .as_u16()
         };
         assert_eq!(status("text/plain", GOOD), 415);
         assert_eq!(status("application/json", "{"), 400);

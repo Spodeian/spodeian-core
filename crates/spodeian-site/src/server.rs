@@ -8,6 +8,7 @@
 //!
 //! **Contexts: build | worker | native**
 
+mod abuse;
 mod enquiry;
 
 use std::{future::Future, pin::Pin};
@@ -23,6 +24,9 @@ pub type Response = http::Response<Vec<u8>>;
 
 /// Path of the health report, answered in every mode.
 pub const HEALTH_PATH: &str = "/api/health";
+
+/// Longest accepted `Idempotency-Key`.
+const IDEMPOTENCY_MAX: usize = 100;
 
 /// How the API treats side effects (§15.3).
 ///
@@ -91,6 +95,40 @@ impl Problem {
         });
         respond(self.status, "application/problem+json", &body)
     }
+
+    /// The same error as a small page.
+    #[must_use]
+    pub fn into_page(self) -> Response {
+        let title = self.status.canonical_reason().unwrap_or("Error");
+        let detail = escape(&self.detail);
+        let mut response = html(
+            title,
+            &format!("<p>{detail}</p><p>Use your browser's back button to try again.</p>"),
+        );
+        *response.status_mut() = self.status;
+        response
+    }
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;")
+}
+
+/// A minimal page; `title` and `body` must already be safe HTML.
+fn html(title: &str, body: &str) -> Response {
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width\">\
+         <title>{title}</title><main><h1>{title}</h1>{body}</main></html>"
+    );
+    let mut response = Response::new(page.into_bytes());
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// A JSON response with `Cache-Control: no-store`.
@@ -119,6 +157,8 @@ pub struct Router {
     mode: ApiMode,
     handlers: Vec<(&'static str, Handler)>,
     admin: Option<AdminCheck>,
+    limiter: Option<Box<dyn RateLimit>>,
+    replays: Option<Box<dyn Replays>>,
 }
 
 impl Router {
@@ -130,6 +170,8 @@ impl Router {
             mode,
             handlers: Vec::new(),
             admin: None,
+            limiter: None,
+            replays: None,
         }
     }
 
@@ -154,11 +196,36 @@ impl Router {
         self
     }
 
+    /// Applies each route's `Limit::per_minute`, per client address. Live refuses requests
+    /// without a limiter.
+    #[must_use]
+    pub fn rate_limit(mut self, limiter: impl RateLimit + 'static) -> Self {
+        self.limiter = Some(Box::new(limiter));
+        self
+    }
+
+    /// Honours `Idempotency-Key` on state-changing routes.
+    #[must_use]
+    pub fn replays(mut self, store: impl Replays + 'static) -> Self {
+        self.replays = Some(Box::new(store));
+        self
+    }
+
     /// Answers one request.
     pub async fn handle(&self, request: Request) -> Response {
-        self.dispatch(request)
-            .await
-            .unwrap_or_else(Problem::into_response)
+        // A plain `<form>` post (no wasm) asks for a page, so errors must be readable (§15.5).
+        let page = request
+            .headers()
+            .get(header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|accept| accept.contains("text/html"));
+        self.dispatch(request).await.unwrap_or_else(|problem| {
+            if page {
+                problem.into_page()
+            } else {
+                problem.into_response()
+            }
+        })
     }
 
     async fn dispatch(&self, request: Request) -> Result<Response, Problem> {
@@ -212,6 +279,25 @@ impl Router {
             ));
         }
 
+        let ip = client_ip(&request).unwrap_or("unknown");
+        match &self.limiter {
+            Some(limiter) => {
+                let key = format!("{}|{ip}", route.id);
+                match limiter.allow(&key, route.limit.per_minute).await {
+                    Some(true) => {}
+                    Some(false) => {
+                        return Err(Problem::new(
+                            StatusCode::TOO_MANY_REQUESTS,
+                            "Too many requests. Please wait a minute.",
+                        ));
+                    }
+                    None => return Err(not_configured()),
+                }
+            }
+            None if self.mode == ApiMode::Live => return Err(not_configured()),
+            None => {}
+        }
+
         let (_, handler) = self
             .handlers
             .iter()
@@ -219,7 +305,53 @@ impl Router {
             .ok_or_else(|| {
                 Problem::new(StatusCode::NOT_IMPLEMENTED, "This route has no handler.")
             })?;
-        handler(request).await
+
+        // Scoped to route and address, so one caller can't read another's answer.
+        let replay = match request.headers().get("idempotency-key") {
+            Some(key) if route.method != Method::Get => {
+                let key = key
+                    .to_str()
+                    .ok()
+                    .filter(|k| (1..=IDEMPOTENCY_MAX).contains(&k.len()))
+                    .ok_or_else(|| {
+                        Problem::new(StatusCode::BAD_REQUEST, "Invalid Idempotency-Key.")
+                    })?;
+                self.replays
+                    .as_ref()
+                    .map(|store| (store, format!("idem:{}|{ip}|{key}", route.id)))
+            }
+            _ => None,
+        };
+        let Some((store, key)) = replay else {
+            return handler(request).await;
+        };
+        match store.claim(&key).await {
+            Claim::New => {}
+            Claim::Pending => {
+                return Err(Problem::new(
+                    StatusCode::CONFLICT,
+                    "That request is already being handled.",
+                ));
+            }
+            Claim::Done(stored) => return Ok(replayed(stored)),
+        }
+        let result = handler(request).await;
+        let keep = result
+            .as_ref()
+            .ok()
+            .filter(|r| r.status().is_success())
+            .map(|r| Stored {
+                status: r.status().as_u16(),
+                content_type: r
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string(),
+                body: String::from_utf8_lossy(r.body()).into_owned(),
+            });
+        store.finish(&key, keep).await;
+        result
     }
 
     fn health(&self) -> Response {
@@ -247,6 +379,29 @@ impl Router {
             &serde_json::json!({ "mode": self.mode.as_str(), "routes": routes }),
         )
     }
+}
+
+fn not_configured() -> Problem {
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "This is not available right now. Please contact us directly.",
+    )
+}
+
+/// The visitor's address as Cloudflare reports it.
+pub(crate) fn client_ip(request: &Request) -> Option<&str> {
+    request.headers().get("cf-connecting-ip")?.to_str().ok()
+}
+
+fn replayed(stored: Stored) -> Response {
+    let mut response = Response::new(stored.body.into_bytes());
+    *response.status_mut() = StatusCode::from_u16(stored.status).unwrap_or(StatusCode::OK);
+    let headers = response.headers_mut();
+    if let Ok(content_type) = HeaderValue::from_str(&stored.content_type) {
+        headers.insert(header::CONTENT_TYPE, content_type);
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 const fn method_name(method: Method) -> &'static str {
@@ -356,9 +511,15 @@ mod adapter {
 #[cfg(target_arch = "wasm32")]
 pub use adapter::{mode, serve};
 
+pub use abuse::{
+    Claim, LocalFuture, MemoryReplays, RateLimit, Replays, Stored, TURNSTILE_TEST_SITEKEY,
+    Turnstile,
+};
+#[cfg(target_arch = "wasm32")]
+pub use abuse::{CloudflareRateLimit, CloudflareTurnstile, KvReplays};
 pub use enquiry::{
-    ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, Outbox, PreviewMailer, enquiry,
-    outbox,
+    ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, OUTBOX_ROUTE, Outbox,
+    PreviewMailer, enquiry, outbox,
 };
 #[cfg(target_arch = "wasm32")]
 pub use enquiry::{CloudflareMailer, KvOutbox};
@@ -522,6 +683,101 @@ mod tests {
             .body(Vec::new())
             .unwrap();
         assert!(!has_bearer(&empty, ""));
+    }
+
+    /// Allows this many requests in all.
+    struct Quota(std::cell::Cell<u32>);
+
+    impl RateLimit for Quota {
+        fn allow<'a>(&'a self, _: &'a str, _: u32) -> LocalFuture<'a, Option<bool>> {
+            let left = self.0.get();
+            self.0.set(left.saturating_sub(1));
+            Box::pin(async move { Some(left > 0) })
+        }
+    }
+
+    fn enquiry_request(key: &str) -> Request {
+        http::Request::post("https://example.test/api/v1/enquiry")
+            .header("origin", "https://example.test")
+            .header("idempotency-key", key)
+            .body(Vec::new())
+            .unwrap()
+    }
+
+    fn block<T>(future: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn rate_limit_refuses_and_live_needs_one() {
+        let limited = router(ApiMode::Preview).rate_limit(Quota(1.into()));
+        let status = |r: &Router| block(r.handle(enquiry_request("a"))).status().as_u16();
+        assert_eq!(status(&limited), 200);
+        assert_eq!(status(&limited), 429);
+        assert_eq!(status(&router(ApiMode::Live)), 503);
+        assert_eq!(
+            status(&router(ApiMode::Live).rate_limit(Quota(1.into()))),
+            200
+        );
+    }
+
+    #[test]
+    fn a_repeated_key_acts_once_and_a_failure_can_be_retried() {
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = runs.clone();
+        let router = Router::new(&SITE, ApiMode::Preview)
+            .replays(MemoryReplays::default())
+            .on("enquiry", move |_| {
+                let n = counted.replace(counted.get() + 1);
+                async move {
+                    if n == 0 {
+                        return Err(Problem::new(StatusCode::SERVICE_UNAVAILABLE, "down"));
+                    }
+                    Ok(json(StatusCode::ACCEPTED, &serde_json::json!({ "n": n })))
+                }
+            });
+        let send = |key: &str| block(router.handle(enquiry_request(key)));
+        assert_eq!(send("a").status(), 503);
+        let first = send("a");
+        let again = send("a");
+        assert_eq!(
+            (first.status(), again.status()),
+            (StatusCode::ACCEPTED, StatusCode::ACCEPTED)
+        );
+        assert_eq!(first.body(), again.body());
+        assert_eq!(runs.get(), 2);
+        send("b");
+        assert_eq!(runs.get(), 3);
+        assert_eq!(send(&"k".repeat(101)).status(), 400);
+    }
+
+    /// A limiter whose binding is missing.
+    struct Broken;
+
+    impl RateLimit for Broken {
+        fn allow<'a>(&'a self, _: &'a str, _: u32) -> LocalFuture<'a, Option<bool>> {
+            Box::pin(async { None })
+        }
+    }
+
+    #[test]
+    fn a_missing_limiter_binding_is_503_and_forms_get_a_page() {
+        let mut request = enquiry_request("a");
+        request
+            .headers_mut()
+            .insert("accept", HeaderValue::from_static("text/html,*/*"));
+        let response = block(router(ApiMode::Live).rate_limit(Broken).handle(request));
+        assert_eq!(response.status(), 503);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        assert!(String::from_utf8_lossy(response.body()).contains("contact us"));
+        let escaped = Problem::new(StatusCode::BAD_REQUEST, "<script>").into_page();
+        assert!(!String::from_utf8_lossy(escaped.body()).contains("<script>"));
     }
 
     #[test]

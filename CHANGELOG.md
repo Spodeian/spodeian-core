@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 - `spodeian-site` 0.1.0 (Experimental): the `manifest` types of the site kit and the compile-time `SiteManifest::validate()`; the `prefs`, `guard` and `icons` modules; behind the `build` feature, the first two stages of the publish pipeline (content checks, formatting and lints, client build) and `dist/report.json`.
-- `spodeian-site` `server` feature: `ApiMode`, a router built from `SITE.api` (same-origin, auth and body-size checks, all failing closed), problem+json errors, `/api/health`, and a `worker` 0.9 adapter; the enquiry route with live (Cloudflare Email) and preview (KV outbox) mailers.
+- `spodeian-site` `server` feature: `ApiMode`, a router built from `SITE.api` (same-origin, auth and body-size checks, all failing closed), problem+json errors, `/api/health`, and a `worker` 0.9 adapter; the enquiry route with live (Cloudflare Email) and preview (KV outbox) mailers; per-route rate limits, Turnstile and honeypot, and `Idempotency-Key` replay.
 
 ## [3.5.1] - 2026-12-01
 
