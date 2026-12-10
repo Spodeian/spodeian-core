@@ -8,6 +8,7 @@
 //!
 //! **Contexts: build | worker | native**
 
+mod abuse;
 mod enquiry;
 
 use std::{future::Future, pin::Pin};
@@ -23,6 +24,9 @@ pub type Response = http::Response<Vec<u8>>;
 
 /// Path of the health report, answered in every mode.
 pub const HEALTH_PATH: &str = "/api/health";
+
+/// Longest accepted `Idempotency-Key`.
+const IDEMPOTENCY_MAX: usize = 100;
 
 /// How the API treats side effects (§15.3).
 ///
@@ -119,6 +123,8 @@ pub struct Router {
     mode: ApiMode,
     handlers: Vec<(&'static str, Handler)>,
     admin: Option<AdminCheck>,
+    limiter: Option<Box<dyn RateLimit>>,
+    replays: Option<Box<dyn Replays>>,
 }
 
 impl Router {
@@ -130,6 +136,8 @@ impl Router {
             mode,
             handlers: Vec::new(),
             admin: None,
+            limiter: None,
+            replays: None,
         }
     }
 
@@ -151,6 +159,21 @@ impl Router {
     #[must_use]
     pub fn admin(mut self, check: impl Fn(&Request) -> bool + 'static) -> Self {
         self.admin = Some(Box::new(check));
+        self
+    }
+
+    /// Applies each route's `Limit::per_minute`, per client address. Live refuses requests
+    /// without a limiter.
+    #[must_use]
+    pub fn rate_limit(mut self, limiter: impl RateLimit + 'static) -> Self {
+        self.limiter = Some(Box::new(limiter));
+        self
+    }
+
+    /// Honours `Idempotency-Key` on state-changing routes.
+    #[must_use]
+    pub fn replays(mut self, store: impl Replays + 'static) -> Self {
+        self.replays = Some(Box::new(store));
         self
     }
 
@@ -212,6 +235,26 @@ impl Router {
             ));
         }
 
+        let ip = client_ip(&request).unwrap_or("unknown");
+        match &self.limiter {
+            Some(limiter) => {
+                let key = format!("{}|{ip}", route.id);
+                if !limiter.allow(&key, route.limit.per_minute).await {
+                    return Err(Problem::new(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "Too many requests. Please wait a minute.",
+                    ));
+                }
+            }
+            None if self.mode == ApiMode::Live => {
+                return Err(Problem::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "This route is not configured.",
+                ));
+            }
+            None => {}
+        }
+
         let (_, handler) = self
             .handlers
             .iter()
@@ -219,7 +262,53 @@ impl Router {
             .ok_or_else(|| {
                 Problem::new(StatusCode::NOT_IMPLEMENTED, "This route has no handler.")
             })?;
-        handler(request).await
+
+        // Scoped to route and address, so one caller can't read another's answer.
+        let replay = match request.headers().get("idempotency-key") {
+            Some(key) if route.method != Method::Get => {
+                let key = key
+                    .to_str()
+                    .ok()
+                    .filter(|k| (1..=IDEMPOTENCY_MAX).contains(&k.len()))
+                    .ok_or_else(|| {
+                        Problem::new(StatusCode::BAD_REQUEST, "Invalid Idempotency-Key.")
+                    })?;
+                self.replays
+                    .as_ref()
+                    .map(|store| (store, format!("idem:{}|{ip}|{key}", route.id)))
+            }
+            _ => None,
+        };
+        let Some((store, key)) = replay else {
+            return handler(request).await;
+        };
+        match store.claim(&key).await {
+            Claim::New => {}
+            Claim::Pending => {
+                return Err(Problem::new(
+                    StatusCode::CONFLICT,
+                    "That request is already being handled.",
+                ));
+            }
+            Claim::Done(stored) => return Ok(replayed(stored)),
+        }
+        let result = handler(request).await;
+        let keep = result
+            .as_ref()
+            .ok()
+            .filter(|r| r.status().is_success())
+            .map(|r| Stored {
+                status: r.status().as_u16(),
+                content_type: r
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string(),
+                body: String::from_utf8_lossy(r.body()).into_owned(),
+            });
+        store.finish(&key, keep).await;
+        result
     }
 
     fn health(&self) -> Response {
@@ -247,6 +336,22 @@ impl Router {
             &serde_json::json!({ "mode": self.mode.as_str(), "routes": routes }),
         )
     }
+}
+
+/// The visitor's address as Cloudflare reports it.
+pub(crate) fn client_ip(request: &Request) -> Option<&str> {
+    request.headers().get("cf-connecting-ip")?.to_str().ok()
+}
+
+fn replayed(stored: Stored) -> Response {
+    let mut response = Response::new(stored.body.into_bytes());
+    *response.status_mut() = StatusCode::from_u16(stored.status).unwrap_or(StatusCode::OK);
+    let headers = response.headers_mut();
+    if let Ok(content_type) = HeaderValue::from_str(&stored.content_type) {
+        headers.insert(header::CONTENT_TYPE, content_type);
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 const fn method_name(method: Method) -> &'static str {
@@ -356,6 +461,9 @@ mod adapter {
 #[cfg(target_arch = "wasm32")]
 pub use adapter::{mode, serve};
 
+pub use abuse::{Claim, LocalFuture, MemoryReplays, RateLimit, Replays, Stored, Turnstile};
+#[cfg(target_arch = "wasm32")]
+pub use abuse::{CloudflareRateLimit, CloudflareTurnstile, KvReplays};
 pub use enquiry::{
     ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, Outbox, PreviewMailer, enquiry,
     outbox,
@@ -522,6 +630,75 @@ mod tests {
             .body(Vec::new())
             .unwrap();
         assert!(!has_bearer(&empty, ""));
+    }
+
+    /// Allows this many requests in all.
+    struct Quota(std::cell::Cell<u32>);
+
+    impl RateLimit for Quota {
+        fn allow<'a>(&'a self, _: &'a str, _: u32) -> LocalFuture<'a, bool> {
+            let left = self.0.get();
+            self.0.set(left.saturating_sub(1));
+            Box::pin(async move { left > 0 })
+        }
+    }
+
+    fn enquiry_request(key: &str) -> Request {
+        http::Request::post("https://example.test/api/v1/enquiry")
+            .header("origin", "https://example.test")
+            .header("idempotency-key", key)
+            .body(Vec::new())
+            .unwrap()
+    }
+
+    fn block<T>(future: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn rate_limit_refuses_and_live_needs_one() {
+        let limited = router(ApiMode::Preview).rate_limit(Quota(1.into()));
+        let status = |r: &Router| block(r.handle(enquiry_request("a"))).status().as_u16();
+        assert_eq!(status(&limited), 200);
+        assert_eq!(status(&limited), 429);
+        assert_eq!(status(&router(ApiMode::Live)), 503);
+        assert_eq!(
+            status(&router(ApiMode::Live).rate_limit(Quota(1.into()))),
+            200
+        );
+    }
+
+    #[test]
+    fn a_repeated_key_acts_once_and_a_failure_can_be_retried() {
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = runs.clone();
+        let router = Router::new(&SITE, ApiMode::Preview)
+            .replays(MemoryReplays::default())
+            .on("enquiry", move |_| {
+                let n = counted.replace(counted.get() + 1);
+                async move {
+                    if n == 0 {
+                        return Err(Problem::new(StatusCode::SERVICE_UNAVAILABLE, "down"));
+                    }
+                    Ok(json(StatusCode::ACCEPTED, &serde_json::json!({ "n": n })))
+                }
+            });
+        let send = |key: &str| block(router.handle(enquiry_request(key)));
+        assert_eq!(send("a").status(), 503);
+        let first = send("a");
+        let again = send("a");
+        assert_eq!(
+            (first.status(), again.status()),
+            (StatusCode::ACCEPTED, StatusCode::ACCEPTED)
+        );
+        assert_eq!(first.body(), again.body());
+        assert_eq!(runs.get(), 2);
+        send("b");
+        assert_eq!(runs.get(), 3);
+        assert_eq!(send(&"k".repeat(101)).status(), 400);
     }
 
     #[test]
