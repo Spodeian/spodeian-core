@@ -136,6 +136,11 @@ impl ColorRgba {
         Self { r, g, b, a }
     }
 
+    /// Returns the colour channels as an `[r, g, b, a]` byte array for `egui::Color32` conversion.
+    pub const fn to_rgba_array(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.a]
+    }
+
     /// Computes the relative luminance according to WCAG 2.1 specifications:
     /// $L = 0.2126 R + 0.7152 G + 0.0722 B$
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
@@ -174,6 +179,20 @@ impl ColorRgba {
     pub fn is_wcag_aaa(c1: Self, c2: Self) -> bool {
         Self::contrast_ratio(c1, c2) >= 7.0
     }
+}
+
+/// Plain `[u8; 4]` RGBA channels for every [`ThemePalette`] role, allowing egui UI layers to
+/// build `egui::Visuals` without coupling `spodeian-tokens` to `egui`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EguiPaletteRgba {
+    pub background: [u8; 4],
+    pub surface: [u8; 4],
+    pub border: [u8; 4],
+    pub text_primary: [u8; 4],
+    pub text_secondary: [u8; 4],
+    pub accent: [u8; 4],
+    pub error: [u8; 4],
+    pub success: [u8; 4],
 }
 
 /// Palette tokens for a UI theme.
@@ -237,6 +256,25 @@ impl ThemePalette {
                 success: ColorRgba::rgb(0, 120, 0),
             },
         }
+    }
+
+    /// Converts every role to plain `[u8; 4]` RGBA arrays for `egui::Visuals`.
+    pub const fn to_egui_rgba(&self) -> EguiPaletteRgba {
+        EguiPaletteRgba {
+            background: self.background.to_rgba_array(),
+            surface: self.surface.to_rgba_array(),
+            border: self.border.to_rgba_array(),
+            text_primary: self.text_primary.to_rgba_array(),
+            text_secondary: self.text_secondary.to_rgba_array(),
+            accent: self.accent.to_rgba_array(),
+            error: self.error.to_rgba_array(),
+            success: self.success.to_rgba_array(),
+        }
+    }
+
+    /// Returns a copy of this palette with its `accent` colour replaced (for brand accents).
+    pub const fn with_accent(&self, accent: ColorRgba) -> Self {
+        Self { accent, ..*self }
     }
 }
 

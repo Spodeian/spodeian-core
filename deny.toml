@@ -24,3 +24,29 @@ exceptions = [
     # egui's bundled fonts (Hack, Noto, Ubuntu-Light).
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
 ]
+
+[advisories]
+version = 2
+yanked = "warn"
+
+# Direction rule (§4.2): spodeian-ml, spodeian-labs, audio/worklet, and heavy ML/GPU/FFI deps
+# must never flow back into core.
+[bans]
+multiple-versions = "allow"
+deny = [
+    { name = "sml-schema" },
+    { name = "sml-runtime" },
+    { name = "sml-kernel" },
+    { name = "sml-lake" },
+    { name = "sml-infer" },
+    { name = "sml-py-bridge" },
+    { name = "spodeian-stats" },
+    { name = "spodeian-forecast" },
+    { name = "spodeian-crypto" },
+    { name = "spodeian-audio" },
+    { name = "spodeian-worklet" },
+    { name = "candle-core" },
+    { name = "candle-nn" },
+    { name = "wgpu" },
+    { name = "pyo3" },
+]

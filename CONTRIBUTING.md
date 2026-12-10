@@ -7,6 +7,15 @@ Thank you for contributing to this Spodeian project (`Copyright 2026 Liam (https
 - Target the `dev` branch for all pull requests (`main` is reserved for reviewed releases).
 - Ensure formatting (`cargo fmt --check`), lints (`cargo clippy --workspace --all-targets -- -D warnings`), docs (`RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace`), and tests (`cargo test --workspace`) pass before opening a PR.
 
+## Checks
+
+Checks run on your machine; GitHub Actions repeats them on `main` only.
+
+```bash
+git config core.hooksPath .githooks   # once per clone: blocks a push of unchecked commits to main
+bash tools/local-ci.sh                # runs the checks and records the result for HEAD
+```
+
 ## Contributor License Agreement (CLA)
 
 This repository is licensed under **PolyForm Noncommercial 1.0.0** (`PolyForm-Noncommercial-1.0.0`). Because PolyForm Noncommercial restricts commercial use and permits the project maintainer to grant separate commercial licenses:

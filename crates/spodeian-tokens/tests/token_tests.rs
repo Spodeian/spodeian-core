@@ -221,3 +221,53 @@ fn test_motion_and_font_scale_css() {
         "--a-motion-scale: 0;\n--a-font-scale: 1.5;\n"
     );
 }
+
+#[test]
+fn test_egui_rgba_conversion_and_palette_wcag_aa_contrast() {
+    for mode in ALL_MODES {
+        let palette = ThemePalette::for_mode(mode);
+        let rgba = palette.to_egui_rgba();
+
+        assert_eq!(rgba.background, palette.background.to_rgba_array());
+        assert_eq!(rgba.surface, palette.surface.to_rgba_array());
+        assert_eq!(rgba.border, palette.border.to_rgba_array());
+        assert_eq!(rgba.text_primary, palette.text_primary.to_rgba_array());
+        assert_eq!(rgba.text_secondary, palette.text_secondary.to_rgba_array());
+        assert_eq!(rgba.accent, palette.accent.to_rgba_array());
+        assert_eq!(rgba.error, palette.error.to_rgba_array());
+        assert_eq!(rgba.success, palette.success.to_rgba_array());
+
+        let custom_accent = ColorRgba::rgb(12, 34, 56);
+        assert_eq!(palette.with_accent(custom_accent).accent, custom_accent);
+
+        for (role_name, fg) in [
+            ("text_primary", palette.text_primary),
+            ("text_secondary", palette.text_secondary),
+            ("accent", palette.accent),
+            ("error", palette.error),
+            ("success", palette.success),
+        ] {
+            for (bg_name, bg) in [
+                ("background", palette.background),
+                ("surface", palette.surface),
+            ] {
+                assert!(
+                    ColorRgba::is_wcag_aa(fg, bg),
+                    "{mode:?} {role_name} on {bg_name} contrast {:.2}:1 < 4.5:1",
+                    ColorRgba::contrast_ratio(fg, bg),
+                );
+            }
+        }
+
+        if mode.is_high_contrast() {
+            assert!(ColorRgba::is_wcag_aaa(
+                palette.text_primary,
+                palette.background
+            ));
+            assert!(ColorRgba::is_wcag_aaa(
+                palette.text_primary,
+                palette.surface
+            ));
+        }
+    }
+}

@@ -20,6 +20,11 @@ use tracing::{error, info, warn};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 
+pub mod app_store;
+#[cfg(not(target_arch = "wasm32"))]
+pub use app_store::resolve_app_data_dir;
+pub use app_store::{AppStore, OpenOptions, StoreState};
+
 pub mod undo;
 #[doc = "**Stability: Stable** — moved here from `spodeian-ui` in v0.1.3"]
 pub use undo::UndoStack;
@@ -462,7 +467,7 @@ pub fn save_state_multi_tier(
     }
 }
 
-fn companion_path(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn companion_path(path: &Path, suffix: &str) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(suffix);
     PathBuf::from(os)

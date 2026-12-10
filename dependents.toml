@@ -1,0 +1,43 @@
+# Repos that depend on spodeian-core by git tag. On each `v*` tag,
+# .github/workflows/bump-dependents.yml opens a bump PR in each one.
+# Merging stays manual; PRs target `branch`.
+
+[[dependent]]
+repo = "Spodeian/spodeian-ml"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/page-portal"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/RainAI"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/ai-designer"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/Revisited-IPIP-NEO"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/behaviour-that-works"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/suzanne-loubris-counselling"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/algebra-engine"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/efficient-egui-template"
+branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/efficient-leptos-template"
+branch = "dev"

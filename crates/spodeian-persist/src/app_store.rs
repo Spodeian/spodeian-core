@@ -1,0 +1,459 @@
+//! High-level typed application state store ([`AppStore`]).
+//!
+//! Native targets store state as an atomic [`VersionedSnapshot`] JSON file under
+//! [`resolve_app_data_dir`] (with `.bak` backup recovery and one-time legacy-key
+//! migration). Browser (`wasm32`) targets store the [`VersionedSnapshot`] in IndexedDB
+//! under `{id}.state` and migrate/clean up `localStorage` legacy keys once.
+
+use crate::{StorageError, VersionedSnapshot};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::marker::PhantomData;
+use std::time::Duration;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::save_state_atomic_file;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(target_arch = "wasm32")]
+use crate::StateMigrator;
+
+#[cfg(target_arch = "wasm32")]
+use spodeian_cache::web::IndexedDbStore;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
+
+/// Default debounce window for frequent state updates (ecosystem plan §7.2).
+pub const DEFAULT_SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+
+#[cfg(target_arch = "wasm32")]
+const IDB_STORE_NAME: &str = "state";
+#[cfg(target_arch = "wasm32")]
+const IDB_RECORD_KEY: &str = "primary";
+
+/// State types managed by [`AppStore`].
+pub trait StoreState: Serialize + DeserializeOwned {
+    /// Current schema version written into every [`VersionedSnapshot`].
+    const SCHEMA: u32;
+
+    /// Converts a loaded JSON value from `from_schema` into `Self`.
+    ///
+    /// By default, deserializes `raw` directly (supporting additive fields with
+    /// `#[serde(default)]`).
+    fn migrate(_from_schema: u32, raw: serde_json::Value) -> Result<Self, StorageError> {
+        serde_json::from_value(raw).map_err(|e| StorageError::DeserializationFailed(e.to_string()))
+    }
+}
+
+/// Outcome of an [`AppStore::save`] call.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum SaveOutcome {
+    /// State was durably written to the backing store.
+    Saved,
+    /// Writing failed; non-blocking UIs can surface a toast without dropping in-memory state.
+    Failed(StorageError),
+}
+
+impl SaveOutcome {
+    /// Returns `true` when the snapshot was durably written.
+    pub fn is_saved(&self) -> bool {
+        matches!(self, Self::Saved)
+    }
+}
+
+/// Options used to open an [`AppStore`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenOptions {
+    /// Application / site identifier (`SITE.id`), used to derive storage names.
+    pub id: String,
+    /// Legacy storage keys / filenames to probe and clean up if primary state is missing.
+    pub legacy_keys: Vec<String>,
+    /// Minimum interval between debounced writes in [`AppStore::save_if_due`].
+    pub debounce: Duration,
+}
+
+impl OpenOptions {
+    /// Builds default options for `id` with a 500 ms debounce window.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            legacy_keys: Vec::new(),
+            debounce: DEFAULT_SAVE_DEBOUNCE,
+        }
+    }
+
+    /// Sets legacy keys to migrate when primary state does not yet exist.
+    pub fn with_legacy_keys<I, S>(mut self, keys: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.legacy_keys = keys.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Overrides the debounce interval used by [`AppStore::save_if_due`].
+    pub fn with_debounce(mut self, debounce: Duration) -> Self {
+        self.debounce = debounce;
+        self
+    }
+}
+
+/// Resolves the per-app native data directory for `id` without extra crate dependencies.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn resolve_app_data_dir(id: &str) -> PathBuf {
+    let base = native_data_root().unwrap_or_else(std::env::temp_dir);
+    base.join("spodeian").join(sanitize_key(id))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_data_root() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .map(PathBuf::from)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    }
+}
+
+fn sanitize_key(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "app".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+/// Typed, schema-versioned application state store.
+#[derive(Debug)]
+pub struct AppStore<T> {
+    id: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    primary_path: PathBuf,
+    #[cfg(target_arch = "wasm32")]
+    db: IndexedDbStore,
+    #[cfg(target_arch = "wasm32")]
+    persisted_requested: bool,
+    debounce: Duration,
+    dirty_since: Option<Instant>,
+    _marker: PhantomData<T>,
+}
+
+impl<T: StoreState> AppStore<T> {
+    /// Opens the store for `id`, migrating `legacy_keys` once when primary state does not yet exist.
+    pub async fn open(id: &str, legacy_keys: &[&str]) -> Result<(Self, Option<T>), StorageError> {
+        let mut opts = OpenOptions::new(id);
+        opts.legacy_keys = legacy_keys.iter().map(|s| (*s).to_owned()).collect();
+        Self::open_with(opts).await
+    }
+
+    /// Opens the store using explicit [`OpenOptions`].
+    pub async fn open_with(options: OpenOptions) -> Result<(Self, Option<T>), StorageError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = resolve_app_data_dir(&options.id);
+            let refs: Vec<&str> = options.legacy_keys.iter().map(String::as_str).collect();
+            Self::open_in_dir_with(dir, &options.id, &refs, options.debounce).await
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::open_web_with(options).await
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn open_web_with(options: OpenOptions) -> Result<(Self, Option<T>), StorageError> {
+        let safe_id = sanitize_key(&options.id);
+        let db_name = format!("{safe_id}.state");
+        let db = IndexedDbStore::open(&db_name, IDB_STORE_NAME).await?;
+        let store = Self {
+            id: safe_id,
+            db,
+            persisted_requested: false,
+            debounce: options.debounce,
+            dirty_since: None,
+            _marker: PhantomData,
+        };
+
+        if let Some(bytes) = store.db.get_bytes(IDB_RECORD_KEY).await? {
+            let content = String::from_utf8(bytes)
+                .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?;
+            let state = decode_snapshot_str::<T>(&content)?;
+            return Ok((store, Some(state)));
+        }
+
+        if let Some(migrated) = load_legacy_local_storage::<T>(&options.legacy_keys) {
+            let json = StateMigrator::serialize_versioned(&migrated, T::SCHEMA, unix_secs())?;
+            store.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await?;
+            remove_legacy_local_storage(&options.legacy_keys);
+            return Ok((store, Some(migrated)));
+        }
+
+        Ok((store, None))
+    }
+
+    /// Opens the native store in an explicit directory (primarily for tests and custom roots).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn open_in_dir(
+        dir: impl AsRef<Path>,
+        id: &str,
+        legacy_keys: &[&str],
+    ) -> Result<(Self, Option<T>), StorageError> {
+        Self::open_in_dir_with(dir, id, legacy_keys, DEFAULT_SAVE_DEBOUNCE).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn open_in_dir_with(
+        dir: impl AsRef<Path>,
+        id: &str,
+        legacy_keys: &[&str],
+        debounce: Duration,
+    ) -> Result<(Self, Option<T>), StorageError> {
+        let dir = dir.as_ref();
+        let safe_id = sanitize_key(id);
+        let primary_path = dir.join(format!("{safe_id}.state.json"));
+        let store = Self {
+            id: safe_id,
+            primary_path,
+            debounce,
+            dirty_since: None,
+            _marker: PhantomData,
+        };
+
+        if let Some(state) = load_migrated_atomic::<T>(&store.primary_path)? {
+            return Ok((store, Some(state)));
+        }
+
+        if let Some(migrated) = load_legacy_files::<T>(dir, legacy_keys)? {
+            save_state_atomic_file(&store.primary_path, &migrated, T::SCHEMA, unix_secs())?;
+            remove_legacy_files(dir, legacy_keys);
+            return Ok((store, Some(migrated)));
+        }
+
+        Ok((store, None))
+    }
+
+    /// Returns the store's application identifier.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Updates the debounce interval used by [`Self::save_if_due`].
+    pub fn set_debounce(&mut self, debounce: Duration) {
+        self.debounce = debounce;
+    }
+
+    /// Atomically writes `state` as a [`VersionedSnapshot`] at [`StoreState::SCHEMA`].
+    pub async fn save(&mut self, state: &T) -> SaveOutcome {
+        self.dirty_since = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            match save_state_atomic_file(&self.primary_path, state, T::SCHEMA, unix_secs()) {
+                Ok(()) => SaveOutcome::Saved,
+                Err(e) => SaveOutcome::Failed(e),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let json = match StateMigrator::serialize_versioned(state, T::SCHEMA, unix_secs()) {
+                Ok(j) => j,
+                Err(e) => return SaveOutcome::Failed(e),
+            };
+            match self.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await {
+                Ok(()) => {
+                    // Request durable browser storage only after a user save succeeds (§7.2).
+                    if !self.persisted_requested {
+                        self.persisted_requested = true;
+                        crate::request_persistent_storage();
+                    }
+                    SaveOutcome::Saved
+                }
+                Err(e) => SaveOutcome::Failed(StorageError::Cache(e)),
+            }
+        }
+    }
+
+    /// Marks state dirty on first call and writes once [`OpenOptions::debounce`] has elapsed.
+    pub async fn save_if_due(&mut self, state: &T) -> Option<SaveOutcome> {
+        let start = *self.dirty_since.get_or_insert_with(Instant::now);
+        if start.elapsed() >= self.debounce {
+            Some(self.save(state).await)
+        } else {
+            None
+        }
+    }
+
+    /// Clears persisted state for this store.
+    pub async fn reset(&mut self) -> Result<(), StorageError> {
+        self.dirty_since = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            remove_if_exists(&self.primary_path)?;
+            let bak = crate::companion_path(&self.primary_path, ".bak");
+            remove_if_exists(&bak)?;
+            let tmp = crate::companion_path(&self.primary_path, ".tmp");
+            remove_if_exists(&tmp)?;
+            Ok(())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.db.delete(IDB_RECORD_KEY).await?;
+            Ok(())
+        }
+    }
+
+    /// Closes the underlying IndexedDB handle on browser targets.
+    #[cfg(target_arch = "wasm32")]
+    pub fn close(self) {
+        self.db.close();
+    }
+
+    /// Path of the primary state file on native targets.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn primary_path(&self) -> &Path {
+        &self.primary_path
+    }
+}
+
+fn unix_secs() -> f64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() / 1000.0
+    }
+}
+
+fn decode_snapshot_str<T: StoreState>(content: &str) -> Result<T, StorageError> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Err(StorageError::EmptyContent);
+    }
+    let val = serde_json::from_str::<serde_json::Value>(trimmed)
+        .map_err(|e| StorageError::DeserializationFailed(format!("JSON error: {e}")))?;
+    parse_and_migrate::<T>(val)
+}
+
+fn parse_and_migrate<T: StoreState>(val: serde_json::Value) -> Result<T, StorageError> {
+    if let Ok(snapshot) =
+        serde_json::from_value::<VersionedSnapshot<serde_json::Value>>(val.clone())
+    {
+        return T::migrate(snapshot.schema_version, snapshot.payload);
+    }
+    T::migrate(0, val)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_legacy_local_storage<T: StoreState>(legacy_keys: &[String]) -> Option<T> {
+    let storage = web_sys::window()?.local_storage().ok().flatten()?;
+    for key in legacy_keys {
+        if let Ok(Some(content)) = storage.get_item(key)
+            && let Ok(state) = decode_snapshot_str::<T>(&content)
+        {
+            return Some(state);
+        }
+    }
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+fn remove_legacy_local_storage(legacy_keys: &[String]) {
+    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return;
+    };
+    for key in legacy_keys {
+        let _ = storage.remove_item(key);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remove_if_exists(path: &Path) -> Result<(), StorageError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(StorageError::Io(e)),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_migrated_atomic<T: StoreState>(path: &Path) -> Result<Option<T>, StorageError> {
+    let bak = crate::companion_path(path, ".bak");
+    for candidate in [path, bak.as_path()] {
+        if let Ok(content) = std::fs::read_to_string(candidate) {
+            match decode_snapshot_str::<T>(&content) {
+                Ok(state) => return Ok(Some(state)),
+                Err(e) => tracing::warn!(
+                    "Failed to decode state candidate {}: {e}",
+                    candidate.display()
+                ),
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn legacy_candidates(dir: &Path, key: &str) -> Vec<PathBuf> {
+    let safe = sanitize_key(key);
+    let exact = dir.join(&safe);
+    let with_ext = dir.join(format!("{safe}.json"));
+    if exact == with_ext {
+        vec![with_ext]
+    } else {
+        vec![with_ext, exact]
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_legacy_files<T: StoreState>(
+    dir: &Path,
+    legacy_keys: &[&str],
+) -> Result<Option<T>, StorageError> {
+    for &key in legacy_keys {
+        for path in legacy_candidates(dir, key) {
+            if let Ok(content) = std::fs::read_to_string(&path)
+                && let Ok(state) = decode_snapshot_str::<T>(&content)
+            {
+                return Ok(Some(state));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remove_legacy_files(dir: &Path, legacy_keys: &[&str]) {
+    for &key in legacy_keys {
+        for path in legacy_candidates(dir, key) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}

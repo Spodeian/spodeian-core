@@ -1,0 +1,57 @@
+name: Bump dependents
+
+# On a version tag, open a bump PR in every repo listed in dependents.toml.
+# Needs the secret BUMP_TOKEN: a fine-grained token with contents and
+# pull-requests write on those repos only (plan §11.3).
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to bump to (for a test run)"
+        required: true
+      only:
+        description: "Only this owner/repo (optional)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      tag: ${{ steps.m.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, tomllib
+          deps = tomllib.load(open("dependents.toml", "rb"))["dependent"]
+          only = os.environ.get("ONLY")
+          if only:
+              deps = [d for d in deps if d["repo"] == only]
+          print("matrix=" + (json.dumps({"include": deps}) if deps else ""))
+          print("tag=" + os.environ["TAG"])
+          PY
+
+  bump:
+    needs: list
+    if: needs.list.outputs.matrix != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.list.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Open bump PR
+        env:
+          GH_TOKEN: ${{ secrets.BUMP_TOKEN }}
+        run: scripts/bump-dependent.sh "${{ matrix.repo }}" "${{ matrix.branch }}" "${{ needs.list.outputs.tag }}"

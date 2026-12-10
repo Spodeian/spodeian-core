@@ -1,0 +1,24 @@
+{
+  "raw_document_text": "f(x) = a * x^2 + c\nintegrate(f(x), x)",
+  "slider_values": {
+    "a": 2.0,
+    "c": -3.0
+  },
+  "symbol_metadata": {
+    "a": {
+      "name": "a",
+      "role": "Parameter",
+      "cur_val": 2.0,
+      "min_val": -10.0,
+      "max_val": 10.0,
+      "domain_type": "Real",
+      "unit_str": null
+    }
+  },
+  "card_modes": {
+    "line_0": "Inline"
+  },
+  "explicit_plots": [
+    "f(x)"
+  ]
+}

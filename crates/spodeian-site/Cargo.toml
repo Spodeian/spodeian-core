@@ -1,0 +1,45 @@
+[package]
+name = "spodeian-site"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The site kit: one const manifest that describes a site's pages, surfaces, API routes and rules"
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[features]
+# The build pipeline, for a project's `xtask`. Never enable it in browser or Worker crates.
+build = ["dep:serde", "dep:serde_json", "dep:spodeian-web-utils"]
+# Browser APIs and runtime.
+web = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+# Cloudflare Worker runtime and API server.
+server = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
+
+[dependencies]
+spodeian-tokens = { workspace = true }
+web-time = { workspace = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+spodeian-web-utils = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["CssStyleDeclaration", "CustomEvent", "CustomEventInit", "MediaQueryList"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", features = ["rt", "time"] }
+
+[dev-dependencies]
+# So that `cargo test --workspace` covers the pipeline without `--all-features`.
+spodeian-site = { path = ".", features = ["build"] }
+serde_json = { workspace = true }
+trybuild = "1"

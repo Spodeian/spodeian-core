@@ -1,0 +1,647 @@
+//! One publish pipeline for every project type: stages 1–4 (`check`, client build, pre-render,
+//! finalise) and `dist/report.json`. Deploy, serve and rollback are later stages.
+//!
+//! **Stability: Experimental**
+//!
+//! **Contexts: build**
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, fmt, fs, io};
+
+use serde::{Deserialize, Serialize};
+
+use super::finalise::{self, FinaliseOptions};
+use crate::guard::{self, Severity};
+use crate::manifest::{Env, Mount, PageDef, Render, SiteManifest};
+
+const WASM: &str = "wasm32-unknown-unknown";
+
+/// What the pipeline builds.
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone, Copy)]
+pub struct Project<'a> {
+    /// The workspace root.
+    pub root: &'a Path,
+    /// The site's manifest.
+    pub site: &'a SiteManifest,
+    /// Wording kept outside the manifest, as `(const id, text)`.
+    pub content: &'a [(&'a str, &'a str)],
+    /// `SITE_ENV`.
+    pub env: Env,
+}
+
+/// `[workspace.metadata.spodeian]`: what `xtask` must know before compiling anything.
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Shape {
+    /// The Leptos browser runtime.
+    pub client: Client,
+    /// There are API routes or edge pages.
+    #[serde(default)]
+    pub worker: bool,
+    /// The site installs as an app.
+    #[serde(default)]
+    pub pwa: bool,
+    /// Wrangler environment per `SITE_ENV`; `""` is the top level.
+    #[serde(default)]
+    pub wrangler_envs: BTreeMap<String, String>,
+}
+
+/// The Leptos browser runtime of a [`Shape`].
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Client {
+    /// Pre-rendered HTML only.
+    None,
+    /// Leptos islands.
+    Islands,
+    /// Whole-page hydration.
+    Hydrate,
+    /// Client-side rendering.
+    Csr,
+}
+
+/// A content or consistency problem found by [`check`].
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Finding {
+    /// Page id, const id or manifest part.
+    pub location: String,
+    /// What is wrong.
+    pub problem: String,
+    /// Only warns, so it doesn't fail the build.
+    pub warning: bool,
+    /// `Some(reason)` when a guard exception covers it; it is neither a warning nor a failure.
+    pub allowed: Option<&'static str>,
+}
+
+/// `dist/report.json`.
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    /// The commit built.
+    pub build_id: String,
+    /// `dev`, `preview` or `production`.
+    pub env: &'static str,
+    /// `off` without a Worker, else `preview` or `live`.
+    pub api_mode: &'static str,
+    /// Bytes of every file under `dist/public`.
+    pub sizes: BTreeMap<String, u64>,
+    /// What the checks found.
+    pub findings: Vec<Finding>,
+    /// Page paths.
+    pub pages: Vec<&'static str>,
+    /// Worker routes with their reasons.
+    pub routes: Vec<String>,
+    /// Embedded egui surface names left unchecked because the site has edge pages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchecked_surfaces: Vec<&'static str>,
+}
+
+/// Why the pipeline stopped.
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug)]
+pub struct Error(pub(crate) String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Self(error.to_string())
+    }
+}
+
+/// Stage 1: the content checks, then formatting and lints for the project's mode.
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// An error finding that no exception covers, a failing command, or unreadable project metadata.
+pub fn check(project: &Project<'_>) -> Result<Vec<Finding>, Error> {
+    let (shape, _) = metadata(project.root)?;
+    let findings = content_findings(project, &shape);
+    verdict(&findings)?;
+    run(project, &check_steps(project.root, shape.client))?;
+    Ok(findings)
+}
+
+/// Stages 1 to 4, then `dist/report.json`. Replaces `dist/public`, `dist/worker` and the report.
+///
+/// Uses [`finalise::default_page_html`] to pre-render `Render::Build` pages; see [`build_with`]
+/// to supply a Leptos renderer.
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// As [`check`], or a failing client build, pre-render, or finalise scan. The report is still
+/// written when checks fail, so the findings can be read from it.
+pub fn build(project: &Project<'_>) -> Result<Report, Error> {
+    build_with(project, |page| {
+        Ok(finalise::default_page_html(project.site, page))
+    })
+}
+
+/// Stages 1 to 4 with a custom page renderer, writing `dist/report.json`.
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// As [`build`].
+pub fn build_with<F>(project: &Project<'_>, render_page: F) -> Result<Report, Error>
+where
+    F: FnMut(&PageDef) -> Result<String, Error>,
+{
+    let (shape, target) = metadata(project.root)?;
+    let dist = project.root.join("dist");
+    let public = dist.join("public");
+    for old in [&public, &dist.join("worker")] {
+        if old.exists() {
+            fs::remove_dir_all(old)?;
+        }
+    }
+    fs::create_dir_all(&public)?;
+
+    let mut report = Report {
+        build_id: build_id(project.root),
+        env: env_name(project.env),
+        api_mode: match (shape.worker, project.env) {
+            (false, _) => "off",
+            (true, Env::Production) => "live",
+            (true, _) => "preview",
+        },
+        sizes: BTreeMap::new(),
+        findings: content_findings(project, &shape),
+        pages: project.site.pages.iter().map(|p| p.path).collect(),
+        routes: project
+            .site
+            .api
+            .iter()
+            .map(|r| format!("{:?} {} {:?}", r.method, r.path, r.why))
+            .collect(),
+        unchecked_surfaces: Vec::new(),
+    };
+    let report_path = dist.join("report.json");
+    let write = |report: &Report| -> Result<(), Error> {
+        fs::write(&report_path, serde_json::to_vec_pretty(report)?)?;
+        Ok(())
+    };
+    write(&report)?;
+    verdict(&report.findings)?;
+    run(project, &check_steps(project.root, shape.client))?;
+    run(project, &client_steps(project, shape.client, &target))?;
+    finalise::prerender(&public, project.site, render_page)?;
+    let (finalise_out, finalise_res) = finalise::finalise_with_report(
+        &public,
+        project.site,
+        &FinaliseOptions {
+            env: project.env,
+            client: shape.client,
+            pwa: shape.pwa,
+            build_id: report.build_id.clone(),
+        },
+    );
+    report.findings.extend(finalise_out.findings);
+    report.unchecked_surfaces = finalise_out.unchecked_surfaces;
+    sizes(&public, &public, &mut report.sizes)?;
+    write(&report)?;
+    finalise_res?;
+    Ok(report)
+}
+
+/// Prints every finding and fails if any error has no exception.
+pub(crate) fn verdict(findings: &[Finding]) -> Result<(), Error> {
+    let mut failed = 0;
+    for f in findings {
+        let (problem, location) = (&f.problem, &f.location);
+        match f.allowed {
+            Some(reason) => println!("allowed: {problem} in {location} ({reason})"),
+            None if f.warning => println!("warning: {problem} in {location}"),
+            None => {
+                println!("error: {problem} in {location}");
+                failed += 1;
+            }
+        }
+    }
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(Error(format!("{failed} content check(s) failed")))
+    }
+}
+
+/// Every string reachable from the manifest, as `(location, text)`.
+fn texts(site: &SiteManifest) -> Vec<(&str, &str)> {
+    let b = &site.brand;
+    let brand = [
+        b.name,
+        b.legal_name,
+        b.abn,
+        b.tagline,
+        b.logo,
+        b.analytics_token,
+        b.booking_url,
+    ];
+    let mut out: Vec<(&str, &str)> = brand.map(|text| ("brand", text)).to_vec();
+    out.push(("base_url", site.base_url));
+    for p in site.pages {
+        out.extend([p.title, p.description, p.nav_label].map(|text| (p.id, text)));
+    }
+    for group in site.footer {
+        out.push(("footer", group.title));
+        for link in group.links {
+            out.extend([("footer", link.label), ("footer", link.href)]);
+        }
+    }
+    out.extend(site.notices.iter().map(|n| ("notices", n.text)));
+    out.extend(site.egui.iter().map(|s| (s.name, s.fallback)));
+    out.extend(site.ecosystem.map(|e| ("ecosystem", e.hub_url)));
+    for entry in site.ecosystem.iter().flat_map(|e| e.entries) {
+        out.extend([entry.title, entry.tagline, entry.url].map(|text| (entry.id, text)));
+    }
+    out
+}
+
+fn content_findings(project: &Project<'_>, shape: &Shape) -> Vec<Finding> {
+    let site = project.site;
+    let rules = &site.guard;
+    let finding = |location: &str, problem: String| Finding {
+        location: location.to_string(),
+        problem,
+        warning: false,
+        allowed: None,
+    };
+    let mut all = texts(site);
+    all.extend_from_slice(project.content);
+
+    let mut found: Vec<Finding> = all
+        .iter()
+        .flat_map(|&(location, text)| {
+            guard::check_text(text, location, rules)
+                .into_iter()
+                .map(move |f| Finding {
+                    location: location.to_string(),
+                    problem: format!("\"{}\"", f.pattern),
+                    warning: f.severity == Severity::Warning,
+                    allowed: f.allowed,
+                })
+        })
+        .collect();
+    found.extend(
+        guard::missing_required(all.iter().map(|&(_, text)| text), rules)
+            .into_iter()
+            .map(|term| finding("site", format!("required \"{term}\" is missing"))),
+    );
+    for p in site.pages {
+        if p.draft && project.env == Env::Production {
+            found.push(finding(p.id, "draft page in production".to_string()));
+        }
+        if !shape.worker && matches!(p.render, Render::Edge { .. }) {
+            found.push(finding(p.id, "edge page but worker = false".to_string()));
+        }
+    }
+    if !shape.worker && (!site.api.is_empty() || site.accounts.is_some()) {
+        let problem = "API routes or accounts but worker = false".to_string();
+        found.push(finding("site", problem));
+    }
+    found
+}
+
+/// A command and the directory it runs in.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Step {
+    program: &'static str,
+    args: Vec<OsString>,
+    dir: PathBuf,
+}
+
+pub(crate) fn step<S: Into<OsString>>(
+    program: &'static str,
+    dir: &Path,
+    args: impl IntoIterator<Item = S>,
+) -> Step {
+    Step {
+        program,
+        args: args.into_iter().map(Into::into).collect(),
+        dir: dir.to_path_buf(),
+    }
+}
+
+/// Leptos projects follow the templates' layout: `app` has the `ssr` and `hydrate` features and
+/// `web` is the browser crate.
+fn check_steps(root: &Path, client: Client) -> Vec<Step> {
+    let clippy = |extra: &[&str]| {
+        let args = [&["clippy"], extra, &["--", "-D", "warnings"]].concat();
+        step("cargo", root, args)
+    };
+    let mut steps = vec![step("cargo", root, ["fmt", "--all", "--", "--check"])];
+    match client {
+        Client::None => steps.push(clippy(&["--workspace", "--all-targets"])),
+        Client::Csr => steps.extend([
+            clippy(&["--workspace", "--all-targets"]),
+            clippy(&["--workspace", "--target", WASM]),
+        ]),
+        Client::Islands | Client::Hydrate => steps.extend([
+            clippy(&["--workspace", "--all-targets", "--features", "app/ssr"]),
+            clippy(&[
+                "-p",
+                "app",
+                "-p",
+                "web",
+                "--target",
+                WASM,
+                "--features",
+                "app/hydrate,web/hydrate",
+            ]),
+        ]),
+    }
+    steps
+}
+
+/// Leptos bundles stay where cargo-leptos puts them, for the render stage; Trunk and
+/// wasm-bindgen output goes straight to `dist/public`.
+fn client_steps(project: &Project<'_>, client: Client, target: &Path) -> Vec<Step> {
+    let root = project.root;
+    let public = root.join("dist").join("public");
+    let release = project.env != Env::Dev;
+    let optimised = |mut args: Vec<OsString>| {
+        if release {
+            args.push("--release".into());
+        }
+        args
+    };
+    let trunk = |dir: &Path, url: &str| {
+        let out = public.join(url.trim_matches('/'));
+        let args: Vec<OsString> = vec![
+            "build".into(),
+            "--public-url".into(),
+            url.into(),
+            "--dist".into(),
+            out.into(),
+        ];
+        step("trunk", dir, optimised(args))
+    };
+
+    let mut steps = match client {
+        Client::None => Vec::new(),
+        Client::Islands | Client::Hydrate => {
+            let args = ["leptos", "build", "--frontend-only"].map(OsString::from);
+            vec![step("cargo", root, optimised(args.to_vec()))]
+        }
+        Client::Csr => vec![trunk(root, "/")],
+    };
+    for surface in project.site.egui {
+        let name = format!("egui-{}", surface.name);
+        match surface.mount {
+            Mount::Page(url) => steps.push(trunk(&root.join("crates").join(&name), url)),
+            Mount::Embedded => {
+                let args = ["build", "-p", &name, "--target", WASM].map(OsString::from);
+                steps.push(step("cargo", root, optimised(args.to_vec())));
+                let profile = if release { "release" } else { "debug" };
+                let wasm = target
+                    .join(WASM)
+                    .join(profile)
+                    .join(format!("{}.wasm", name.replace('-', "_")));
+                let args: Vec<OsString> = vec![
+                    "--target".into(),
+                    "web".into(),
+                    "--no-typescript".into(),
+                    "--out-name".into(),
+                    surface.name.into(),
+                    "--out-dir".into(),
+                    public.join("egui").join(surface.name).into(),
+                    wasm.into(),
+                ];
+                steps.push(step("wasm-bindgen", root, args));
+            }
+        }
+    }
+    steps
+}
+
+/// The variables that add `--cfg spodeian_production` without dropping the project's own flags.
+///
+/// `RUSTFLAGS` replaces `.cargo/config.toml` flags, so it is extended only when already set.
+/// Otherwise the per-target variables are used, which Cargo joins with the config's.
+// shortcut: per-target flags hide a `[build] rustflags` entry; no project has one. Use
+// `--config` on every cargo call if one appears (trunk and cargo-leptos can't pass it).
+fn production_flags(var: impl Fn(&str) -> Option<String>, host: &str) -> Vec<(String, String)> {
+    const CFG: &str = "--cfg spodeian_production";
+    let extend = |name: &str, separator: &str, flags: &str| {
+        let value = match var(name) {
+            Some(old) if !old.is_empty() => format!("{old}{separator}{flags}"),
+            _ => flags.to_string(),
+        };
+        (name.to_string(), value)
+    };
+    if var("CARGO_ENCODED_RUSTFLAGS").is_some() {
+        let flags = CFG.replace(' ', "\u{1f}");
+        return vec![extend("CARGO_ENCODED_RUSTFLAGS", "\u{1f}", &flags)];
+    }
+    if var("RUSTFLAGS").is_some() {
+        return vec![extend("RUSTFLAGS", " ", CFG)];
+    }
+    [host, WASM]
+        .map(|triple| {
+            let triple = triple.to_uppercase().replace('-', "_");
+            extend(&format!("CARGO_TARGET_{triple}_RUSTFLAGS"), " ", CFG)
+        })
+        .to_vec()
+}
+
+pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
+    let flags = if project.env == Env::Production {
+        let version = output(Command::new("rustc").arg("-vV"))?;
+        let host = version
+            .lines()
+            .find_map(|l| l.strip_prefix("host: "))
+            .ok_or_else(|| Error("rustc -vV names no host".to_string()))?;
+        production_flags(|name| env::var(name).ok(), host)
+    } else {
+        Vec::new()
+    };
+    for s in steps {
+        let line = format!("{} {:?}", s.program, s.args);
+        println!("$ {line}");
+        let status = Command::new(s.program)
+            .args(&s.args)
+            .current_dir(&s.dir)
+            .env("SITE_ENV", env_name(project.env))
+            .envs(flags.iter().map(|(k, v)| (k, v)))
+            .status()
+            .map_err(|e| Error(format!("could not start {line}: {e}")))?;
+        if !status.success() {
+            return Err(Error(format!("failed ({status}): {line}")));
+        }
+    }
+    Ok(())
+}
+
+fn output(command: &mut Command) -> Result<String, Error> {
+    let out = command.output()?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(Error(format!("{command:?} failed: {stderr}")));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The project's [`Shape`] and Cargo's target directory.
+pub(crate) fn metadata(root: &Path) -> Result<(Shape, PathBuf), Error> {
+    let json = output(
+        Command::new("cargo")
+            .args(["metadata", "--no-deps", "--format-version", "1"])
+            .current_dir(root),
+    )?;
+    let json: serde_json::Value = serde_json::from_str(&json)?;
+    let shape = Shape::deserialize(&json["metadata"]["spodeian"])
+        .map_err(|e| Error(format!("[workspace.metadata.spodeian]: {e}")))?;
+    let target = json["target_directory"]
+        .as_str()
+        .ok_or_else(|| Error("cargo metadata names no target directory".to_string()))?;
+    Ok((shape, PathBuf::from(target)))
+}
+
+pub(crate) fn build_id(root: &Path) -> String {
+    output(
+        Command::new("git")
+            .args(["rev-parse", "--short=12", "HEAD"])
+            .current_dir(root),
+    )
+    .map_or_else(|_| "unknown".to_string(), |id| id.trim().to_string())
+}
+
+const fn env_name(env: Env) -> &'static str {
+    match env {
+        Env::Dev => "dev",
+        Env::Preview => "preview",
+        Env::Production => "production",
+    }
+}
+
+fn sizes(public: &Path, dir: &Path, into: &mut BTreeMap<String, u64>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            sizes(public, &path, into)?;
+        } else if let Ok(name) = path.strip_prefix(public) {
+            let name = name.to_string_lossy().replace('\\', "/");
+            into.insert(name, fs::metadata(&path)?.len());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::EguiSurface;
+
+    fn lines(steps: &[Step]) -> Vec<String> {
+        steps
+            .iter()
+            .map(|s| {
+                let args: Vec<_> = s.args.iter().map(|a| a.to_string_lossy()).collect();
+                format!("{} {}", s.program, args.join(" ")).replace('\\', "/")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn client_build_per_mode_and_surface() {
+        const SITE: SiteManifest = SiteManifest {
+            egui: &[
+                EguiSurface {
+                    name: "app",
+                    mount: Mount::Page("/app/"),
+                    fallback: "",
+                },
+                EguiSurface {
+                    name: "chart",
+                    mount: Mount::Embedded,
+                    fallback: "",
+                },
+            ],
+            ..SiteManifest::DEFAULTS
+        };
+        let project = |site, env| Project {
+            root: Path::new("r"),
+            site,
+            content: &[],
+            env,
+        };
+        let build =
+            |site, client, env| lines(&client_steps(&project(site, env), client, Path::new("t")));
+        const EMPTY: SiteManifest = SiteManifest::DEFAULTS;
+        assert!(build(&EMPTY, Client::None, Env::Preview).is_empty());
+        assert_eq!(
+            build(&EMPTY, Client::Hydrate, Env::Dev),
+            ["cargo leptos build --frontend-only"]
+        );
+        assert_eq!(
+            build(&SITE, Client::Csr, Env::Production),
+            [
+                "trunk build --public-url / --dist r/dist/public/ --release",
+                "trunk build --public-url /app/ --dist r/dist/public/app --release",
+                "cargo build -p egui-chart --target wasm32-unknown-unknown --release",
+                "wasm-bindgen --target web --no-typescript --out-name chart \
+                 --out-dir r/dist/public/egui/chart \
+                 t/wasm32-unknown-unknown/release/egui_chart.wasm",
+            ]
+        );
+    }
+
+    #[test]
+    fn production_cfg_keeps_other_flags() {
+        let flags = |set: &'static [(&str, &str)]| {
+            let var = |name: &str| {
+                set.iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| (*v).to_string())
+            };
+            production_flags(var, "x86_64-pc-windows-msvc")
+        };
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let cfg = "--cfg spodeian_production";
+        assert_eq!(
+            flags(&[]),
+            [
+                pair("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS", cfg),
+                pair("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS", cfg),
+            ]
+        );
+        assert_eq!(
+            flags(&[("RUSTFLAGS", "-Dwarnings")]),
+            [pair("RUSTFLAGS", "-Dwarnings --cfg spodeian_production")]
+        );
+        assert_eq!(
+            flags(&[("CARGO_ENCODED_RUSTFLAGS", "-g")]),
+            [pair(
+                "CARGO_ENCODED_RUSTFLAGS",
+                "-g\u{1f}--cfg\u{1f}spodeian_production"
+            )]
+        );
+    }
+}

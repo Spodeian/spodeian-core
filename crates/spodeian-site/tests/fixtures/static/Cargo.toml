@@ -1,0 +1,11 @@
+[package]
+name = "static-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace, so core's commands leave it alone.
+[workspace]
+
+[workspace.metadata.spodeian]
+client = "none"

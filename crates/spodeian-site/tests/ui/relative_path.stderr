@@ -1,0 +1,20 @@
+error[E0080]: evaluation panicked: page path must start with '/': about
+ --> tests/ui/relative_path.rs:8:15
+  |
+8 | const _: () = SITE.validate();
+  |               ^^^^^^^^^^^^^^^ evaluation of `_` failed inside this call
+  |
+note: inside `spodeian_site::validate::<impl SiteManifest>::validate`
+ --> src/validate.rs
+  |
+  |                 fail("page path must start with '/': ", page.id);
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: inside `spodeian_site::validate::fail`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: src/validate.rs
+  |
+  |         Ok(message) => panic!("{}", message),
+  |                        --------------------- in this macro invocation
