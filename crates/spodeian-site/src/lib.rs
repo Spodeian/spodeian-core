@@ -13,6 +13,8 @@ pub mod icons;
 pub mod manifest;
 pub mod prefs;
 pub mod rt;
+#[cfg(feature = "server")]
+pub mod server;
 mod validate;
 #[cfg(feature = "web")]
 pub mod web;
