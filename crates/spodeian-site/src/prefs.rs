@@ -138,6 +138,59 @@ pub fn head_script(site: &crate::manifest::SiteManifest) -> String {
     )
 }
 
+/// Delegated handlers for the shell's controls, so a page needs no wasm for them: buttons with
+/// `data-sk-pref="theme"` or `"dyslexia"` change and save a preference, `data-sk-open="<id>"`
+/// opens that `<dialog>`, and a link inside a dialog closes it. Pair it with [`head_script`].
+///
+/// **Stability: Experimental** · **Contexts: build | browser | worker | native**
+#[must_use]
+pub fn controls_script(site: &crate::manifest::SiteManifest) -> String {
+    let key = escape_js_single(&storage_key(site.id));
+    let domain = escape_js_single(site.ecosystem.map_or("", |e| e.cookie_domain));
+    let cookie = escape_js_single(COOKIE_NAME);
+    format!(
+        "(function(){{\
+         var d=document,r=d.documentElement,K='{key}',C='{cookie}',D='{domain}',\
+         T=['dark','light','high-contrast-dark','high-contrast-light'],\
+         N=['Dark','Light','High contrast dark','High contrast light'];\
+         function read(){{\
+           try{{var v=localStorage.getItem(K);if(v)return v;}}catch(_){{}}\
+           var m=d.cookie.split('; ').filter(function(s){{return s.indexOf(C+'=')===0;}})[0];\
+           return m?m.slice(C.length+1).replace(/%3b/gi,';'):'';\
+         }}\
+         function write(k,v){{\
+           var f=read().split(';').filter(function(s){{return s&&s.split('=')[0]!==k;}});\
+           f.push(k+'='+v);var s=f.join(';');\
+           try{{localStorage.setItem(K,s);}}catch(_){{}}\
+           if(D)d.cookie=C+'='+s.replace(/;/g,'%3B')+'; Domain='+D+'; Path=/; Max-Age=31536000; SameSite=Lax; Secure';\
+           window.dispatchEvent(new CustomEvent('{PREFS_EVENT}',{{detail:s}}));\
+         }}\
+         function sync(){{\
+           var on=String(r.getAttribute('data-dyslexia')==='true');\
+           d.querySelectorAll('[data-sk-pref=dyslexia]').forEach(function(b){{\
+             if(b.getAttribute('aria-pressed')!==on)b.setAttribute('aria-pressed',on);\
+           }});\
+         }}\
+         function say(b,t){{var s=b.parentNode.querySelector('[role=status]');if(s)s.textContent=t;}}\
+         d.addEventListener('click',function(e){{\
+           var t=e.target.closest?e.target:e.target.parentNode,b=t.closest('[data-sk-pref],[data-sk-open]');\
+           if(!b){{var a=t.closest('dialog a');if(a)a.closest('dialog').close();return;}}\
+           var open=b.getAttribute('data-sk-open');\
+           if(open){{var g=d.getElementById(open);if(g&&!g.open)g.showModal();return;}}\
+           if(b.getAttribute('data-sk-pref')==='theme'){{\
+             var i=(T.indexOf(r.getAttribute('data-theme'))+1)%T.length;\
+             r.setAttribute('data-theme',T[i]);write('t',T[i]);say(b,'Theme: '+N[i]);\
+           }}else{{\
+             var on=r.getAttribute('data-dyslexia')!=='true';\
+             r.setAttribute('data-dyslexia',String(on));write('d',on?'1':'0');sync();\
+           }}\
+         }});\
+         new MutationObserver(sync).observe(r,{{childList:true,subtree:true}});\
+         sync();\
+         }})();"
+    )
+}
+
 impl Preferences {
     /// Such as `t=dark;d=1;m=r;f=1.1;c=none`. Unchosen theme and motion are left out.
     #[must_use]
@@ -241,6 +294,17 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controls_cycle_themes_in_the_rust_order() {
+        let script = controls_script(&crate::manifest::SiteManifest::DEFAULTS);
+        assert!(script.contains("T=['dark','light','high-contrast-dark','high-contrast-light']"));
+        let mut theme = ThemeMode::Dark;
+        for name in ["light", "high-contrast-dark", "high-contrast-light", "dark"] {
+            theme = theme.next();
+            assert_eq!(theme.as_str(), name);
+        }
+    }
 
     const THEMES: [ThemeMode; 4] = [
         ThemeMode::Dark,

@@ -308,6 +308,8 @@ pub fn emit_kit_scss(site: &SiteManifest) -> String {
     out.push_str(&spodeian_tokens::MotionPreference::system_preference_css(
         "sk-",
     ));
+    out.push('\n');
+    out.push_str(include_str!("shell.css"));
     if !site.brand.accent.is_empty() {
         let _ = writeln!(
             out,
