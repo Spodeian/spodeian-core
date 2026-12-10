@@ -92,7 +92,7 @@ fn every_xtask_command_runs_on_static_fixture() {
     assert!(root.join("dist/report.json").is_file());
     assert!(root.join("dist/public/index.html").is_file());
 
-    // 5. ci (with e2e false; e2e true returns explicit P3k stub error)
+    // 5. ci (this fixture has no e2e/ suite, so asking for it fails)
     let e2e_err = run(
         &config,
         Command::Ci {
@@ -101,7 +101,7 @@ fn every_xtask_command_runs_on_static_fixture() {
         },
     )
     .unwrap_err();
-    assert!(e2e_err.to_string().contains("P3k"), "{e2e_err}");
+    assert!(e2e_err.to_string().contains("e2e/"), "{e2e_err}");
 
     let ci_msg = run(
         &config,
@@ -138,4 +138,43 @@ fn every_xtask_command_runs_on_static_fixture() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn release_stops_when_ci_fails() {
+    let root = fixture_copy("release-stops");
+    let remote = root.with_extension("git");
+    if remote.exists() {
+        fs::remove_dir_all(&remote).unwrap();
+    }
+    fs::write(root.join(".gitignore"), "target/\ndist/\nCargo.lock\n").unwrap();
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=none"])
+            .args(args)
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "--quiet", "--initial-branch=dev"]);
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "fixture"]);
+    git(&["init", "--quiet", "--bare", remote.to_str().unwrap()]);
+    git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&["push", "--quiet", "origin", "dev"]);
+
+    let content = [("hero", "Lorem ipsum dolor sit amet")];
+    let config = XtaskConfig::new(&root, &SITE, &content);
+    // No e2e suite and filler text: either must stop it before `gh` is reached.
+    let error = run(&config, Command::Release).unwrap_err().to_string();
+    assert!(error.contains("no e2e/ suite"), "{error}");
+    fs::create_dir_all(root.join("e2e")).unwrap();
+    fs::write(root.join("e2e/package.json"), "{}\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "-m", "e2e"]);
+    git(&["push", "--quiet", "origin", "dev"]);
+    let error = run(&config, Command::Release).unwrap_err().to_string();
+    assert!(error.contains("content check"), "{error}");
 }

@@ -1695,6 +1695,7 @@ dependencies = [
  "spodeian-tokens",
  "spodeian-web-utils",
  "tokio",
+ "toml 0.8.23",
  "trybuild",
  "wasm-bindgen",
  "wasm-bindgen-futures",

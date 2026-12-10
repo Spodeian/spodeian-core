@@ -75,6 +75,7 @@ struct AppManifest<'a> {
     tagline: &'a str,
     url: &'a str,
     version: &'static str,
+    build: &'a str,
 }
 
 /// Renders every `Render::Build` page into `public`, strips per-render nonces, and asserts the
@@ -213,6 +214,7 @@ fn run_finalise(
         tagline: site.brand.tagline,
         url: site.base_url,
         version: env!("CARGO_PKG_VERSION"),
+        build: &options.build_id,
     };
     fs::write(
         well_known.join("spodeian-app.json"),

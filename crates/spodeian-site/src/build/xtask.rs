@@ -1,5 +1,5 @@
 //! The shared `xtask` CLI front end (§11.1): `check`, `css`, `prerender`, `finalise`,
-//! `build`, `ci`, and `new-page`.
+//! `build`, `ci`, `new-page`, `deploy`, `serve`, `seed`, `rollback`, `release` and `doctor`.
 //!
 //! Each project's `xtask` parses its CLI into [`Command`] and calls [`run`] or [`run_with`]
 //! against its [`SiteManifest`].
@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::deploy;
 use super::finalise::{self, FinaliseOptions};
 use super::pipeline::{self, Client, Error, Project, build_id, metadata, step};
 use crate::manifest::{Env, PageDef, SiteManifest};
@@ -74,7 +75,7 @@ pub enum Command {
     Ci {
         /// Target environment.
         env: Env,
-        /// Also serve `dist/` and run Playwright e2e (lands in P3k).
+        /// Also run Playwright in `e2e/`, whose `webServer` starts `xtask serve`.
         e2e: bool,
     },
     /// Renders every `Render::Build` page into `public/`.
@@ -105,6 +106,30 @@ pub enum Command {
         /// Human-readable page title.
         title: String,
     },
+    /// `build`, then migrations, `wrangler deploy` and the smoke check.
+    Deploy {
+        /// Target environment; required.
+        env: Env,
+    },
+    /// Serves `dist/` as deployed, with local bindings.
+    Serve {
+        /// `preview` or `dev`.
+        env: Env,
+    },
+    /// Loads `fixtures/seed/` into local or preview bindings.
+    Seed {
+        /// `dev` is local; `preview` is the preview bindings.
+        env: Env,
+    },
+    /// Restores the version recorded by the last deploy.
+    Rollback {
+        /// Target environment; required.
+        env: Env,
+    },
+    /// `ci --e2e` on `dev`, then the `dev` → `main` PR.
+    Release,
+    /// Checks this machine's tools and clone.
+    Doctor,
 }
 
 fn parse_env(value: &str) -> Result<Env, Error> {
@@ -143,7 +168,8 @@ where
     let mut iter = collected.iter().map(String::as_str);
     let Some(sub) = iter.next() else {
         return Err(Error(
-            "expected subcommand: build | check | ci | prerender | finalise | css | new-page"
+            "expected subcommand: build | check | ci | prerender | finalise | css | new-page | \
+             deploy | serve | seed | rollback | release | doctor"
                 .to_string(),
         ));
     };
@@ -234,6 +260,32 @@ where
             }
             Ok(Command::NewPage { id, title })
         }
+        "deploy" | "serve" | "seed" | "rollback" => {
+            let mut env = None;
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--env" => env = Some(parse_env(&next_flag_value("--env", &mut iter)?)?),
+                    other => return Err(Error(format!("unexpected argument for {sub}: {other}"))),
+                }
+            }
+            // What changes a deployment names its target; local tools default to dev.
+            let named = || env.ok_or_else(|| Error(format!("{sub} needs --env")));
+            Ok(match sub {
+                "deploy" => Command::Deploy { env: named()? },
+                "rollback" => Command::Rollback { env: named()? },
+                "serve" => Command::Serve {
+                    env: env.unwrap_or(Env::Preview),
+                },
+                _ => Command::Seed {
+                    env: env.unwrap_or(Env::Dev),
+                },
+            })
+        }
+        "release" | "doctor" => match iter.next() {
+            Some(extra) => Err(Error(format!("unexpected argument for {sub}: {extra}"))),
+            None if sub == "release" => Ok(Command::Release),
+            None => Ok(Command::Doctor),
+        },
         other => Err(Error(format!("unknown subcommand: {other}"))),
     }
 }
@@ -323,6 +375,37 @@ fn scaffold_page(root: &Path, id: &str, title: &str) -> Result<String, Error> {
     ))
 }
 
+/// `check`, tests, `build` and, with `e2e`, Playwright; records and posts the result.
+fn ci<F>(config: &XtaskConfig<'_>, env: Env, e2e: bool, render_page: F) -> Result<PathBuf, Error>
+where
+    F: FnMut(&PageDef) -> Result<String, Error>,
+{
+    let project = config.project(env);
+    let outcome: Result<(), Error> = (|| {
+        let suite = config.root.join("e2e");
+        if e2e && !suite.is_dir() {
+            return Err(Error("ci --e2e: this project has no e2e/ suite".into()));
+        }
+        pipeline::check(&project)?;
+        pipeline::run(
+            &project,
+            &[step("cargo", config.root, ["test", "--workspace"])],
+        )?;
+        pipeline::build_with(&project, render_page)?;
+        if e2e {
+            let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+            pipeline::run(&project, &[step(npx, &suite, ["playwright", "test"])])?;
+        }
+        Ok(())
+    })();
+    let stamp = record_ci(config.root, &outcome)?;
+    // A run without e2e must not satisfy the status that guards `main`.
+    if e2e || !config.root.join("e2e").is_dir() {
+        deploy::post_status(config.root, outcome.is_ok());
+    }
+    outcome.map(|()| stamp)
+}
+
 /// Runs an `xtask` [`Command`] with a custom page renderer for `Render::Build` pages.
 ///
 /// **Stability: Experimental** · **Contexts: build**
@@ -353,26 +436,25 @@ where
             Ok(format!("check passed ({} warning(s))", findings.len()))
         }
         Command::Ci { env, e2e } => {
-            if e2e {
-                // shortcut: e2e `serve` + Playwright orchestration lands in P3k, upgrade in P3k
-                return Err(Error(
-                    "ci --e2e requires xtask serve, which lands in P3k".to_string(),
-                ));
-            }
-            let project = config.project(env);
-            let outcome: Result<(), Error> = (|| {
-                pipeline::check(&project)?;
-                pipeline::run(
-                    &project,
-                    &[step("cargo", config.root, ["test", "--workspace"])],
-                )?;
-                pipeline::build_with(&project, render_page)?;
-                Ok(())
-            })();
-            let stamp = record_ci(config.root, &outcome)?;
-            outcome?;
+            let stamp = ci(config, env, e2e, render_page)?;
             Ok(format!("ci passed (recorded at {})", stamp.display()))
         }
+        Command::Deploy { env } => {
+            if env == Env::Production {
+                deploy::production_gate(config.root)?;
+            }
+            let project = config.project(env);
+            let report = pipeline::build_with(&project, render_page)?;
+            let url = deploy::deploy(&project, &report)?;
+            Ok(format!("deployed {} to {url}", report.build_id))
+        }
+        Command::Serve { env } => deploy::serve(&config.project(env)),
+        Command::Seed { env } => deploy::seed(&config.project(env)),
+        Command::Rollback { env } => deploy::rollback(&config.project(env)),
+        Command::Release => deploy::release(config.root, || {
+            ci(config, Env::Production, true, render_page).map(|_| ())
+        }),
+        Command::Doctor => deploy::doctor(config.root),
         Command::Prerender { out } => {
             let public = out.unwrap_or_else(|| config.root.join("dist/public"));
             let written = finalise::prerender(&public, config.site, &mut render_page)?;
@@ -485,6 +567,18 @@ mod tests {
             }
         );
         assert_eq!(parse_args(["css"]).unwrap(), Command::Css { out: None });
+        assert_eq!(
+            parse_args(["deploy", "--env", "preview"]).unwrap(),
+            Command::Deploy { env: Env::Preview }
+        );
+        assert_eq!(
+            parse_args(["seed"]).unwrap(),
+            Command::Seed { env: Env::Dev }
+        );
+        assert_eq!(parse_args(["release"]).unwrap(), Command::Release);
+        for bad in [&["deploy"][..], &["rollback"], &["doctor", "x"]] {
+            assert!(parse_args(bad).is_err(), "{bad:?}");
+        }
         assert_eq!(
             parse_args(["new-page", "pricing", "Pricing"]).unwrap(),
             Command::NewPage {
