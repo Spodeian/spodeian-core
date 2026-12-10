@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Builds every fixture site and runs the shared Playwright suite against each (plan §6.2 r7).
+# Needs `npm ci --prefix fixtures`, a Playwright Chromium, wrangler, cargo-leptos, Trunk and
+# worker-build.
+set -euo pipefail
+cd "$(dirname "$0")/../fixtures"
+for site in site-*; do
+  echo "== $site"
+  (
+    cd "$site"
+    cargo xtask css --out public/kit.css
+    cargo xtask build --env preview
+    cd e2e
+    npx --no-install playwright test
+  )
+done

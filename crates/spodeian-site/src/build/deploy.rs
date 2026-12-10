@@ -279,6 +279,17 @@ pub(crate) fn deploy(project: &Project<'_>, report: &Report) -> Result<String, E
         }
     }
 
+    if shape.worker {
+        // Bundled without uploading, so an oversized Worker changes nothing.
+        let dry = read(
+            root,
+            node_tool(root, "wrangler"),
+            &["deploy", "--dry-run", "--env", &environment],
+        )?;
+        let budget = shape.worker_budget_kb.unwrap_or(2048);
+        println!("{}", within_budget(&dry, budget)?);
+    }
+
     // Recorded before anything changes, so a failed deploy can still be rolled back.
     let previous = current_version(root, &environment);
     let path = root.join("dist/report.json");
@@ -303,6 +314,22 @@ pub(crate) fn deploy(project: &Project<'_>, report: &Report) -> Result<String, E
     };
     smoke(project, &shape, report, &url)?;
     Ok(url)
+}
+
+/// Checks wrangler's `gzip: <n> KiB` against the budget (§6.2 rule 10).
+fn within_budget(output: &str, budget_kb: u32) -> Result<String, Error> {
+    let size: f64 = output
+        .split_once("gzip:")
+        .and_then(|(_, rest)| rest.split_whitespace().next()?.parse().ok())
+        .ok_or_else(|| Error("wrangler named no compressed Worker size".into()))?;
+    if size > f64::from(budget_kb) {
+        return Err(Error(format!(
+            "the Worker is {size} KiB compressed, over the {budget_kb} KiB budget"
+        )));
+    }
+    Ok(format!(
+        "Worker: {size} KiB compressed (budget {budget_kb})"
+    ))
 }
 
 /// What one request must show.
@@ -730,6 +757,14 @@ pub(crate) fn doctor(project: &Project<'_>) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_worker_budget_reads_wranglers_size() {
+        let out = "Total Upload: 900.12 KiB / gzip: 304.50 KiB";
+        assert!(within_budget(out, 2048).unwrap().contains("304.5"));
+        assert!(within_budget(out, 300).is_err());
+        assert!(within_budget("no size here", 2048).is_err());
+    }
 
     #[test]
     fn reads_wrangler_output() {

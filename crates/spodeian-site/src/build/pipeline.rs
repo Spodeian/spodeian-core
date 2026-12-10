@@ -60,6 +60,10 @@ pub struct Shape {
     /// DKIM selector of the sending domain; Cloudflare Email Routing's if unset.
     #[serde(default)]
     pub dkim_selector: Option<String>,
+    /// Largest compressed Worker `deploy` accepts, in KiB; 2048 if unset (the free plan
+    /// stops at 3 MB).
+    #[serde(default)]
+    pub worker_budget_kb: Option<u32>,
 }
 
 /// The Leptos browser runtime of a [`Shape`].
