@@ -22,7 +22,7 @@ pub fn PrefsControls() -> impl IntoView {
                 "Change theme"
             </button>
             <button type="button" data-sk-pref="dyslexia" aria-pressed="false">
-                "Dyslexia font"
+                "Dyslexia-friendly text"
             </button>
             <span class="sk-visually-hidden" role="status"></span>
         </div>
@@ -56,7 +56,7 @@ fn page_links(
     view! { <ul>{items}</ul> }
 }
 
-/// The header: skip link, brand, primary pages, preferences and, on narrow screens, a menu in a
+/// The header: skip link, brand, primary and secondary pages, preferences and, on narrow screens, a menu in a
 /// modal dialog. `children` go beside the preferences, such as a booking button.
 #[component]
 pub fn SiteNav(
@@ -78,7 +78,7 @@ pub fn SiteNav(
                     <span>{brand.name}</span>
                 </a>
                 <nav aria-label="Primary">
-                    {page_links(site, current, |p| p.nav == Nav::Primary)}
+                    {page_links(site, current, |p| matches!(p.nav, Nav::Primary | Nav::Secondary))}
                 </nav>
                 <PrefsControls />
                 {children.map(|c| c())}
@@ -95,7 +95,7 @@ pub fn SiteNav(
                 <form method="dialog">
                     <button>"Close"</button>
                 </form>
-                <nav aria-label="Menu">
+                <nav aria-label="Site">
                     {page_links(
                         site,
                         current,
@@ -159,7 +159,13 @@ pub fn SiteFooter(
                     .pages
                     .iter()
                     .any(|p| p.nav == Nav::FooterOnly)
-                    .then(|| page_links(site, current, |p| p.nav == Nav::FooterOnly))}
+                    .then(|| {
+                        view! {
+                            <nav aria-label="Footer">
+                                {page_links(site, current, |p| p.nav == Nav::FooterOnly)}
+                            </nav>
+                        }
+                    })}
             </div>
             {notices}
             {children.map(|c| c())}
@@ -301,6 +307,13 @@ mod tests {
             "Wheel and hand-building classes on weeknights.",
         )
         .nav(Nav::Primary),
+        page(
+            "help",
+            "/help",
+            "Help",
+            "How to book, change or cancel a pottery class with us.",
+        )
+        .nav(Nav::Secondary),
     ];
     static SITE: SiteManifest = SiteManifest {
         id: "pottery",
@@ -342,6 +355,8 @@ mod tests {
         assert!(html.contains("aria-current=\"page\""));
         assert!(html.contains("Classes are for adults."));
         assert!(!html.contains("ld+json"));
+        // A secondary page is linked in the bar, not only in the menu.
+        assert_eq!(html.matches("href=\"/help\"").count(), 2);
     }
 
     #[test]
