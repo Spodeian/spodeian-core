@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{fs, thread, time::Duration};
 
+use super::launch;
 use super::pipeline::{Error, Project, Report, Shape, build_id, metadata};
 use crate::manifest::Env;
 
 /// Node tools are `.cmd` shims on Windows, which `Command` only finds by their full name.
-fn node_tool(root: &Path, name: &str) -> PathBuf {
+pub(crate) fn node_tool(root: &Path, name: &str) -> PathBuf {
     let file = if cfg!(windows) {
         format!("{name}.cmd")
     } else {
@@ -43,7 +44,7 @@ fn call(dir: &Path, program: impl AsRef<Path>, args: &[&str]) -> Result<(), Erro
 }
 
 /// As [`call`], returning what the command printed.
-fn read(dir: &Path, program: impl AsRef<Path>, args: &[&str]) -> Result<String, Error> {
+pub(crate) fn read(dir: &Path, program: impl AsRef<Path>, args: &[&str]) -> Result<String, Error> {
     let program = program.as_ref();
     let line = format!("{} {}", program.display(), args.join(" "));
     let out = Command::new(program)
@@ -187,6 +188,18 @@ pub(crate) fn deploy(project: &Project<'_>, report: &Report) -> Result<String, E
     let root = project.root;
     let (shape, _) = metadata(root)?;
     let environment = wrangler_env(&shape, project.env);
+
+    if project.env == Env::Production {
+        launch::no_lost_pages(root, project.site)?;
+        launch::secrets(root, &shape.secrets, &environment)?;
+        let mail = launch::mail(root, &shape, project.site)?;
+        if !mail.is_empty() {
+            return Err(Error(format!(
+                "email would land in spam: {}",
+                mail.join("; ")
+            )));
+        }
+    }
 
     // Recorded before anything changes, so a failed deploy can still be rolled back.
     let previous = current_version(root, &environment);
@@ -552,7 +565,8 @@ fn lock_problems(lock: &str, cli: Option<&str>) -> Vec<String> {
 }
 
 /// `xtask doctor`: this machine and clone can build and publish the project.
-pub(crate) fn doctor(root: &Path) -> Result<String, Error> {
+pub(crate) fn doctor(project: &Project<'_>) -> Result<String, Error> {
+    let root = project.root;
     let (shape, _) = metadata(root)?;
     let mut problems = Vec::new();
     let version = |program: PathBuf| {
@@ -586,6 +600,15 @@ pub(crate) fn doctor(root: &Path) -> Result<String, Error> {
     let hooks = read(root, "git", &["config", "core.hooksPath"]).unwrap_or_default();
     if hooks.trim() != ".githooks" {
         problems.push("run: git config core.hooksPath .githooks".into());
+    }
+    if project.env == Env::Production {
+        problems.extend(launch::domain(
+            root,
+            &shape,
+            project.site,
+            &wrangler_env(&shape, Env::Production),
+            &wrangler_env(&shape, Env::Preview),
+        )?);
     }
     if problems.is_empty() {
         Ok("doctor found no problems".into())
