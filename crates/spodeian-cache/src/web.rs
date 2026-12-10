@@ -1,18 +1,14 @@
-//! Browser storage backends for the tiers [`crate::PreferentialRouter`] chooses on the web.
+//! Browser & Web Worker storage backends for the tiers [`crate::PreferentialRouter`] chooses on the web.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.1. Available on `wasm32` only.
 //!
-//! - [`IndexedDbStore`]: durable, asynchronous key–value storage for structured records.
-//! - [`CacheApiStore`]: the browser Cache API, for large or immutable binary assets.
-//! - [`LocalStorageStore`]: small, synchronous string values.
-//! - [`request_persistent_storage`], [`is_storage_persisted`] and [`storage_estimate`]
-//!   wrap the `StorageManager` API.
-//!
-//! Every operation reports failures as [`CacheError::BrowserStorage`] rather than
-//! panicking, so callers can tell a user their data was not saved.
+//! Resolves `indexedDB`, `caches`, and `navigator.storage` via `js_sys::global()` so
+//! [`IndexedDbStore`], [`IndexedDbMultiStore`], [`CacheApiStore`], and persistence
+//! helpers work seamlessly inside both browser `Window` and `DedicatedWorkerGlobalScope`
+//! (`sandbox_worker.wasm`).
 
 use crate::CacheError;
-use js_sys::{Array, Function, Promise, Uint8Array};
+use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -37,13 +33,40 @@ fn js_error(context: &str, value: JsValue) -> CacheError {
     CacheError::BrowserStorage(format!("{context}: {detail}"))
 }
 
-fn window() -> Result<web_sys::Window, CacheError> {
-    web_sys::window().ok_or_else(|| CacheError::BrowserStorage("no window available".into()))
+fn idb_factory() -> Result<web_sys::IdbFactory, CacheError> {
+    let val = Reflect::get(&js_sys::global(), &JsValue::from_str("indexedDB"))
+        .map_err(|e| js_error("indexedDB unavailable", e))?;
+    if val.is_undefined() || val.is_null() {
+        return Err(CacheError::BrowserStorage("indexedDB unavailable".into()));
+    }
+    val.dyn_into::<web_sys::IdbFactory>()
+        .map_err(|e| js_error("indexedDB unavailable", e))
 }
 
-/// Resolves when an event target fires one of the given success events, and rejects on
-/// `error` or `abort`. The handler closure stays alive until the promise settles, and the
-/// handlers are cleared afterwards, so nothing leaks.
+fn cache_storage() -> Result<web_sys::CacheStorage, CacheError> {
+    let val = Reflect::get(&js_sys::global(), &JsValue::from_str("caches"))
+        .map_err(|e| js_error("Cache API unavailable", e))?;
+    if val.is_undefined() || val.is_null() {
+        return Err(CacheError::BrowserStorage("Cache API unavailable".into()));
+    }
+    val.dyn_into::<web_sys::CacheStorage>()
+        .map_err(|e| js_error("Cache API unavailable", e))
+}
+
+fn storage_manager() -> Result<web_sys::StorageManager, CacheError> {
+    let nav = Reflect::get(&js_sys::global(), &JsValue::from_str("navigator"))
+        .map_err(|e| js_error("navigator unavailable", e))?;
+    let mgr = Reflect::get(&nav, &JsValue::from_str("storage"))
+        .map_err(|e| js_error("navigator.storage unavailable", e))?;
+    if mgr.is_undefined() || mgr.is_null() {
+        return Err(CacheError::BrowserStorage(
+            "navigator.storage unavailable".into(),
+        ));
+    }
+    mgr.dyn_into::<web_sys::StorageManager>()
+        .map_err(|e| js_error("navigator.storage unavailable", e))
+}
+
 async fn await_events(
     install: impl Fn(Option<&Function>),
     succeed_on: &'static [&'static str],
@@ -116,19 +139,55 @@ async fn await_transaction(tx: &IdbTransaction) -> Result<(), JsValue> {
     .map(|_| ())
 }
 
+async fn open_db_with_stores(
+    db_name: &str,
+    version: Option<u32>,
+    required_stores: &[String],
+) -> Result<IdbDatabase, CacheError> {
+    let factory = idb_factory()?;
+    let request: IdbOpenDbRequest = match version {
+        Some(v) => factory.open_with_u32(db_name, v),
+        None => factory.open(db_name),
+    }
+    .map_err(|e| js_error("opening IndexedDB", e))?;
+
+    let stores = required_stores.to_vec();
+    let upgrade = {
+        let request = request.clone();
+        Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
+            if let Ok(result) = request.result()
+                && let Ok(db) = result.dyn_into::<IdbDatabase>()
+            {
+                let existing = db.object_store_names();
+                for name in &stores {
+                    if !existing.contains(name) {
+                        let _ = db.create_object_store(name);
+                    }
+                }
+            }
+        })
+    };
+    request.set_onupgradeneeded(Some(upgrade.as_ref().unchecked_ref()));
+    let opened = await_request(&request).await;
+    request.set_onupgradeneeded(None);
+    drop(upgrade);
+
+    let db = opened
+        .map_err(|e| js_error("opening IndexedDB", e))?
+        .dyn_into::<IdbDatabase>()
+        .map_err(|e| js_error("opening IndexedDB", e))?;
+
+    let to_close = db.clone();
+    let on_version_change = Closure::once_into_js(move || to_close.close());
+    db.set_onversionchange(Some(on_version_change.unchecked_ref()));
+    Ok(db)
+}
+
 // ---------------------------------------------------------------------------
-// IndexedDB
+// IndexedDB (Single Store + Atomic Multi-Store Transactions)
 // ---------------------------------------------------------------------------
 
-/// An asynchronous key–value store backed by one IndexedDB object store.
-///
-/// Values are stored as bytes (`Uint8Array`). Writes resolve only once the transaction
-/// has committed, so a successful `put` means the data is durable.
-///
-/// Several stores can share one database: opening a store name the database does not
-/// have yet upgrades the database to add it. An upgrade closes every other open
-/// connection to that database, including other `IndexedDbStore` handles, which must then
-/// be reopened. Prefer one database per store where that matters.
+/// An asynchronous key–value store backed by one IndexedDB object store (Window or Worker safe).
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 #[derive(Debug, Clone)]
 pub struct IndexedDbStore {
@@ -140,67 +199,21 @@ impl IndexedDbStore {
     /// Opens (creating if needed) `store_name` in the database `db_name`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn open(db_name: &str, store_name: &str) -> Result<Self, CacheError> {
-        let db = Self::open_db(db_name, None, store_name).await?;
+        let required = vec![store_name.to_string()];
+        let db = open_db_with_stores(db_name, None, &required).await?;
         if db.object_store_names().contains(store_name) {
             return Ok(Self {
                 db,
                 store_name: store_name.to_string(),
             });
         }
-        // The database exists without this store: reopen at the next version to add it.
         let next_version = db.version() as u32 + 1;
         db.close();
-        let db = Self::open_db(db_name, Some(next_version), store_name).await?;
+        let db = open_db_with_stores(db_name, Some(next_version), &required).await?;
         Ok(Self {
             db,
             store_name: store_name.to_string(),
         })
-    }
-
-    async fn open_db(
-        db_name: &str,
-        version: Option<u32>,
-        store_name: &str,
-    ) -> Result<IdbDatabase, CacheError> {
-        let factory = window()?
-            .indexed_db()
-            .map_err(|e| js_error("indexedDB unavailable", e))?
-            .ok_or_else(|| CacheError::BrowserStorage("indexedDB unavailable".into()))?;
-        let request: IdbOpenDbRequest = match version {
-            Some(v) => factory.open_with_u32(db_name, v),
-            None => factory.open(db_name),
-        }
-        .map_err(|e| js_error("opening IndexedDB", e))?;
-
-        // Creates the object store during a version upgrade. Kept alive until the open settles.
-        let upgrade = {
-            let request = request.clone();
-            let store_name = store_name.to_string();
-            Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
-                if let Ok(result) = request.result()
-                    && let Ok(db) = result.dyn_into::<IdbDatabase>()
-                    && !db.object_store_names().contains(&store_name)
-                {
-                    let _ = db.create_object_store(&store_name);
-                }
-            })
-        };
-        request.set_onupgradeneeded(Some(upgrade.as_ref().unchecked_ref()));
-        let opened = await_request(&request).await;
-        request.set_onupgradeneeded(None);
-        drop(upgrade);
-
-        let db = opened
-            .map_err(|e| js_error("opening IndexedDB", e))?
-            .dyn_into::<IdbDatabase>()
-            .map_err(|e| js_error("opening IndexedDB", e))?;
-
-        // Close this connection if another connection (or tab) upgrades the database, so the
-        // upgrade is never blocked. The closure is freed when it runs.
-        let to_close = db.clone();
-        let on_version_change = Closure::once_into_js(move || to_close.close());
-        db.set_onversionchange(Some(on_version_change.unchecked_ref()));
-        Ok(db)
     }
 
     fn object_store(
@@ -217,12 +230,10 @@ impl IndexedDbStore {
         Ok((tx, store))
     }
 
-    /// Stores `bytes` under `key`, replacing any existing value.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn put_bytes(&self, key: &str, bytes: &[u8]) -> Result<(), CacheError> {
         let (tx, store) = self.object_store(IdbTransactionMode::Readwrite)?;
         let value = Uint8Array::from(bytes);
-        // A failed request aborts its transaction, so waiting for the commit covers both.
         store
             .put_with_key(&value, &JsValue::from_str(key))
             .map_err(|e| js_error("writing to IndexedDB", e))?;
@@ -231,7 +242,6 @@ impl IndexedDbStore {
             .map_err(|e| js_error("committing IndexedDB write", e))
     }
 
-    /// Retrieves the bytes stored under `key`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn get_bytes(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
         let (_tx, store) = self.object_store(IdbTransactionMode::Readonly)?;
@@ -250,7 +260,6 @@ impl IndexedDbStore {
         Ok(Some(array.to_vec()))
     }
 
-    /// Stores a serializable value as JSON under `key`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn put_json<T: serde::Serialize>(
         &self,
@@ -260,7 +269,6 @@ impl IndexedDbStore {
         self.put_bytes(key, &serde_json::to_vec(value)?).await
     }
 
-    /// Retrieves and deserializes the JSON value stored under `key`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn get_json<T: serde::de::DeserializeOwned>(
         &self,
@@ -272,7 +280,6 @@ impl IndexedDbStore {
         }
     }
 
-    /// Deletes the value stored under `key`. Deleting a missing key succeeds.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn delete(&self, key: &str) -> Result<(), CacheError> {
         let (tx, store) = self.object_store(IdbTransactionMode::Readwrite)?;
@@ -284,8 +291,6 @@ impl IndexedDbStore {
             .map_err(|e| js_error("committing IndexedDB delete", e))
     }
 
-    /// Stores every `(key, bytes)` pair in one transaction: all of them are written, or
-    /// (on error) none are. Far cheaper than one `put_bytes` per entry.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.2"]
     pub async fn put_many_bytes<K: AsRef<str>, B: AsRef<[u8]>>(
         &self,
@@ -309,8 +314,6 @@ impl IndexedDbStore {
             .map_err(|e| js_error("committing IndexedDB write", e))
     }
 
-    /// Retrieves the bytes for each key, in order, in one transaction. The reads are
-    /// pipelined rather than awaited one by one.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.2"]
     pub async fn get_many_bytes<K: AsRef<str>>(
         &self,
@@ -325,7 +328,6 @@ impl IndexedDbStore {
             .map(|key| store.get(&JsValue::from_str(key.as_ref())))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| js_error("reading from IndexedDB", e))?;
-        // The transaction completes only after every request has succeeded.
         await_transaction(&tx)
             .await
             .map_err(|e| js_error("reading from IndexedDB", e))?;
@@ -352,7 +354,6 @@ impl IndexedDbStore {
             .collect()
     }
 
-    /// Deletes every key in one transaction. Missing keys are fine.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.2"]
     pub async fn delete_many<K: AsRef<str>>(&self, keys: &[K]) -> Result<(), CacheError> {
         if keys.is_empty() {
@@ -370,7 +371,6 @@ impl IndexedDbStore {
             .map_err(|e| js_error("committing IndexedDB delete", e))
     }
 
-    /// Lists every key in the store, in IndexedDB key order.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn keys(&self) -> Result<Vec<String>, CacheError> {
         let (_tx, store) = self.object_store(IdbTransactionMode::Readonly)?;
@@ -386,21 +386,82 @@ impl IndexedDbStore {
             .collect())
     }
 
-    /// Closes the underlying database connection.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub fn close(&self) {
         self.db.close();
     }
 }
 
+/// Multi-store IndexedDB handle allowing Blob-First, Pointer-Last commits across multiple
+/// object stores (`blobs`, `commits`, `heads`) in a single atomic transaction.
+#[derive(Debug, Clone)]
+pub struct IndexedDbMultiStore {
+    db: IdbDatabase,
+}
+
+impl IndexedDbMultiStore {
+    /// Opens `db_name` ensuring every object store listed in `stores` exists.
+    pub async fn open_multi(db_name: &str, stores: &[&str]) -> Result<Self, CacheError> {
+        let required: Vec<String> = stores.iter().map(|s| (*s).to_string()).collect();
+        let db = open_db_with_stores(db_name, None, &required).await?;
+        let existing = db.object_store_names();
+        let missing = required.iter().any(|s| !existing.contains(s));
+        if !missing {
+            return Ok(Self { db });
+        }
+        let next_version = db.version() as u32 + 1;
+        db.close();
+        let db = open_db_with_stores(db_name, Some(next_version), &required).await?;
+        Ok(Self { db })
+    }
+
+    /// Writes `(store_name, key, bytes)` triples atomically within a single IndexedDB readwrite transaction.
+    pub async fn put_atomic_batch(
+        &self,
+        entries: &[(&str, &str, &[u8])],
+    ) -> Result<(), CacheError> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let store_names = Array::new();
+        for &(store_name, _, _) in entries {
+            let js_name = JsValue::from_str(store_name);
+            if !store_names.includes(&js_name, 0) {
+                store_names.push(&js_name);
+            }
+        }
+        let tx = self
+            .db
+            .transaction_with_str_sequence_and_mode(&store_names, IdbTransactionMode::Readwrite)
+            .map_err(|e| js_error("starting multi-store transaction", e))?;
+        for &(store_name, key, bytes) in entries {
+            let store = match tx.object_store(store_name) {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = tx.abort();
+                    return Err(js_error("opening object store in multi-tx", e));
+                }
+            };
+            if let Err(e) = store.put_with_key(&Uint8Array::from(bytes), &JsValue::from_str(key)) {
+                let _ = tx.abort();
+                return Err(js_error("writing multi-store entry", e));
+            }
+        }
+        await_transaction(&tx)
+            .await
+            .map_err(|e| js_error("committing multi-store transaction", e))
+    }
+
+    pub fn close(&self) {
+        self.db.close();
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Cache API
+// Cache API (Window & Worker Global)
 // ---------------------------------------------------------------------------
 
 /// Binary storage in one named browser Cache API cache.
-///
-/// Keys map to synthetic same-origin URLs under `/__spodeian_cache__/`, which are never
-/// fetched from the network.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 #[derive(Debug, Clone)]
 pub struct CacheApiStore {
@@ -408,12 +469,9 @@ pub struct CacheApiStore {
 }
 
 impl CacheApiStore {
-    /// Opens (creating if needed) the cache `cache_name`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn open(cache_name: &str) -> Result<Self, CacheError> {
-        let caches = window()?
-            .caches()
-            .map_err(|e| js_error("Cache API unavailable", e))?;
+        let caches = cache_storage()?;
         let cache = JsFuture::from(caches.open(cache_name))
             .await
             .map_err(|e| js_error("opening cache", e))?
@@ -429,7 +487,6 @@ impl CacheApiStore {
         )
     }
 
-    /// Stores `bytes` under `key` with the given MIME type.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn put_bytes(
         &self,
@@ -452,7 +509,6 @@ impl CacheApiStore {
         Ok(())
     }
 
-    /// Retrieves the bytes stored under `key`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn get_bytes(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
         let matched = JsFuture::from(self.cache.match_with_str(&Self::url(key)))
@@ -474,7 +530,6 @@ impl CacheApiStore {
         Ok(Some(Uint8Array::new(&buffer).to_vec()))
     }
 
-    /// Deletes the entry under `key`. Returns whether one existed.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub async fn delete(&self, key: &str) -> Result<bool, CacheError> {
         let deleted = JsFuture::from(self.cache.delete_with_str(&Self::url(key)))
@@ -485,11 +540,10 @@ impl CacheApiStore {
 }
 
 // ---------------------------------------------------------------------------
-// LocalStorage
+// LocalStorage (Window Only)
 // ---------------------------------------------------------------------------
 
-/// Small synchronous string storage in `window.localStorage`, with every key namespaced
-/// by a prefix so several stores can share the origin.
+/// Small synchronous string storage in `window.localStorage` (browser Window contexts only).
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 #[derive(Debug, Clone)]
 pub struct LocalStorageStore {
@@ -498,10 +552,11 @@ pub struct LocalStorageStore {
 }
 
 impl LocalStorageStore {
-    /// Opens local storage, prefixing every key with `prefix`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub fn open(prefix: &str) -> Result<Self, CacheError> {
-        let storage = window()?
+        let window = web_sys::window()
+            .ok_or_else(|| CacheError::BrowserStorage("localStorage requires Window".into()))?;
+        let storage = window
             .local_storage()
             .map_err(|e| js_error("localStorage unavailable", e))?
             .ok_or_else(|| CacheError::BrowserStorage("localStorage unavailable".into()))?;
@@ -511,7 +566,6 @@ impl LocalStorageStore {
         })
     }
 
-    /// Stores `value` under `key`. Fails when the browser's quota is exceeded.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub fn set(&self, key: &str, value: &str) -> Result<(), CacheError> {
         self.storage
@@ -519,7 +573,6 @@ impl LocalStorageStore {
             .map_err(|e| js_error("writing to localStorage", e))
     }
 
-    /// Retrieves the value under `key`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub fn get(&self, key: &str) -> Result<Option<String>, CacheError> {
         self.storage
@@ -527,7 +580,6 @@ impl LocalStorageStore {
             .map_err(|e| js_error("reading from localStorage", e))
     }
 
-    /// Removes the value under `key`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub fn remove(&self, key: &str) -> Result<(), CacheError> {
         self.storage
@@ -537,7 +589,7 @@ impl LocalStorageStore {
 }
 
 // ---------------------------------------------------------------------------
-// StorageManager
+// StorageManager (Window & Worker Global)
 // ---------------------------------------------------------------------------
 
 /// Storage usage and quota for this origin, in bytes.
@@ -545,18 +597,10 @@ impl LocalStorageStore {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct StorageEstimate {
-    /// Bytes currently used by this origin.
     pub usage_bytes: f64,
-    /// Bytes this origin may use before writes fail.
     pub quota_bytes: f64,
 }
 
-fn storage_manager() -> Result<web_sys::StorageManager, CacheError> {
-    Ok(window()?.navigator().storage())
-}
-
-/// Asks the browser to keep this origin's storage when space runs low. Browsers may grant
-/// or refuse silently; returns whether storage is now persistent.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 pub async fn request_persistent_storage() -> Result<bool, CacheError> {
     let promise = storage_manager()?
@@ -568,7 +612,6 @@ pub async fn request_persistent_storage() -> Result<bool, CacheError> {
     Ok(granted.as_bool().unwrap_or(false))
 }
 
-/// Returns whether this origin's storage is currently persistent.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 pub async fn is_storage_persisted() -> Result<bool, CacheError> {
     let promise = storage_manager()?
@@ -580,7 +623,6 @@ pub async fn is_storage_persisted() -> Result<bool, CacheError> {
     Ok(persisted.as_bool().unwrap_or(false))
 }
 
-/// Returns this origin's storage usage and quota.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 pub async fn storage_estimate() -> Result<StorageEstimate, CacheError> {
     let promise = storage_manager()?

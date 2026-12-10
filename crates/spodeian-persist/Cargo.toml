@@ -1,18 +1,20 @@
 [package]
 name = "spodeian-persist"
-version = "0.1.3"
+version = "0.2.0"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Unified multi-tier state persistence, atomic file snapshots with backup recovery, versioned schema migration, and browser PWA storage diagnostics"
+description = "Unified multi-tier state persistence, ACID Keyframe+Delta DAG commit store, cross-platform app-data resolution, atomic file snapshots with backup recovery, and browser PWA storage diagnostics"
 repository.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
+crc32fast = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 spodeian-cache = { workspace = true }

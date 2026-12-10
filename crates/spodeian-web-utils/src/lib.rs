@@ -353,10 +353,15 @@ pub fn is_wasm_browser() -> bool {
 pub fn has_webgpu_support() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
-        let Some(window) = web_sys::window() else {
+        let Ok(navigator) = js_sys::Reflect::get(
+            &js_sys::global(),
+            &wasm_bindgen::JsValue::from_str("navigator"),
+        ) else {
             return false;
         };
-        let navigator = window.navigator();
+        if navigator.is_undefined() || navigator.is_null() {
+            return false;
+        }
         js_sys::Reflect::get(&navigator, &wasm_bindgen::JsValue::from_str("gpu"))
             .map(|val| !val.is_undefined() && !val.is_null())
             .unwrap_or(false)
@@ -374,19 +379,24 @@ pub fn has_webgpu_support() -> bool {
 pub fn hardware_concurrency() -> usize {
     #[cfg(target_arch = "wasm32")]
     {
-        web_sys::window()
-            .and_then(|w| {
-                js_sys::Reflect::get(
-                    &w.navigator(),
-                    &wasm_bindgen::JsValue::from_str("hardwareConcurrency"),
-                )
-                .ok()
-            })
-            .and_then(|v| v.as_f64())
-            .filter(|n| n.is_finite() && *n >= 1.0)
-            .map(|n| n.round() as usize)
-            .unwrap_or(1)
-            .max(1)
+        js_sys::Reflect::get(
+            &js_sys::global(),
+            &wasm_bindgen::JsValue::from_str("navigator"),
+        )
+        .ok()
+        .filter(|nav| !nav.is_undefined() && !nav.is_null())
+        .and_then(|nav| {
+            js_sys::Reflect::get(
+                &nav,
+                &wasm_bindgen::JsValue::from_str("hardwareConcurrency"),
+            )
+            .ok()
+        })
+        .and_then(|v| v.as_f64())
+        .filter(|n| n.is_finite() && *n >= 1.0)
+        .map(|n| n.round() as usize)
+        .unwrap_or(1)
+        .max(1)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
