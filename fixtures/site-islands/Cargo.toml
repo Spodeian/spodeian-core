@@ -1,0 +1,27 @@
+[workspace]
+members = ["app", "crates/api", "shared", "web", "xtask"]
+resolver = "3"
+
+[workspace.metadata.spodeian]
+client = "islands"
+worker = true
+
+[[workspace.metadata.leptos]]
+name = "web"
+output-name = "web"
+bin-package = "xtask"
+lib-package = "web"
+lib-features = ["hydrate"]
+lib-default-features = false
+site-root = "target/site"
+site-pkg-dir = "pkg"
+
+[workspace.dependencies]
+# `islands` must be on for the server and the browser build alike (plan §6.2 rule 8).
+leptos = { version = "0.8", features = ["islands"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

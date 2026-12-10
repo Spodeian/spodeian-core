@@ -289,7 +289,11 @@ fn run_finalise(
         for file in &files {
             if file.extension().is_some_and(|e| e == "wasm") {
                 let rel = rel_path(public, file);
-                let in_egui = !site.egui.is_empty() && rel.starts_with("egui/");
+                // Embedded surfaces go under `egui/`, a page-mounted one under its own path.
+                let in_egui = site.egui.iter().any(|s| match s.mount {
+                    Mount::Embedded => rel.starts_with("egui/"),
+                    Mount::Page(url) => rel.starts_with(url.trim_start_matches('/')),
+                });
                 if !in_egui {
                     output.findings.push(error_finding(
                         rel,

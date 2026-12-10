@@ -9,3 +9,11 @@ cargo xtask css --out public/kit.css
 cargo xtask build               # into dist/
 cd e2e && npx playwright test   # serves with `xtask serve`; BASE_URL=… tests a deployment
 ```
+
+| Fixture | Shape |
+|---|---|
+| `site-static` | pre-rendered pages, no wasm |
+| `site-hydrate` | pre-rendered pages, hydrated whole |
+| `site-islands` | two islands and one Worker route (needs `worker-build`) |
+| `site-csr` | client-side app (needs Trunk) |
+| `site-egui` | static pages around an egui app at `/app/` (needs Trunk) |
