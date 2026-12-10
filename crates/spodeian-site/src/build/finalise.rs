@@ -257,7 +257,12 @@ fn run_finalise(
         DEFAULT_HEADERS.to_string()
     };
     let sources: Vec<String> = hashes.iter().map(|h| format!("'sha256-{h}'")).collect();
-    let mut headers = raw_headers.replace(CSP_PLACEHOLDER, &sources.join(" "));
+    let mut sources = sources.join(" ");
+    // Browsers refuse to compile wasm under a `script-src` that doesn't say so.
+    if options.client != Client::None || !site.egui.is_empty() {
+        sources = format!("'wasm-unsafe-eval' {sources}");
+    }
+    let mut headers = raw_headers.replace(CSP_PLACEHOLDER, &sources);
     if options.env != Env::Production {
         headers = guard::apply_noindex_header(&headers);
     }
@@ -743,6 +748,21 @@ mod tests {
         );
         let prev_sitemap = fs::read_to_string(prev_dir.join("sitemap.xml")).unwrap();
         assert!(prev_sitemap.contains("/draft"));
+
+        // Only a build that ships wasm may compile it.
+        let allows = |client| {
+            let options = FinaliseOptions {
+                client,
+                ..opts(Env::Preview, false)
+            };
+            fs::remove_file(prev_dir.join("_headers")).unwrap();
+            finalise(&prev_dir, &WITH_DRAFT, &options).unwrap();
+            fs::read_to_string(prev_dir.join("_headers"))
+                .unwrap()
+                .contains("'wasm-unsafe-eval'")
+        };
+        assert!(!allows(Client::None));
+        assert!(allows(Client::Hydrate));
     }
 
     #[test]

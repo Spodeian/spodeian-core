@@ -1,0 +1,17 @@
+[package]
+name = "web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+hydrate = ["app/hydrate", "leptos/hydrate", "dep:console_error_panic_hook", "dep:wasm-bindgen"]
+
+[dependencies]
+app = { path = "../app" }
+leptos = "0.8"
+console_error_panic_hook = { version = "0.1", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
