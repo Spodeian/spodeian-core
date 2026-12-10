@@ -51,6 +51,15 @@ pub struct Shape {
     /// Wrangler environment per `SITE_ENV`; `""` is the top level.
     #[serde(default)]
     pub wrangler_envs: BTreeMap<String, String>,
+    /// Names of the Worker secrets production needs.
+    #[serde(default)]
+    pub secrets: Vec<String>,
+    /// Domain that sends email; the site's host if unset.
+    #[serde(default)]
+    pub mail_domain: Option<String>,
+    /// DKIM selector of the sending domain; Cloudflare Email Routing's if unset.
+    #[serde(default)]
+    pub dkim_selector: Option<String>,
 }
 
 /// The Leptos browser runtime of a [`Shape`].
