@@ -11,7 +11,7 @@ use std::process::Command;
 use std::{fs, thread, time::Duration};
 
 use super::launch;
-use super::pipeline::{Error, Project, Report, Shape, build_id, metadata};
+use super::pipeline::{Error, Project, Report, Shape, metadata};
 use crate::manifest::Env;
 
 /// Node tools are `.cmd` shims on Windows, which `Command` only finds by their full name.
@@ -74,23 +74,74 @@ fn wrangler_env(shape: &Shape, env: Env) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
-/// The D1 bindings of one wrangler environment.
-fn d1_bindings(root: &Path, environment: &str) -> Result<Vec<String>, Error> {
+fn wrangler_config(root: &Path) -> Result<toml::Value, Error> {
     let text = fs::read_to_string(root.join("wrangler.toml"))?;
-    let config: toml::Value =
-        toml::from_str(&text).map_err(|e| Error(format!("wrangler.toml: {e}")))?;
+    toml::from_str(&text).map_err(|e| Error(format!("wrangler.toml: {e}")))
+}
+
+/// The bindings of one kind in a wrangler environment, as `(binding, resource)`.
+fn bindings(config: &toml::Value, environment: &str, kind: &str) -> Vec<(String, String)> {
     let table = if environment.is_empty() {
-        Some(&config)
+        Some(config)
     } else {
         config.get("env").and_then(|e| e.get(environment))
     };
-    Ok(table
-        .and_then(|t| t.get("d1_databases"))
+    let resource = match kind {
+        "d1_databases" => "database_id",
+        "kv_namespaces" => "id",
+        _ => "bucket_name",
+    };
+    table
+        .and_then(|t| t.get(kind))
         .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|db| db.get("binding")?.as_str().map(str::to_string))
-        .collect())
+        .map(|entry| {
+            let get = |key| entry.get(key).and_then(toml::Value::as_str).unwrap_or("");
+            (get("binding").to_string(), get(resource).to_string())
+        })
+        .collect()
+}
+
+/// Refuses a non-production environment that could reach production data (§15.4). Wrangler
+/// only warns about a missing `[env.x]` and then uses the production bindings.
+fn isolated(config: &toml::Value, preview: &str, production: &str) -> Result<(), Error> {
+    if preview == production || preview.is_empty() {
+        return Err(Error(
+            "preview and production are the same environment".into(),
+        ));
+    }
+    if config.get("env").and_then(|e| e.get(preview)).is_none() {
+        return Err(Error(format!("wrangler.toml has no [env.{preview}]")));
+    }
+    for kind in ["d1_databases", "kv_namespaces", "r2_buckets"] {
+        let theirs = bindings(config, production, kind);
+        let ours = bindings(config, preview, kind);
+        for (binding, resource) in &theirs {
+            if !ours.iter().any(|(b, _)| b == binding) {
+                return Err(Error(format!(
+                    "[env.{preview}] lacks the binding {binding}"
+                )));
+            }
+            if ours.iter().any(|(_, r)| r == resource) {
+                return Err(Error(format!(
+                    "[env.{preview}] shares a production resource ({binding})"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn require_isolated(root: &Path, shape: &Shape, env: Env) -> Result<(), Error> {
+    if env == Env::Production {
+        return Ok(());
+    }
+    isolated(
+        &wrangler_config(root)?,
+        &wrangler_env(shape, env),
+        &wrangler_env(shape, Env::Production),
+    )
 }
 
 fn is_clean(root: &Path) -> Result<bool, Error> {
@@ -116,24 +167,51 @@ pub(crate) fn production_gate(root: &Path) -> Result<(), Error> {
     .map_err(|_| Error("production deploy refused: this commit is not on main".into()))
 }
 
-fn migrated_stamp(root: &Path) -> PathBuf {
-    root.join("target/migrated").join(build_id(root))
-}
-
 /// Stage 5: applies D1 migrations before the Worker that needs them is uploaded.
 fn migrate(root: &Path, shape: &Shape, env: Env) -> Result<(), Error> {
     if !shape.worker || !root.join("migrations").is_dir() {
         return Ok(());
     }
-    // Production migrations must have passed on preview at the same commit (§15.4).
-    if env == Env::Production && !migrated_stamp(root).is_file() {
-        return Err(Error(
-            "deploy this commit to preview first: its migrations have not run there".into(),
-        ));
+    let config = wrangler_config(root)?;
+    let wrangler = node_tool(root, "wrangler");
+    let databases = |environment: &str| -> Result<Vec<String>, Error> {
+        let found: Vec<String> = bindings(&config, environment, "d1_databases")
+            .into_iter()
+            .map(|(binding, _)| binding)
+            .collect();
+        if found.is_empty() {
+            return Err(Error(format!(
+                "there is a migrations/ folder but environment \"{environment}\" has no D1 database"
+            )));
+        }
+        Ok(found)
+    };
+    // Production migrations must already have passed on preview (§15.4).
+    if env == Env::Production {
+        let preview = wrangler_env(shape, Env::Preview);
+        for binding in databases(&preview)? {
+            let pending = read(
+                root,
+                &wrangler,
+                &[
+                    "d1",
+                    "migrations",
+                    "list",
+                    &binding,
+                    "--remote",
+                    "--env",
+                    &preview,
+                ],
+            )?;
+            if !pending.contains("No migrations to apply") {
+                return Err(Error(
+                    "deploy this commit to preview first: its migrations have not run there".into(),
+                ));
+            }
+        }
     }
     let environment = wrangler_env(shape, env);
-    let wrangler = node_tool(root, "wrangler");
-    for binding in d1_bindings(root, &environment)? {
+    for binding in databases(&environment)? {
         call(
             root,
             &wrangler,
@@ -147,11 +225,6 @@ fn migrate(root: &Path, shape: &Shape, env: Env) -> Result<(), Error> {
                 &environment,
             ],
         )?;
-    }
-    if env == Env::Preview {
-        let stamp = migrated_stamp(root);
-        fs::create_dir_all(root.join("target/migrated"))?;
-        fs::write(stamp, "preview\n")?;
     }
     Ok(())
 }
@@ -189,6 +262,7 @@ pub(crate) fn deploy(project: &Project<'_>, report: &Report) -> Result<String, E
     let (shape, _) = metadata(root)?;
     let environment = wrangler_env(&shape, project.env);
 
+    require_isolated(root, &shape, project.env)?;
     if project.env == Env::Production {
         launch::no_lost_pages(root, project.site)?;
         launch::secrets(root, &shape.secrets, &environment)?;
@@ -215,6 +289,8 @@ pub(crate) fn deploy(project: &Project<'_>, report: &Report) -> Result<String, E
         &["deploy", "--env", &environment],
     )?;
     println!("{output}");
+    json["deployed_version"] = current_version(root, &environment).into();
+    fs::write(&path, serde_json::to_vec_pretty(&json)?)?;
     let url = if project.env == Env::Production {
         project.site.base_url.trim_end_matches('/').to_string()
     } else {
@@ -353,8 +429,9 @@ pub(crate) fn rollback(project: &Project<'_>) -> Result<String, Error> {
     let (shape, _) = metadata(root)?;
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("dist/report.json"))?)?;
-    let version = rollback_target(&report, project.env)?;
     let environment = wrangler_env(&shape, project.env);
+    let live = current_version(root, &environment);
+    let version = rollback_target(&report, project.env, live.as_deref())?;
     call(
         root,
         node_tool(root, "wrangler"),
@@ -371,7 +448,11 @@ pub(crate) fn rollback(project: &Project<'_>) -> Result<String, Error> {
     Ok(format!("rolled back to version {version}"))
 }
 
-fn rollback_target(report: &serde_json::Value, env: Env) -> Result<String, Error> {
+fn rollback_target(
+    report: &serde_json::Value,
+    env: Env,
+    live: Option<&str>,
+) -> Result<String, Error> {
     let wanted = match env {
         Env::Production => "production",
         Env::Preview => "preview",
@@ -382,6 +463,12 @@ fn rollback_target(report: &serde_json::Value, env: Env) -> Result<String, Error
             "dist/report.json is from a {} build, not {wanted}",
             report["env"]
         )));
+    }
+    // A later deploy from elsewhere makes this record stale: it could skip several versions.
+    if live.is_none() || report["deployed_version"].as_str() != live {
+        return Err(Error(
+            "something else has been deployed since this report; use `wrangler rollback`".into(),
+        ));
     }
     report["previous_version"]
         .as_str()
@@ -411,6 +498,7 @@ pub(crate) fn seed(project: &Project<'_>) -> Result<String, Error> {
     if project.env == Env::Production {
         return Err(Error("production is never seeded".into()));
     }
+    require_isolated(root, &shape, project.env)?;
     let environment = wrangler_env(&shape, project.env);
     let place = if project.env == Env::Preview {
         "--remote"
@@ -460,12 +548,28 @@ pub(crate) fn release(
     if !is_clean(root)? {
         return Err(Error("release refused: the tree is dirty".into()));
     }
-    call(root, "git", &["fetch", "origin", "dev"])?;
+    call(root, "git", &["fetch", "origin", "dev", "main"])?;
     let head = read(root, "git", &["rev-parse", "HEAD"])?;
     if head != read(root, "git", &["rev-parse", "origin/dev"])? {
         return Err(Error("release refused: dev differs from origin/dev".into()));
     }
-    ci()?;
+    let behind = || {
+        call(
+            root,
+            "git",
+            &["merge-base", "--is-ancestor", "origin/main", "HEAD"],
+        )
+        .map_err(|_| Error("release refused: merge main into dev first".into()))
+    };
+    // Otherwise the merge would put a tree on main that nothing checked.
+    if read(root, "git", &["ls-remote", "--heads", "origin", "main"])?.contains("refs/heads/main") {
+        behind()?;
+        ci()?;
+        call(root, "git", &["fetch", "origin", "main"])?;
+        behind()?;
+    } else {
+        return Err(Error("release refused: origin has no main branch".into()));
+    }
     let head = head.trim();
     let open = read(
         root,
@@ -501,23 +605,25 @@ pub(crate) fn release(
     Ok(format!("released {head}"))
 }
 
-/// Posts the `local-ci` status, only for a clean tree whose root is the repository itself.
-pub(crate) fn post_status(root: &Path, passed: bool) {
+/// The commit a check result may describe: HEAD of a clean tree whose root is the repository.
+pub(crate) fn checked_commit(root: &Path) -> Option<String> {
     let is_repo = read(root, "git", &["rev-parse", "--show-prefix"])
         .is_ok_and(|prefix| prefix.trim().is_empty());
     if !is_repo || !is_clean(root).unwrap_or(false) {
-        println!("note: local-ci status not posted (not a clean repository root)");
-        return;
+        return None;
     }
-    let Ok(sha) = read(root, "git", &["rev-parse", "HEAD"]) else {
-        return;
-    };
+    let sha = read(root, "git", &["rev-parse", "HEAD"]).ok()?;
+    Some(sha.trim().to_string())
+}
+
+/// Posts the `local-ci` status of `sha`.
+pub(crate) fn post_status(root: &Path, sha: &str, passed: bool) {
     let state = if passed {
         "state=success"
     } else {
         "state=failure"
     };
-    let path = format!("repos/{{owner}}/{{repo}}/statuses/{}", sha.trim());
+    let path = format!("repos/{{owner}}/{{repo}}/statuses/{sha}");
     if read(
         root,
         "gh",
@@ -647,11 +753,39 @@ mod tests {
 
     #[test]
     fn rollback_needs_a_matching_report() {
-        let report = serde_json::json!({ "env": "preview", "previous_version": "v1" });
-        assert_eq!(rollback_target(&report, Env::Preview).unwrap(), "v1");
-        assert!(rollback_target(&report, Env::Production).is_err());
-        let first = serde_json::json!({ "env": "preview", "previous_version": null });
-        assert!(rollback_target(&first, Env::Preview).is_err());
+        let report = serde_json::json!({
+            "env": "preview", "previous_version": "v1", "deployed_version": "v2"
+        });
+        assert_eq!(
+            rollback_target(&report, Env::Preview, Some("v2")).unwrap(),
+            "v1"
+        );
+        assert!(rollback_target(&report, Env::Production, Some("v2")).is_err());
+        assert!(rollback_target(&report, Env::Preview, Some("v3")).is_err());
+        assert!(rollback_target(&report, Env::Preview, None).is_err());
+        let first = serde_json::json!({
+            "env": "preview", "previous_version": null, "deployed_version": "v2"
+        });
+        assert!(rollback_target(&first, Env::Preview, Some("v2")).is_err());
+    }
+
+    #[test]
+    fn preview_cannot_reach_production_data() {
+        let check = |text: &str| isolated(&toml::from_str(text).unwrap(), "preview", "");
+        let top = "[[d1_databases]]\nbinding = \"DB\"\ndatabase_id = \"live\"\n";
+        let own = "[[env.preview.d1_databases]]\nbinding = \"DB\"\ndatabase_id = \"test\"\n";
+        assert!(check(&format!("{top}{own}")).is_ok());
+        assert!(check("[env.preview]\n").is_ok());
+        assert!(check(top).is_err(), "no [env.preview]");
+        assert!(
+            check(&format!("{top}[env.preview]\n")).is_err(),
+            "lacks the binding"
+        );
+        let shared = own.replace("test", "live");
+        assert!(
+            check(&format!("{top}{shared}")).is_err(),
+            "shares production"
+        );
     }
 
     #[test]

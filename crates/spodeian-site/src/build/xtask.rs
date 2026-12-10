@@ -334,15 +334,24 @@ fn validate_page_id(id: &str) -> Result<(), Error> {
     }
 }
 
-fn record_ci(root: &Path, result: &Result<(), Error>) -> Result<PathBuf, Error> {
-    let sha = build_id(root);
-    let stamp = root.join("target/ci").join(&sha);
+/// `target/ci/<sha>`: `pass`, `pass e2e` or `fail`; `unrecorded` if the run was not of a clean
+/// commit, so nothing can mistake it for one.
+fn record_ci(
+    root: &Path,
+    commit: Option<&str>,
+    e2e: bool,
+    result: &Result<(), Error>,
+) -> Result<PathBuf, Error> {
+    let name = commit.map_or_else(|| build_id(root), str::to_string);
+    let stamp = root.join("target/ci").join(&name);
     if let Some(parent) = stamp.parent() {
         fs::create_dir_all(parent)?;
     }
-    let body = match result {
-        Ok(()) => format!("pass {sha}\n"),
-        Err(err) => format!("fail {sha}: {err}\n"),
+    let body = match (commit, result) {
+        (None, _) => "unrecorded: not a clean commit\n".to_string(),
+        (Some(_), Ok(())) if e2e => "pass e2e\n".to_string(),
+        (Some(_), Ok(())) => "pass\n".to_string(),
+        (Some(_), Err(err)) => format!("fail: {err}\n"),
     };
     fs::write(&stamp, body)?;
     Ok(stamp)
@@ -386,6 +395,7 @@ where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
     let project = config.project(env);
+    let before = deploy::checked_commit(config.root);
     let outcome: Result<(), Error> = (|| {
         let suite = config.root.join("e2e");
         if e2e && !suite.is_dir() {
@@ -403,10 +413,16 @@ where
         }
         Ok(())
     })();
-    let stamp = record_ci(config.root, &outcome)?;
-    // A run without e2e must not satisfy the status that guards `main`.
-    if e2e || !config.root.join("e2e").is_dir() {
-        deploy::post_status(config.root, outcome.is_ok());
+    // The same commit, still clean: a checkout or an edit during the run voids the result.
+    let commit = before.filter(|sha| deploy::checked_commit(config.root).as_ref() == Some(sha));
+    let stamp = record_ci(config.root, commit.as_deref(), e2e, &outcome)?;
+    match &commit {
+        // A run without e2e must not satisfy the status that guards `main`.
+        Some(sha) if e2e || !config.root.join("e2e").is_dir() => {
+            deploy::post_status(config.root, sha, outcome.is_ok());
+        }
+        Some(_) => {}
+        None => println!("note: local-ci status not posted (not a clean commit)"),
     }
     outcome.map(|()| stamp)
 }
