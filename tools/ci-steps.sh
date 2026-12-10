@@ -12,11 +12,11 @@ step "wasm32 check" cargo check --workspace --target wasm32-unknown-unknown
 features() {
   local status=0 c f
   for c in site leptos-ui ui; do
-    for f in "" $(sed -n '/^\[features\]/,/^\[dependencies\]/s/^\([a-z0-9_-]*\) = .*/\1/p' "crates/spodeian-$c/Cargo.toml"); do
+    for f in "" $(sed -n '/^\[features\]/,/^\[[^f]/s/^\([a-z0-9_-]*\) = .*/\1/p' "crates/spodeian-$c/Cargo.toml"); do
       [ "$f" = default ] && continue
       cargo check -p "spodeian-$c" --no-default-features ${f:+--features "$f"} || status=1
       case $f in
-        web | server) cargo clippy -p "spodeian-$c" --features "$f" \
+        web | server | hydrate | csr) cargo clippy -p "spodeian-$c" --features "$f" \
           --target wasm32-unknown-unknown -- -D warnings || status=1 ;;
       esac
     done

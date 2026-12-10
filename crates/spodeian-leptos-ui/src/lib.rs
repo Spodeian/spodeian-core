@@ -4,6 +4,9 @@
 //! `page-portal`, and future web apps) without imposing a pinned `leptos` patch version
 //! on non-web workspace members.
 
+#[cfg(feature = "site")]
+pub mod site;
+
 use serde::{Deserialize, Serialize};
 use spodeian_telemetry::{TelemetryMetrics, metrics_snapshot};
 use spodeian_tokens::ThemeMode;

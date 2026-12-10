@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Added
+- `spodeian-leptos-ui` `site` module (features `ssr`, `hydrate`, `csr`): `SiteShell`, `SiteNav`, `SiteFooter`, `PrefsControls`, `PageMeta` and `render_document`. `spodeian-site` gains `prefs::controls_script` and shell styles in `_kit.scss`, so the controls and the menu need no wasm.
 - The `pre-push` hook that projects get (`crates/spodeian-site/templates/pre-push`), reusable `lib.yml` and `project.yml` workflows, and a per-feature check in `tools/ci-steps.sh`.
 - `spodeian-site` pre-launch checks: page aliases become `301` rules; a production deploy refuses to break a live URL, to run without its Worker secrets or to send mail without SPF, DKIM and DMARC; `doctor --env production` checks the domain.
 - `spodeian-site` `xtask`: `deploy` (migrations, `wrangler deploy`, smoke check), `serve`, `seed`, `rollback`, `release` and `doctor`; `ci --e2e` and the `local-ci` status. `.well-known/spodeian-app.json` names the build.

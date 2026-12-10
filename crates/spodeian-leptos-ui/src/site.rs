@@ -1,0 +1,368 @@
+//! The site shell drawn from a [`SiteManifest`]: navigation, footer, preference controls and
+//! page metadata. The controls work through [`prefs::controls_script`], so these are plain
+//! components that need no wasm of their own; styles come from `xtask css`.
+//!
+//! **Stability: Experimental**
+//!
+//! **Contexts: build | browser**
+
+use leptos::prelude::*;
+use leptos_meta::{Link, Meta, Script, Title};
+use spodeian_site::manifest::{LinkGroup, Nav, NoticeKind, PageDef, SiteKind, SiteManifest};
+
+const DRAWER: &str = "sk-drawer";
+const MAIN: &str = "main-content";
+
+/// Theme and dyslexia-type buttons.
+#[component]
+pub fn PrefsControls() -> impl IntoView {
+    view! {
+        <div class="sk-prefs" role="group" aria-label="Display preferences">
+            <button type="button" data-sk-pref="theme">
+                "Change theme"
+            </button>
+            <button type="button" data-sk-pref="dyslexia" aria-pressed="false">
+                "Dyslexia-friendly text"
+            </button>
+            <span class="sk-visually-hidden" role="status"></span>
+        </div>
+    }
+}
+
+/// A list of page links, marking the current one.
+fn page_links(
+    site: &'static SiteManifest,
+    current: Signal<String>,
+    keep: impl Fn(&PageDef) -> bool,
+) -> impl IntoView {
+    let items = site
+        .pages
+        .iter()
+        .filter(|p| keep(p))
+        .map(|p| {
+            let path = p.path;
+            view! {
+                <li>
+                    <a
+                        href=path
+                        aria-current=move || (current.get() == path).then_some("page")
+                    >
+                        {p.nav_label}
+                    </a>
+                </li>
+            }
+        })
+        .collect_view();
+    view! { <ul>{items}</ul> }
+}
+
+/// The header: skip link, brand, primary and secondary pages, preferences and, on narrow screens, a menu in a
+/// modal dialog. `children` go beside the preferences, such as a booking button.
+#[component]
+pub fn SiteNav(
+    site: &'static SiteManifest,
+    /// The path being shown, such as `"/speaking"`.
+    #[prop(into)]
+    current: Signal<String>,
+    #[prop(optional)] children: Option<Children>,
+) -> impl IntoView {
+    let brand = site.brand;
+    view! {
+        <header>
+            <a class="sk-skip" href=format!("#{MAIN}")>
+                "Skip to main content"
+            </a>
+            <div class="sk-bar">
+                <a class="sk-brand" href="/">
+                    {(!brand.logo.is_empty()).then(|| view! { <img src=brand.logo alt="" /> })}
+                    <span>{brand.name}</span>
+                </a>
+                <nav aria-label="Primary">
+                    {page_links(site, current, |p| matches!(p.nav, Nav::Primary | Nav::Secondary))}
+                </nav>
+                <PrefsControls />
+                {children.map(|c| c())}
+                <button
+                    type="button"
+                    class="sk-menu-button"
+                    data-sk-open=DRAWER
+                    aria-haspopup="dialog"
+                >
+                    "Menu"
+                </button>
+            </div>
+            <dialog id=DRAWER class="sk-drawer" aria-label="Menu">
+                <form method="dialog">
+                    <button>"Close"</button>
+                </form>
+                <nav aria-label="Site">
+                    {page_links(
+                        site,
+                        current,
+                        |p| p.path == "/" || matches!(p.nav, Nav::Primary | Nav::Secondary),
+                    )}
+                </nav>
+                <PrefsControls />
+            </dialog>
+        </header>
+    }
+}
+
+fn link_group(group: &'static LinkGroup) -> impl IntoView {
+    let links = group
+        .links
+        .iter()
+        .map(|l| view! { <li><a href=l.href>{l.label}</a></li> })
+        .collect_view();
+    view! {
+        <div>
+            <h2>{group.title}</h2>
+            <ul>{links}</ul>
+        </div>
+    }
+}
+
+/// The footer: link groups, footer-only pages, notices and the owner.
+#[component]
+pub fn SiteFooter(
+    site: &'static SiteManifest,
+    #[prop(into)] current: Signal<String>,
+    #[prop(optional)] children: Option<Children>,
+) -> impl IntoView {
+    let brand = site.brand;
+    let owner = if brand.legal_name.is_empty() {
+        brand.name
+    } else {
+        brand.legal_name
+    };
+    let notices = site
+        .notices
+        .iter()
+        .map(|n| {
+            let label = match n.kind {
+                NoticeKind::Scope => "Service scope",
+                NoticeKind::Crisis => "Urgent help",
+                NoticeKind::Info => "Notice",
+            };
+            view! {
+                <p class="sk-notice" role="note" aria-label=label>
+                    {n.text}
+                </p>
+            }
+        })
+        .collect_view();
+    view! {
+        <footer class="sk-footer">
+            <div class="sk-footer-groups">
+                {site.footer.iter().map(link_group).collect_view()}
+                {site
+                    .pages
+                    .iter()
+                    .any(|p| p.nav == Nav::FooterOnly)
+                    .then(|| {
+                        view! {
+                            <nav aria-label="Footer">
+                                {page_links(site, current, |p| p.nav == Nav::FooterOnly)}
+                            </nav>
+                        }
+                    })}
+            </div>
+            {notices}
+            {children.map(|c| c())}
+            <p>
+                "© " {owner}
+                {(!brand.abn.is_empty()).then(|| format!(" · ABN {}", brand.abn))}
+            </p>
+            {site.ecosystem.map(|e| view! { <p><a href=e.hub_url>"All apps"</a></p> })}
+        </footer>
+    }
+}
+
+/// Header, `<main>` and footer around a page. It must be the first thing in `<body>`.
+#[component]
+pub fn SiteShell(
+    site: &'static SiteManifest,
+    #[prop(into)] current: Signal<String>,
+    children: Children,
+) -> impl IntoView {
+    // For the pages' `PageMeta`; does nothing if the app already provides one.
+    leptos_meta::provide_meta_context();
+    view! {
+        <SiteNav site=site current=current />
+        <main id=MAIN class="sk-main" tabindex="-1">
+            {children()}
+        </main>
+        <SiteFooter site=site current=current />
+    }
+}
+
+/// The absolute address of a path on the site.
+fn canonical(site: &SiteManifest, path: &str) -> String {
+    format!("{}{path}", site.base_url.trim_end_matches('/'))
+}
+
+/// Schema.org data for the home page. `<` is escaped so no value can close the script.
+fn json_ld(site: &SiteManifest, page: &PageDef) -> String {
+    let kind = match site.kind {
+        SiteKind::App => "WebApplication",
+        SiteKind::Brochure => "Organization",
+    };
+    serde_json::json!({
+        "@context": "https://schema.org",
+        "@type": kind,
+        "name": site.brand.name,
+        "url": canonical(site, "/"),
+        "description": page.description,
+    })
+    .to_string()
+    .replace('<', "\\u003c")
+}
+
+/// Title, description, canonical, Open Graph and, on `/`, JSON-LD. Every page view needs one.
+#[component]
+pub fn PageMeta(site: &'static SiteManifest, page: &'static PageDef) -> impl IntoView {
+    let name = site.brand.name;
+    let title = if name.is_empty() || name == page.title {
+        page.title.to_string()
+    } else {
+        format!("{} — {name}", page.title)
+    };
+    let url = canonical(site, page.path);
+    view! {
+        <Title text=title.clone() />
+        <Meta name="description" content=page.description />
+        <Link rel="canonical" href=url.clone() />
+        <Meta property="og:type" content="website" />
+        <Meta property="og:site_name" content=name />
+        <Meta property="og:title" content=title />
+        <Meta property="og:description" content=page.description />
+        <Meta property="og:url" content=url />
+        <Meta name="twitter:card" content="summary" />
+        {(page.path == "/")
+            .then(|| view! { <Script type_="application/ld+json">{json_ld(site, page)}</Script> })}
+    }
+}
+
+/// A whole HTML document for one page, for `build_with` in a project's `xtask`. `head` is
+/// trusted markup for the stylesheet and, when hydrating, the loader.
+#[cfg(feature = "ssr")]
+#[must_use]
+pub fn render_document<V: IntoView + 'static>(
+    site: &'static SiteManifest,
+    head: &str,
+    body: impl FnOnce() -> V,
+) -> String {
+    use std::sync::Arc;
+
+    use hydration_context::SsrSharedContext;
+    use leptos::tachys::view::RenderHtml;
+    use leptos_meta::{MetaTags, ServerMetaContext};
+
+    // Fails only if an executor is already set, which serves as well.
+    let _ = any_spawner::Executor::init_futures_executor();
+    let owner = Owner::new_root(Some(Arc::new(SsrSharedContext::new())));
+    let (html, meta) = owner.with(|| {
+        let (context, meta) = ServerMetaContext::new();
+        provide_context(context);
+        leptos_meta::provide_meta_context();
+        let scripts = format!(
+            "<script>{}</script><script>{}</script>",
+            spodeian_site::prefs::head_script(site),
+            spodeian_site::prefs::controls_script(site),
+        );
+        let body = body().into_view().to_html();
+        let tags = view! { <MetaTags /> }.to_html();
+        let html = format!(
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+             {tags}{scripts}{head}</head><body>{body}</body></html>"
+        );
+        (html, meta)
+    });
+    futures::executor::block_on(async {
+        use futures::StreamExt;
+        meta.inject_meta_context(futures::stream::iter([html]))
+            .await
+            .collect()
+            .await
+    })
+}
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::*;
+    use spodeian_site::manifest::{Brand, Link as FooterLink, Notice, page};
+
+    const PAGES: &[PageDef] = &[
+        page(
+            "home",
+            "/",
+            "Home",
+            "Weekly pottery classes and weekend workshops for adults.",
+        ),
+        page(
+            "classes",
+            "/classes",
+            "Classes",
+            "Wheel and hand-building classes on weeknights.",
+        )
+        .nav(Nav::Primary),
+        page(
+            "help",
+            "/help",
+            "Help",
+            "How to book, change or cancel a pottery class with us.",
+        )
+        .nav(Nav::Secondary),
+    ];
+    static SITE: SiteManifest = SiteManifest {
+        id: "pottery",
+        brand: Brand {
+            name: "Pottery </script>",
+            ..Brand::EMPTY
+        },
+        base_url: "https://pottery.test/",
+        pages: PAGES,
+        footer: &[LinkGroup {
+            title: "Policies",
+            links: &[FooterLink {
+                label: "Privacy",
+                href: "/privacy",
+            }],
+        }],
+        notices: &[Notice {
+            kind: NoticeKind::Scope,
+            text: "Classes are for adults.",
+        }],
+        ..SiteManifest::DEFAULTS
+    };
+
+    #[test]
+    fn renders_a_whole_page() {
+        let page = &SITE.pages[1];
+        let html = render_document(&SITE, "", move || {
+            view! {
+                <SiteShell site=&SITE current=page.path.to_string()>
+                    <PageMeta site=&SITE page=page />
+                    <h1>"Classes"</h1>
+                </SiteShell>
+            }
+        });
+        // Hydration needs the app to be the first thing in the body.
+        assert!(html.contains("<body><header"), "{html}");
+        assert!(html.contains("<title>Classes"), "{html}");
+        assert!(html.contains("<link href=\"https://pottery.test/classes\" rel=\"canonical\">"));
+        assert!(html.contains("aria-current=\"page\""));
+        assert!(html.contains("Classes are for adults."));
+        assert!(!html.contains("ld+json"));
+        // A secondary page is linked in the bar, not only in the menu.
+        assert_eq!(html.matches("href=\"/help\"").count(), 2);
+    }
+
+    #[test]
+    fn a_brand_cannot_close_the_json_ld_script() {
+        let data = json_ld(&SITE, &SITE.pages[0]);
+        assert!(!data.contains('<'), "{data}");
+        assert!(data.contains("\"Organization\""));
+    }
+}
