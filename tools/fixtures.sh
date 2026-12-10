@@ -4,6 +4,8 @@
 # worker-build.
 set -euo pipefail
 cd "$(dirname "$0")/../fixtures"
+# `xtask build` calls wrangler to measure a Worker.
+export PATH="$PWD/node_modules/.bin:$PATH"
 for site in site-*; do
   echo "== $site"
   (

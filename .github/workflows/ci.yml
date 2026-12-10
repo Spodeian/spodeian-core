@@ -89,6 +89,37 @@ jobs:
             cargo clippy --target "$target" --all-targets -p spodeian-cache -p spodeian-export               -p spodeian-leptos-ui -p spodeian-parallel -p spodeian-persist -p spodeian-site -p spodeian-telemetry               -p spodeian-tokens -p spodeian-ui -p spodeian-web-utils -- -D warnings
           done
 
+  fixtures:
+    name: Fixture Sites
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Trunk and cargo-leptos
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk,cargo-leptos
+
+      - name: Install worker-build
+        run: cargo install worker-build --version 0.9.0 --locked
+
+      - name: Install Playwright, axe and wrangler
+        run: |
+          npm ci --prefix fixtures
+          cd fixtures && npx playwright install --with-deps chromium
+
+      - name: Build and test every fixture site
+        run: bash tools/fixtures.sh
+
   licenses:
     name: Dependency Licenses
     runs-on: ubuntu-latest

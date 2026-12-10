@@ -292,7 +292,11 @@ fn run_finalise(
                 // Embedded surfaces go under `egui/`, a page-mounted one under its own path.
                 let in_egui = site.egui.iter().any(|s| match s.mount {
                     Mount::Embedded => rel.starts_with("egui/"),
-                    Mount::Page(url) => rel.starts_with(url.trim_start_matches('/')),
+                    // The `/` stops `/app` also allowing `apple/`.
+                    Mount::Page(url) => match url.trim_matches('/') {
+                        "" => true,
+                        dir => rel.starts_with(&format!("{dir}/")),
+                    },
                 });
                 if !in_egui {
                     output.findings.push(error_finding(
