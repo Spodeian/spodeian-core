@@ -449,7 +449,11 @@ mod tests {
     #[test]
     fn origin_is_checked_except_for_webhooks() {
         assert_eq!(status("POST", "/api/v1/enquiry", &[], 0), 403);
-        for origin in ["https://evil.test", "https://example.test.evil.test", "null"] {
+        for origin in [
+            "https://evil.test",
+            "https://example.test.evil.test",
+            "null",
+        ] {
             assert_eq!(
                 status("POST", "/api/v1/enquiry", &[("origin", origin)], 0),
                 403
