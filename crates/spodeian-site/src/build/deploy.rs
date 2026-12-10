@@ -114,6 +114,10 @@ fn isolated(config: &toml::Value, preview: &str, production: &str) -> Result<(),
     if config.get("env").and_then(|e| e.get(preview)).is_none() {
         return Err(Error(format!("wrangler.toml has no [env.{preview}]")));
     }
+    // An inherited route would hand the production domain to the preview Worker.
+    if !launch::routes(config, preview).is_empty() {
+        return Err(Error(launch::PREVIEW_ROUTES.into()));
+    }
     for kind in ["d1_databases", "kv_namespaces", "r2_buckets"] {
         let theirs = bindings(config, production, kind);
         let ours = bindings(config, preview, kind);
