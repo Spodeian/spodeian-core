@@ -1,0 +1,493 @@
+//! API server basics: [`ApiMode`], a router built from `SITE.api`, problem+json errors and
+//! `/api/health` (plan §15.2–15.6).
+//!
+//! Handlers take [`http`] types only, so they run in native tests; `serve` (wasm32) is the thin
+//! `worker` adapter.
+//!
+//! **Stability: Experimental**
+//!
+//! **Contexts: build | worker | native**
+
+use std::{future::Future, pin::Pin};
+
+use http::{HeaderValue, StatusCode, header};
+
+use crate::manifest::{ApiRoute, Auth, Method, SiteManifest, Trust};
+
+/// A request as handlers see it.
+pub type Request = http::Request<Vec<u8>>;
+/// A response as handlers return it.
+pub type Response = http::Response<Vec<u8>>;
+
+/// Path of the health report, answered in every mode.
+pub const HEALTH_PATH: &str = "/api/health";
+
+/// How the API treats side effects (§15.3).
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiMode {
+    /// Production bindings and real effects.
+    Live,
+    /// Preview-only bindings and recording fakes.
+    Preview,
+    /// No handlers run.
+    Off,
+}
+
+impl ApiMode {
+    /// Reads the `API_MODE` variable. Missing or unknown means [`ApiMode::Off`] (fail closed).
+    #[must_use]
+    pub fn from_var(value: Option<&str>) -> Self {
+        match value {
+            Some("live") => Self::Live,
+            Some("preview") => Self::Preview,
+            _ => Self::Off,
+        }
+    }
+
+    /// The `API_MODE` spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::Preview => "preview",
+            Self::Off => "off",
+        }
+    }
+}
+
+/// The one error type of the API, written as RFC 9457 problem+json.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// HTTP status.
+    pub status: StatusCode,
+    /// What went wrong, safe to show the caller.
+    pub detail: String,
+}
+
+impl Problem {
+    /// A problem with this status and caller-safe detail.
+    #[must_use]
+    pub fn new(status: StatusCode, detail: impl Into<String>) -> Self {
+        Self {
+            status,
+            detail: detail.into(),
+        }
+    }
+
+    /// The problem+json response.
+    #[must_use]
+    pub fn into_response(self) -> Response {
+        let body = serde_json::json!({
+            "type": "about:blank",
+            "title": self.status.canonical_reason().unwrap_or("Error"),
+            "status": self.status.as_u16(),
+            "detail": self.detail,
+        });
+        respond(self.status, "application/problem+json", &body)
+    }
+}
+
+/// A JSON response with `Cache-Control: no-store`.
+#[must_use]
+pub fn json(status: StatusCode, body: &serde_json::Value) -> Response {
+    respond(status, "application/json", body)
+}
+
+fn respond(status: StatusCode, content_type: &'static str, body: &serde_json::Value) -> Response {
+    let mut response = Response::new(body.to_string().into_bytes());
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+type Handler = Box<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Result<Response, Problem>>>>>;
+
+/// Dispatches requests to the handlers of the routes registered in `SITE.api`.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+pub struct Router {
+    routes: &'static [ApiRoute],
+    mode: ApiMode,
+    handlers: Vec<(&'static str, Handler)>,
+}
+
+impl Router {
+    /// A router over `site.api` with no handlers yet.
+    #[must_use]
+    pub fn new(site: &SiteManifest, mode: ApiMode) -> Self {
+        Self {
+            routes: site.api,
+            mode,
+            handlers: Vec::new(),
+        }
+    }
+
+    /// Sets the handler of the route with this [`ApiRoute::id`]. An id that is not in
+    /// `SITE.api` is never called: only registered routes are served.
+    #[must_use]
+    pub fn on<F, Fut>(mut self, id: &'static str, handler: F) -> Self
+    where
+        F: Fn(Request) -> Fut + 'static,
+        Fut: Future<Output = Result<Response, Problem>> + 'static,
+    {
+        self.handlers
+            .push((id, Box::new(move |request| Box::pin(handler(request)))));
+        self
+    }
+
+    /// Answers one request.
+    pub async fn handle(&self, request: Request) -> Response {
+        self.dispatch(request)
+            .await
+            .unwrap_or_else(Problem::into_response)
+    }
+
+    async fn dispatch(&self, request: Request) -> Result<Response, Problem> {
+        let path = request.uri().path();
+        if path == HEALTH_PATH && request.method() == http::Method::GET {
+            return Ok(self.health());
+        }
+        if self.mode == ApiMode::Off {
+            return Err(Problem::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The API is not available in this deployment.",
+            ));
+        }
+
+        let mut on_path = self.routes.iter().filter(|r| r.path == path).peekable();
+        if on_path.peek().is_none() {
+            return Err(Problem::new(StatusCode::NOT_FOUND, "No such route."));
+        }
+        let route = on_path
+            .find(|r| method_name(r.method) == request.method().as_str())
+            .ok_or_else(|| {
+                Problem::new(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed here.")
+            })?;
+
+        // Webhooks verify the sender's signature instead (§15.6).
+        if route.method != Method::Get
+            && !route.why.contains(&Trust::Inbound)
+            && !same_origin(&request)
+        {
+            return Err(Problem::new(
+                StatusCode::FORBIDDEN,
+                "Cross-origin requests are not accepted.",
+            ));
+        }
+        match route.auth {
+            Auth::Public => {}
+            // shortcut: no accounts yet, so session routes refuse everyone; P12c adds sessions.
+            Auth::Session => {
+                return Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."));
+            }
+            // shortcut: presence only, Cloudflare Access enforces; verify the JWT signature
+            // before an Admin route does anything destructive (P12g).
+            Auth::Admin => {
+                if !request.headers().contains_key("cf-access-jwt-assertion") {
+                    return Err(Problem::new(StatusCode::FORBIDDEN, "Staff only."));
+                }
+            }
+        }
+        if request.body().len() > route.limit.body_kb as usize * 1024 {
+            return Err(Problem::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The request body is too large.",
+            ));
+        }
+
+        let (_, handler) = self
+            .handlers
+            .iter()
+            .find(|(id, _)| *id == route.id)
+            .ok_or_else(|| {
+                Problem::new(StatusCode::NOT_IMPLEMENTED, "This route has no handler.")
+            })?;
+        handler(request).await
+    }
+
+    fn health(&self) -> Response {
+        let routes: Vec<_> = self
+            .routes
+            .iter()
+            .map(|route| {
+                let status = if self.mode == ApiMode::Off {
+                    "off"
+                } else if self.handlers.iter().any(|(id, _)| *id == route.id) {
+                    "ok"
+                } else {
+                    "missing"
+                };
+                serde_json::json!({
+                    "id": route.id,
+                    "method": method_name(route.method),
+                    "path": route.path,
+                    "status": status,
+                })
+            })
+            .collect();
+        json(
+            StatusCode::OK,
+            &serde_json::json!({ "mode": self.mode.as_str(), "routes": routes }),
+        )
+    }
+}
+
+const fn method_name(method: Method) -> &'static str {
+    match method {
+        Method::Get => "GET",
+        Method::Post => "POST",
+        Method::Put => "PUT",
+        Method::Delete => "DELETE",
+    }
+}
+
+/// Whether `Origin` names the host the request was sent to (so previews work too).
+fn same_origin(request: &Request) -> bool {
+    let host = request
+        .uri()
+        .authority()
+        .map(|a| a.as_str())
+        .or_else(|| request.headers().get(header::HOST)?.to_str().ok());
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|o| o.to_str().ok())
+        .and_then(|o| o.split_once("://"))
+        .map(|(_, authority)| authority);
+    matches!((host, origin), (Some(host), Some(origin)) if host.eq_ignore_ascii_case(origin))
+}
+
+#[cfg(target_arch = "wasm32")]
+mod adapter {
+    use http::StatusCode;
+    use worker::{Env, HttpRequest, HttpResponse};
+
+    use super::{Problem, Response, Router};
+
+    /// Answers a `#[event(fetch, respond_with_errors)]` request with this router.
+    ///
+    /// **Stability: Experimental** · **Contexts: worker**
+    pub async fn serve(router: &Router, request: HttpRequest) -> worker::Result<HttpResponse> {
+        let (parts, body) = request.into_parts();
+        // The largest body any route takes: stop reading beyond it.
+        let cap = router
+            .routes
+            .iter()
+            .map(|r| r.limit.body_kb as usize * 1024)
+            .max()
+            .unwrap_or(0);
+        let response = match read(body, cap).await? {
+            Some(bytes) => router.handle(http::Request::from_parts(parts, bytes)).await,
+            None => Problem::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The request body is too large.",
+            )
+            .into_response(),
+        };
+        into_worker(response)
+    }
+
+    /// `API_MODE` of this environment.
+    #[must_use]
+    pub fn mode(env: &Env) -> super::ApiMode {
+        let var = env.var("API_MODE").ok().map(|v| v.to_string());
+        super::ApiMode::from_var(var.as_deref())
+    }
+
+    async fn read(body: worker::Body, cap: usize) -> worker::Result<Option<Vec<u8>>> {
+        use futures_util::StreamExt as _;
+        use http_body_util::BodyExt as _;
+
+        let mut stream = body.into_data_stream();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            if bytes.len() + chunk.len() > cap {
+                return Ok(None);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(Some(bytes))
+    }
+
+    fn into_worker(response: Response) -> worker::Result<HttpResponse> {
+        let (parts, bytes) = response.into_parts();
+        let body = worker::Body::from_stream(futures_util::stream::once(async move {
+            Ok::<_, worker::Error>(bytes)
+        }))?;
+        Ok(http::Response::from_parts(parts, body))
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub use adapter::{mode, serve};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::{Effect, Limit};
+
+    const fn route(
+        id: &'static str,
+        method: Method,
+        path: &'static str,
+        auth: Auth,
+        why: &'static [Trust],
+    ) -> ApiRoute {
+        ApiRoute {
+            id,
+            method,
+            path,
+            why,
+            auth,
+            effects: &[Effect::Email],
+            limit: Limit {
+                per_minute: 5,
+                body_kb: 1,
+            },
+        }
+    }
+
+    const SITE: SiteManifest = SiteManifest {
+        api: &[
+            route(
+                "enquiry",
+                Method::Post,
+                "/api/v1/enquiry",
+                Auth::Public,
+                &[Trust::Secret],
+            ),
+            route(
+                "hook",
+                Method::Post,
+                "/api/v1/hook",
+                Auth::Public,
+                &[Trust::Inbound],
+            ),
+            route(
+                "me",
+                Method::Get,
+                "/api/v1/me",
+                Auth::Session,
+                &[Trust::Private],
+            ),
+            route(
+                "admin",
+                Method::Get,
+                "/api/v1/admin",
+                Auth::Admin,
+                &[Trust::Private],
+            ),
+        ],
+        ..SiteManifest::DEFAULTS
+    };
+
+    fn router(mode: ApiMode) -> Router {
+        let ok = |request: Request| async move {
+            Ok(json(
+                StatusCode::OK,
+                &serde_json::json!({ "n": request.body().len() }),
+            ))
+        };
+        Router::new(&SITE, mode)
+            .on("enquiry", ok)
+            .on("hook", ok)
+            .on("me", ok)
+            .on("admin", ok)
+    }
+
+    fn send(
+        mode: ApiMode,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        len: usize,
+    ) -> Response {
+        let mut request = http::Request::builder()
+            .method(method)
+            .uri(format!("https://example.test{path}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(vec![b'a'; len]).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(router(mode).handle(request))
+    }
+
+    const SAME: &[(&str, &str)] = &[("origin", "https://example.test")];
+
+    fn status(method: &str, path: &str, headers: &[(&str, &str)], len: usize) -> u16 {
+        send(ApiMode::Preview, method, path, headers, len)
+            .status()
+            .as_u16()
+    }
+
+    #[test]
+    fn mode_fails_closed() {
+        assert_eq!(ApiMode::from_var(Some("live")), ApiMode::Live);
+        assert_eq!(ApiMode::from_var(Some("preview")), ApiMode::Preview);
+        for value in [None, Some(""), Some("LIVE"), Some("prod")] {
+            assert_eq!(ApiMode::from_var(value), ApiMode::Off);
+        }
+    }
+
+    #[test]
+    fn dispatch() {
+        assert_eq!(status("POST", "/api/v1/enquiry", SAME, 10), 200);
+        assert_eq!(status("GET", "/api/v1/enquiry", SAME, 0), 405);
+        assert_eq!(status("POST", "/api/v1/nope", SAME, 0), 404);
+        assert_eq!(status("POST", "/api/v1/enquiry", SAME, 1025), 413);
+    }
+
+    #[test]
+    fn origin_is_checked_except_for_webhooks() {
+        assert_eq!(status("POST", "/api/v1/enquiry", &[], 0), 403);
+        for origin in ["https://evil.test", "https://example.test.evil.test", "null"] {
+            assert_eq!(
+                status("POST", "/api/v1/enquiry", &[("origin", origin)], 0),
+                403
+            );
+        }
+        assert_eq!(status("POST", "/api/v1/hook", &[], 0), 200);
+    }
+
+    #[test]
+    fn auth_fails_closed() {
+        assert_eq!(status("GET", "/api/v1/me", &[], 0), 401);
+        assert_eq!(status("GET", "/api/v1/admin", &[], 0), 403);
+        let access = &[("cf-access-jwt-assertion", "token")];
+        assert_eq!(status("GET", "/api/v1/admin", access, 0), 200);
+    }
+
+    #[test]
+    fn off_answers_only_health() {
+        let response = send(ApiMode::Off, "POST", "/api/v1/enquiry", SAME, 0);
+        assert_eq!(response.status(), 503);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        let health = send(ApiMode::Off, "GET", HEALTH_PATH, &[], 0);
+        let body: serde_json::Value = serde_json::from_slice(health.body()).unwrap();
+        assert_eq!(body["mode"], "off");
+        assert_eq!(body["routes"][0]["status"], "off");
+    }
+
+    #[test]
+    fn unregistered_handler_is_reported() {
+        let request = http::Request::get(HEALTH_PATH).body(Vec::new()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let health = runtime.block_on(Router::new(&SITE, ApiMode::Preview).handle(request));
+        let body: serde_json::Value = serde_json::from_slice(health.body()).unwrap();
+        assert_eq!(body["routes"][0]["status"], "missing");
+    }
+}
