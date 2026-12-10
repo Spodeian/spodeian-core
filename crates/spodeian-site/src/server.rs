@@ -8,6 +8,8 @@
 //!
 //! **Contexts: build | worker | native**
 
+mod enquiry;
+
 use std::{future::Future, pin::Pin};
 
 use http::{HeaderValue, StatusCode, header};
@@ -106,6 +108,7 @@ fn respond(status: StatusCode, content_type: &'static str, body: &serde_json::Va
     response
 }
 
+type AdminCheck = Box<dyn Fn(&Request) -> bool>;
 type Handler = Box<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Result<Response, Problem>>>>>;
 
 /// Dispatches requests to the handlers of the routes registered in `SITE.api`.
@@ -115,6 +118,7 @@ pub struct Router {
     routes: &'static [ApiRoute],
     mode: ApiMode,
     handlers: Vec<(&'static str, Handler)>,
+    admin: Option<AdminCheck>,
 }
 
 impl Router {
@@ -125,6 +129,7 @@ impl Router {
             routes: site.api,
             mode,
             handlers: Vec::new(),
+            admin: None,
         }
     }
 
@@ -138,6 +143,14 @@ impl Router {
     {
         self.handlers
             .push((id, Box::new(move |request| Box::pin(handler(request)))));
+        self
+    }
+
+    /// How [`Auth::Admin`] routes recognise staff. Without it they refuse everyone: a header
+    /// alone can be forged where Cloudflare Access is not in front of the Worker.
+    #[must_use]
+    pub fn admin(mut self, check: impl Fn(&Request) -> bool + 'static) -> Self {
+        self.admin = Some(Box::new(check));
         self
     }
 
@@ -186,10 +199,8 @@ impl Router {
             Auth::Session => {
                 return Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."));
             }
-            // shortcut: presence only, Cloudflare Access enforces; verify the JWT signature
-            // before an Admin route does anything destructive (P12g).
             Auth::Admin => {
-                if !request.headers().contains_key("cf-access-jwt-assertion") {
+                if !self.admin.as_ref().is_some_and(|check| check(&request)) {
                     return Err(Problem::new(StatusCode::FORBIDDEN, "Staff only."));
                 }
             }
@@ -245,6 +256,24 @@ const fn method_name(method: Method) -> &'static str {
         Method::Put => "PUT",
         Method::Delete => "DELETE",
     }
+}
+
+/// Whether the request carries `Authorization: Bearer <key>`, compared in constant time.
+/// An empty key matches nothing.
+#[must_use]
+pub fn has_bearer(request: &Request, key: &str) -> bool {
+    let given = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.as_bytes().strip_prefix(b"Bearer "))
+        .unwrap_or_default();
+    !key.is_empty()
+        && given.len() == key.len()
+        && given
+            .iter()
+            .zip(key.bytes())
+            .fold(0, |d, (a, b)| d | (a ^ b))
+            == 0
 }
 
 /// Whether `Origin` names the host the request was sent to (so previews work too).
@@ -326,6 +355,13 @@ mod adapter {
 }
 #[cfg(target_arch = "wasm32")]
 pub use adapter::{mode, serve};
+
+pub use enquiry::{
+    ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, Outbox, PreviewMailer, enquiry,
+    outbox,
+};
+#[cfg(target_arch = "wasm32")]
+pub use enquiry::{CloudflareMailer, KvOutbox};
 
 #[cfg(test)]
 mod tests {
@@ -466,8 +502,26 @@ mod tests {
     fn auth_fails_closed() {
         assert_eq!(status("GET", "/api/v1/me", &[], 0), 401);
         assert_eq!(status("GET", "/api/v1/admin", &[], 0), 403);
-        let access = &[("cf-access-jwt-assertion", "token")];
-        assert_eq!(status("GET", "/api/v1/admin", access, 0), 200);
+        let spoofed = &[("cf-access-jwt-assertion", "token")];
+        assert_eq!(status("GET", "/api/v1/admin", spoofed, 0), 403);
+    }
+
+    #[test]
+    fn bearer_key() {
+        let with = |value: &str| {
+            let request = http::Request::get("/")
+                .header("authorization", value)
+                .body(Vec::new())
+                .unwrap();
+            has_bearer(&request, "s3cret")
+        };
+        assert!(with("Bearer s3cret"));
+        assert!(!with("Bearer s3cre") && !with("Bearer s3cres") && !with("s3cret"));
+        let empty = http::Request::get("/")
+            .header("authorization", "Bearer ")
+            .body(Vec::new())
+            .unwrap();
+        assert!(!has_bearer(&empty, ""));
     }
 
     #[test]

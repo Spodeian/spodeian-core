@@ -18,10 +18,12 @@ build = ["dep:serde", "dep:serde_json", "dep:spodeian-web-utils"]
 web = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 # Cloudflare Worker runtime and API server.
 server = [
+    "dep:form_urlencoded",
     "dep:futures-util",
     "dep:http",
     "dep:http-body-util",
     "dep:js-sys",
+    "dep:serde",
     "dep:serde_json",
     "dep:wasm-bindgen",
     "dep:wasm-bindgen-futures",
@@ -34,6 +36,7 @@ web-time = { workspace = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 spodeian-web-utils = { workspace = true, optional = true }
+form_urlencoded = { version = "1", optional = true }
 http = { version = "1", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
