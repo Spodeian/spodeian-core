@@ -1,10 +1,10 @@
 [package]
 name = "spodeian-web-utils"
-version = "1.2.0"
+version = "1.3.0"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Universal web DOM utilities: file downloads, binary blobs, and clipboard integration across WASM and native"
+description = "Universal web DOM and Worker utilities: file downloads, binary blobs, clipboard, Tauri Desktop/Mobile platform probes, and lazy-exclusion PWA builder"
 repository.workspace = true
 readme = "README.md"
 

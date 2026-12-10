@@ -1,0 +1,18 @@
+[package]
+name = "spodeian-audit"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ecosystem static auditor for ProjectScope license-vs-revenue hygiene, legal/privacy routes, essential-only cookies, safe DOM/CSP, and secret leakage"
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+spodeian-provenance = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }

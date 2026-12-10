@@ -1,10 +1,10 @@
 [package]
 name = "spodeian-export"
-version = "2.0.0"
+version = "2.1.0"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Universal serialization, CSV/TSV table parser/escaper, SafeTensors tensor export, WAV audio export, and compressed BSON/JSON interchange"
+description = "Universal bounded serialization: CSV/TSV, JSON, JSONL, SafeTensors, WAV, bounded Zlib BSON, PKZIP archives (.charx/.spx), and lossless PNG tEXt/iTXt codecs"
 repository.workspace = true
 readme = "README.md"
 
@@ -12,19 +12,24 @@ readme = "README.md"
 workspace = true
 
 [features]
-default = ["json", "csv", "bson", "audio-wav"]
+default = ["json", "csv", "bson", "audio-wav", "jsonl", "png-card", "zip-archive"]
 json = ["dep:serde_json"]
+jsonl = ["dep:serde_json"]
 csv = []
 bson = ["dep:bson", "dep:miniz_oxide"]
 safetensors = ["dep:safetensors"]
 audio-wav = []
+png-card = ["dep:base64", "dep:crc32fast", "dep:miniz_oxide"]
+zip-archive = ["dep:crc32fast", "dep:miniz_oxide"]
 
 [dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 bson = { workspace = true, optional = true }
+crc32fast = { workspace = true, optional = true }
 miniz_oxide = { workspace = true, optional = true }
 safetensors = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

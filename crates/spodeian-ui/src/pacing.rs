@@ -1,9 +1,9 @@
-//! Reactive frame pacer for egui desktop and web applications.
+//! Reactive frame pacer for egui desktop, mobile, and web applications.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
 //!
-//! Intelligently throttles redraw loops to zero or low framerates when the application
-//! is idle, conserving battery and reducing GPU/CPU power consumption.
+//! Intelligently throttles redraw loops when idle and respects display-Hz / battery-saver
+//! caps via [`ReactiveFramePacer::with_max_hz`] and [`ReactiveFramePacer::set_battery_saver`].
 
 use egui::Context;
 use std::time::Duration;
@@ -11,16 +11,15 @@ use std::time::Duration;
 // performance.now() there and is std::time::Instant everywhere else.
 use web_time::Instant;
 
-/// Reactive repaint manager that paces UI redraws based on user interactions and animations.
+/// Reactive repaint manager that paces UI redraws based on user interactions, display Hz, and battery mode.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Debug)]
 pub struct ReactiveFramePacer {
-    /// Timestamp of the last detected user or programmatic activity.
     last_activity: Instant,
-    /// Duration of high-refresh responsiveness after the last event before entering idle mode.
     active_linger: Duration,
-    /// Maximum time between background redraws when fully idle.
     idle_repaint_interval: Duration,
+    min_frame_interval: Option<Duration>,
+    battery_saver: bool,
 }
 
 impl Default for ReactiveFramePacer {
@@ -37,7 +36,27 @@ impl ReactiveFramePacer {
             last_activity: Instant::now(),
             active_linger,
             idle_repaint_interval,
+            min_frame_interval: None,
+            battery_saver: false,
         }
+    }
+
+    /// Caps active redraw frequency to `max_hz` (e.g., `60.0` matching the display refresh rate).
+    pub fn with_max_hz(mut self, max_hz: f32) -> Self {
+        self.set_max_hz(Some(max_hz));
+        self
+    }
+
+    /// Updates the display-Hz frame cap (`None` clears the cap).
+    pub fn set_max_hz(&mut self, max_hz: Option<f32>) {
+        self.min_frame_interval = max_hz
+            .filter(|hz| hz.is_finite() && *hz > 1.0)
+            .map(|hz| Duration::from_secs_f64(1.0 / f64::from(hz)));
+    }
+
+    /// Toggles mobile/battery-saver mode (enforces `30 Hz` cap when enabled unless a tighter cap exists).
+    pub fn set_battery_saver(&mut self, saver: bool) {
+        self.battery_saver = saver;
     }
 
     /// Explicitly signals activity (e.g., streaming network update, tick event).
@@ -47,10 +66,6 @@ impl ReactiveFramePacer {
     }
 
     /// Inspects the context input and schedules the appropriate next repaint.
-    ///
-    /// If user input (pointer movement, key press) occurred or `is_animating` is true,
-    /// marks active and requests an immediate repaint. Otherwise, schedules a throttled
-    /// idle repaint after `idle_repaint_interval`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
     pub fn pace_frame(&mut self, ctx: &Context, is_animating: bool) {
         let has_input = ctx.input(|i| {
@@ -66,10 +81,17 @@ impl ReactiveFramePacer {
 
         let elapsed = self.last_activity.elapsed();
         if elapsed < self.active_linger || is_animating {
-            // Actively interacting: repaint as fast as display refreshes
-            ctx.request_repaint();
+            let cap = if self.battery_saver {
+                let thirty = Duration::from_secs_f64(1.0 / 30.0);
+                Some(self.min_frame_interval.map_or(thirty, |c| c.max(thirty)))
+            } else {
+                self.min_frame_interval
+            };
+            match cap {
+                Some(interval) => ctx.request_repaint_after(interval),
+                None => ctx.request_repaint(),
+            }
         } else {
-            // Idle state: request repaint after scheduled delay
             ctx.request_repaint_after(self.idle_repaint_interval);
         }
     }
