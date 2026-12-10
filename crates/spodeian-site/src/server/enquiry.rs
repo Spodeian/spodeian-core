@@ -6,10 +6,11 @@
 
 use std::{cell::RefCell, collections::BTreeMap};
 
-use http::{HeaderValue, StatusCode, header};
+use http::{StatusCode, header};
 use serde::{Deserialize, Serialize};
 
-use super::{ApiMode, Problem, Request, Response, Turnstile, client_ip, json};
+use super::{ApiMode, Problem, Request, Response, Turnstile, client_ip, escape, html, json};
+use crate::manifest::{ApiRoute, Auth, Effect, Limit, Method, Trust};
 
 /// One outgoing message.
 ///
@@ -44,7 +45,7 @@ pub trait Mailer {
 pub trait Outbox {
     /// Records one message.
     async fn push(&self, email: &Email) -> Result<(), String>;
-    /// The recorded messages, oldest first.
+    /// The recorded messages, newest first.
     async fn list(&self) -> Result<Vec<Email>, String>;
 }
 
@@ -61,7 +62,7 @@ impl Outbox for MemoryOutbox {
     }
 
     async fn list(&self) -> Result<Vec<Email>, String> {
-        Ok(self.0.borrow().clone())
+        Ok(self.0.borrow().iter().rev().cloned().collect())
     }
 }
 
@@ -367,23 +368,26 @@ fn log_error(why: &str) {
 }
 
 fn thanks_page(brand: &str) -> Response {
-    let brand = brand.replace('&', "&amp;").replace('<', "&lt;");
-    let page = format!(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width\">\
-         <title>Message sent | {brand}</title>\
-         <main><h1>Message sent</h1><p>Thank you. {brand} has your message.</p>\
-         <p><a href=\"/\">Back to the site</a></p></main></html>"
-    );
-    let mut response = Response::new(page.into_bytes());
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    let brand = escape(brand);
+    html(
+        "Message sent",
+        &format!(
+            "<p>Thank you. {brand} has your message.</p><p><a href=\"/\">Back to the site</a></p>"
+        ),
+    )
 }
+
+/// The route of [`outbox`], for `SITE.api`. It is [`Auth::Admin`], so register a check with
+/// [`Router::admin`](super::Router::admin).
+pub const OUTBOX_ROUTE: ApiRoute = ApiRoute {
+    id: "outbox",
+    method: Method::Get,
+    path: "/api/v1/_outbox",
+    why: &[Trust::Private],
+    auth: Auth::Admin,
+    effects: &[] as &[Effect],
+    limit: Limit::per_minute(10),
+};
 
 /// `GET /api/v1/_outbox`: the recorded preview mail. `None` outside preview answers 404.
 ///
@@ -440,11 +444,13 @@ mod cloudflare {
     impl Outbox for KvOutbox {
         async fn push(&self, email: &Email) -> Result<(), String> {
             let body = serde_json::to_string(email).map_err(|e| e.to_string())?;
-            worker::console_log!("preview mail, not sent: {body}");
-            // Time first, so keys list oldest first; the random part avoids collisions.
+            // Not logged: even preview mail can hold a real visitor's details.
+            worker::console_log!("preview mail recorded in the outbox, not sent");
+            // KV lists keys in order, so counting down puts the newest first; the random part
+            // avoids collisions.
             let key = format!(
-                "{PREFIX}{:013}-{:08}",
-                js_sys::Date::now() as u64,
+                "{PREFIX}{:020}-{:08}",
+                u64::MAX - js_sys::Date::now() as u64,
                 (js_sys::Math::random() * 1e8) as u64
             );
             self.0
@@ -457,7 +463,7 @@ mod cloudflare {
         }
 
         async fn list(&self) -> Result<Vec<Email>, String> {
-            // shortcut: first 100 messages, one read each; page when a preview needs more.
+            // shortcut: newest 100 messages, one read each; page when a preview needs more.
             let keys = self
                 .0
                 .list()

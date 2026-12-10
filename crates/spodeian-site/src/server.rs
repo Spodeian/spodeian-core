@@ -95,6 +95,40 @@ impl Problem {
         });
         respond(self.status, "application/problem+json", &body)
     }
+
+    /// The same error as a small page.
+    #[must_use]
+    pub fn into_page(self) -> Response {
+        let title = self.status.canonical_reason().unwrap_or("Error");
+        let detail = escape(&self.detail);
+        let mut response = html(
+            title,
+            &format!("<p>{detail}</p><p>Use your browser's back button to try again.</p>"),
+        );
+        *response.status_mut() = self.status;
+        response
+    }
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;")
+}
+
+/// A minimal page; `title` and `body` must already be safe HTML.
+fn html(title: &str, body: &str) -> Response {
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width\">\
+         <title>{title}</title><main><h1>{title}</h1>{body}</main></html>"
+    );
+    let mut response = Response::new(page.into_bytes());
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// A JSON response with `Cache-Control: no-store`.
@@ -179,9 +213,19 @@ impl Router {
 
     /// Answers one request.
     pub async fn handle(&self, request: Request) -> Response {
-        self.dispatch(request)
-            .await
-            .unwrap_or_else(Problem::into_response)
+        // A plain `<form>` post (no wasm) asks for a page, so errors must be readable (§15.5).
+        let page = request
+            .headers()
+            .get(header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|accept| accept.contains("text/html"));
+        self.dispatch(request).await.unwrap_or_else(|problem| {
+            if page {
+                problem.into_page()
+            } else {
+                problem.into_response()
+            }
+        })
     }
 
     async fn dispatch(&self, request: Request) -> Result<Response, Problem> {
@@ -239,19 +283,18 @@ impl Router {
         match &self.limiter {
             Some(limiter) => {
                 let key = format!("{}|{ip}", route.id);
-                if !limiter.allow(&key, route.limit.per_minute).await {
-                    return Err(Problem::new(
-                        StatusCode::TOO_MANY_REQUESTS,
-                        "Too many requests. Please wait a minute.",
-                    ));
+                match limiter.allow(&key, route.limit.per_minute).await {
+                    Some(true) => {}
+                    Some(false) => {
+                        return Err(Problem::new(
+                            StatusCode::TOO_MANY_REQUESTS,
+                            "Too many requests. Please wait a minute.",
+                        ));
+                    }
+                    None => return Err(not_configured()),
                 }
             }
-            None if self.mode == ApiMode::Live => {
-                return Err(Problem::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "This route is not configured.",
-                ));
-            }
+            None if self.mode == ApiMode::Live => return Err(not_configured()),
             None => {}
         }
 
@@ -336,6 +379,13 @@ impl Router {
             &serde_json::json!({ "mode": self.mode.as_str(), "routes": routes }),
         )
     }
+}
+
+fn not_configured() -> Problem {
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "This is not available right now. Please contact us directly.",
+    )
 }
 
 /// The visitor's address as Cloudflare reports it.
@@ -461,12 +511,15 @@ mod adapter {
 #[cfg(target_arch = "wasm32")]
 pub use adapter::{mode, serve};
 
-pub use abuse::{Claim, LocalFuture, MemoryReplays, RateLimit, Replays, Stored, Turnstile};
+pub use abuse::{
+    Claim, LocalFuture, MemoryReplays, RateLimit, Replays, Stored, TURNSTILE_TEST_SITEKEY,
+    Turnstile,
+};
 #[cfg(target_arch = "wasm32")]
 pub use abuse::{CloudflareRateLimit, CloudflareTurnstile, KvReplays};
 pub use enquiry::{
-    ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, Outbox, PreviewMailer, enquiry,
-    outbox,
+    ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, OUTBOX_ROUTE, Outbox,
+    PreviewMailer, enquiry, outbox,
 };
 #[cfg(target_arch = "wasm32")]
 pub use enquiry::{CloudflareMailer, KvOutbox};
@@ -636,10 +689,10 @@ mod tests {
     struct Quota(std::cell::Cell<u32>);
 
     impl RateLimit for Quota {
-        fn allow<'a>(&'a self, _: &'a str, _: u32) -> LocalFuture<'a, bool> {
+        fn allow<'a>(&'a self, _: &'a str, _: u32) -> LocalFuture<'a, Option<bool>> {
             let left = self.0.get();
             self.0.set(left.saturating_sub(1));
-            Box::pin(async move { left > 0 })
+            Box::pin(async move { Some(left > 0) })
         }
     }
 
@@ -699,6 +752,32 @@ mod tests {
         send("b");
         assert_eq!(runs.get(), 3);
         assert_eq!(send(&"k".repeat(101)).status(), 400);
+    }
+
+    /// A limiter whose binding is missing.
+    struct Broken;
+
+    impl RateLimit for Broken {
+        fn allow<'a>(&'a self, _: &'a str, _: u32) -> LocalFuture<'a, Option<bool>> {
+            Box::pin(async { None })
+        }
+    }
+
+    #[test]
+    fn a_missing_limiter_binding_is_503_and_forms_get_a_page() {
+        let mut request = enquiry_request("a");
+        request
+            .headers_mut()
+            .insert("accept", HeaderValue::from_static("text/html,*/*"));
+        let response = block(router(ApiMode::Live).rate_limit(Broken).handle(request));
+        assert_eq!(response.status(), 503);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        assert!(String::from_utf8_lossy(response.body()).contains("contact us"));
+        let escaped = Problem::new(StatusCode::BAD_REQUEST, "<script>").into_page();
+        assert!(!String::from_utf8_lossy(escaped.body()).contains("<script>"));
     }
 
     #[test]

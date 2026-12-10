@@ -15,8 +15,8 @@ pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 ///
 /// **Stability: Experimental** · **Contexts: build | worker | native**
 pub trait RateLimit {
-    /// Whether one more request by `key` fits within `per_minute`. A failing limiter says no.
-    fn allow<'a>(&'a self, key: &'a str, per_minute: u32) -> LocalFuture<'a, bool>;
+    /// Whether one more request by `key` fits within `per_minute`; `None` if it cannot tell.
+    fn allow<'a>(&'a self, key: &'a str, per_minute: u32) -> LocalFuture<'a, Option<bool>>;
 }
 
 /// The stored answer of a finished submission.
@@ -83,6 +83,10 @@ impl Replays for MemoryReplays {
         })
     }
 }
+
+/// The sitekey a preview page must render: the preview secret accepts only the token this
+/// sitekey produces, and rejects tokens from a real one.
+pub const TURNSTILE_TEST_SITEKEY: &str = "1x00000000000000000000AA";
 
 /// Checks a Turnstile token.
 ///
@@ -160,16 +164,16 @@ mod cloudflare {
     pub struct CloudflareRateLimit(pub Env);
 
     impl RateLimit for CloudflareRateLimit {
-        fn allow<'a>(&'a self, key: &'a str, per_minute: u32) -> LocalFuture<'a, bool> {
+        fn allow<'a>(&'a self, key: &'a str, per_minute: u32) -> LocalFuture<'a, Option<bool>> {
             Box::pin(async move {
                 let outcome = match self.0.rate_limiter(&format!("RATE_{per_minute}")) {
                     Ok(limiter) => limiter.limit(key.to_string()).await,
                     Err(err) => Err(err),
                 };
-                outcome.map(|o| o.success).unwrap_or_else(|err| {
-                    worker::console_error!("rate limiter unavailable: {err}");
-                    false
-                })
+                outcome
+                    .map(|o| o.success)
+                    .map_err(|err| worker::console_error!("rate limiter unavailable: {err}"))
+                    .ok()
             })
         }
     }
