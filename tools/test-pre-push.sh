@@ -42,3 +42,16 @@ expect 0 "an annotated tag on a passing commit may" push_ref "$(git rev-parse v0
 expect 0 "other tags are not held up" push_ref "$bad" refs/tags/scratch
 expect 1 "main may not be deleted" push 0000000000000000000000000000000000000000 main
 echo "pre-push: all cases pass"
+
+# The hook that projects get (crates/spodeian-site/templates/pre-push), with a stand-in cargo.
+mkdir -p bin target/ci
+printf '#!/bin/sh\necho "pass e2e" >"target/ci/$(git rev-parse HEAD)"\n' >bin/cargo
+chmod +x bin/cargo
+PATH="$tmp/bin:$PATH"
+git checkout -qf "$unchecked"
+cp "$here/crates/spodeian-site/templates/pre-push" .githooks/
+expect 0 "a project push to main runs the checks" push "$unchecked" main
+echo pass >"target/ci/$good"
+expect 1 "a project record without e2e is not enough" push "$good" main
+expect 0 "project dev is never held up" push "$good" dev
+echo "project pre-push: all cases pass"
