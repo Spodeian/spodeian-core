@@ -1,5 +1,5 @@
 //! One publish pipeline for every project type: stages 1–4 (`check`, client build, pre-render,
-//! finalise) and `dist/report.json`. Deploy, serve and rollback are later stages.
+//! finalise) and `dist/report.json`. Stages 5–7 run from the `xtask` commands.
 //!
 //! **Stability: Experimental**
 //!
