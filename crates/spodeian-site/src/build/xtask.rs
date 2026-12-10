@@ -128,8 +128,11 @@ pub enum Command {
     },
     /// `ci --e2e` on `dev`, then the `dev` → `main` PR.
     Release,
-    /// Checks this machine's tools and clone.
-    Doctor,
+    /// Checks this machine's tools and clone; with `production`, the domain and email too.
+    Doctor {
+        /// `production` adds the live domain checks.
+        env: Env,
+    },
 }
 
 fn parse_env(value: &str) -> Result<Env, Error> {
@@ -260,7 +263,7 @@ where
             }
             Ok(Command::NewPage { id, title })
         }
-        "deploy" | "serve" | "seed" | "rollback" => {
+        "deploy" | "serve" | "seed" | "rollback" | "doctor" => {
             let mut env = None;
             while let Some(arg) = iter.next() {
                 match arg {
@@ -273,6 +276,9 @@ where
             Ok(match sub {
                 "deploy" => Command::Deploy { env: named()? },
                 "rollback" => Command::Rollback { env: named()? },
+                "doctor" => Command::Doctor {
+                    env: env.unwrap_or(Env::Preview),
+                },
                 "serve" => Command::Serve {
                     env: env.unwrap_or(Env::Preview),
                 },
@@ -281,10 +287,9 @@ where
                 },
             })
         }
-        "release" | "doctor" => match iter.next() {
+        "release" => match iter.next() {
             Some(extra) => Err(Error(format!("unexpected argument for {sub}: {extra}"))),
-            None if sub == "release" => Ok(Command::Release),
-            None => Ok(Command::Doctor),
+            None => Ok(Command::Release),
         },
         other => Err(Error(format!("unknown subcommand: {other}"))),
     }
@@ -470,7 +475,7 @@ where
         Command::Release => deploy::release(config.root, || {
             ci(config, Env::Production, true, render_page).map(|_| ())
         }),
-        Command::Doctor => deploy::doctor(config.root),
+        Command::Doctor { env } => deploy::doctor(&config.project(env)),
         Command::Prerender { out } => {
             let public = out.unwrap_or_else(|| config.root.join("dist/public"));
             let written = finalise::prerender(&public, config.site, &mut render_page)?;

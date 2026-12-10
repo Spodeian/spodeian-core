@@ -197,6 +197,22 @@ fn run_finalise(
         generate_sitemap_xml(site.base_url, &routes),
     )?;
 
+    let redirects = super::launch::redirects(site.pages);
+    if !redirects.is_empty() {
+        let path = public.join("_redirects");
+        // Rules the project keeps by hand stay first: the first match wins.
+        let mut all = if path.exists() {
+            fs::read_to_string(&path)?
+        } else {
+            String::new()
+        };
+        if !all.is_empty() && !all.ends_with('\n') {
+            all.push('\n');
+        }
+        all.push_str(&redirects);
+        fs::write(path, all)?;
+    }
+
     // 3. robots.txt.
     let robots = if options.env == Env::Production {
         generate_robots_txt(site.base_url)
