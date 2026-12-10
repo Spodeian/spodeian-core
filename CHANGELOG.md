@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Added
+- `fixtures/`: static, hydrate, islands (with a Worker), CSR and egui-web sites with a shared Playwright suite (plan §14.1).
+- `xtask build` bundles `crates/api` with `worker-build` into `dist/worker`, and puts the preference scripts into a CSR project's shell.
 - `spodeian-leptos-ui` `site` module (features `ssr`, `hydrate`, `csr`): `SiteShell`, `SiteNav`, `SiteFooter`, `PrefsControls`, `PageMeta` and `render_document`. `spodeian-site` gains `prefs::controls_script` and shell styles in `_kit.scss`, so the controls and the menu need no wasm.
 - The `pre-push` hook that projects get (`crates/spodeian-site/templates/pre-push`), reusable `lib.yml` and `project.yml` workflows, and a per-feature check in `tools/ci-steps.sh`.
 - `spodeian-site` pre-launch checks: page aliases become `301` rules; a production deploy refuses to break a live URL, to run without its Worker secrets or to send mail without SPF, DKIM and DMARC; `doctor --env production` checks the domain.
@@ -18,6 +20,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `xtask build` now copies `public/` and the cargo-leptos output into `dist/public`.
 - The generated CSP allows `wasm-unsafe-eval` for builds that ship wasm.
 - `xtask css` writes a header comment that is valid CSS.
+- A static site may ship the wasm of an egui app mounted on its own path.
+- A workspace root written as `<crate>/..` is tidied, which Trunk needs.
 
 ## [3.5.1] - 2026-12-01
 

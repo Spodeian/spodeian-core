@@ -1,0 +1,12 @@
+[workspace]
+members = ["crates/egui-app", "shared", "xtask"]
+resolver = "3"
+
+[workspace.metadata.spodeian]
+client = "none"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

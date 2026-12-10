@@ -153,7 +153,10 @@ pub fn check(project: &Project<'_>) -> Result<Vec<Finding>, Error> {
     let (shape, _) = metadata(project.root)?;
     let findings = content_findings(project, &shape);
     verdict(&findings)?;
-    run(project, &check_steps(project.root, shape.client))?;
+    run(
+        project,
+        &check_steps(project.root, shape.client, shape.worker),
+    )?;
     Ok(findings)
 }
 
@@ -219,14 +222,26 @@ where
     };
     write(&report)?;
     verdict(&report.findings)?;
-    run(project, &check_steps(project.root, shape.client))?;
+    run(
+        project,
+        &check_steps(project.root, shape.client, shape.worker),
+    )?;
     run(project, &client_steps(project, shape.client, &target))?;
+    if shape.worker {
+        run(project, &[worker_step(project)])?;
+    }
     // The project's own assets, then what cargo-leptos built; rendered pages go on top.
     copy_dir(&project.root.join("public"), &public)?;
     if matches!(shape.client, Client::Islands | Client::Hydrate) {
         copy_dir(&project.root.join(leptos_site_root(project.root)?), &public)?;
     }
     finalise::prerender(&public, project.site, render_page)?;
+    if shape.client == Client::Csr {
+        // Trunk's shell is hand-written; pre-rendered pages already carry these.
+        let shell = public.join("index.html");
+        let html = fs::read_to_string(&shell)?;
+        fs::write(&shell, with_prefs_scripts(&html, project.site)?)?;
+    }
     let (finalise_out, finalise_res) = finalise::finalise_with_report(
         &public,
         project.site,
@@ -363,9 +378,37 @@ pub(crate) fn step<S: Into<OsString>>(
     }
 }
 
-/// Leptos projects follow the templates' layout: `app` has the `ssr` and `hydrate` features and
-/// `web` is the browser crate.
-fn check_steps(root: &Path, client: Client) -> Vec<Step> {
+/// Stage 3 for a project with a Worker: `crates/api` into `dist/worker`.
+fn worker_step(project: &Project<'_>) -> Step {
+    let profile = if project.env == Env::Dev {
+        "--dev"
+    } else {
+        "--release"
+    };
+    step(
+        "worker-build",
+        &project.root.join("crates").join("api"),
+        // `--out-dir` is relative to the crate.
+        [profile, "--out-dir", "../../dist/worker"],
+    )
+}
+
+/// The theme and menu scripts, as the first things in a shell's `<head>`.
+fn with_prefs_scripts(html: &str, site: &SiteManifest) -> Result<String, Error> {
+    let scripts = format!(
+        "<head><script>{}</script><script>{}</script>",
+        crate::prefs::head_script(site),
+        crate::prefs::controls_script(site),
+    );
+    if !html.contains("<head>") {
+        return Err(Error("index.html has no <head> tag".to_string()));
+    }
+    Ok(html.replacen("<head>", &scripts, 1))
+}
+
+/// Leptos projects follow the templates' layout: `app` has the `ssr` and `hydrate` features,
+/// `web` is the browser crate and `crates/api` is the Worker (package `api`).
+fn check_steps(root: &Path, client: Client, worker: bool) -> Vec<Step> {
     let clippy = |extra: &[&str]| {
         let args = [&["clippy"], extra, &["--", "-D", "warnings"]].concat();
         step("cargo", root, args)
@@ -375,7 +418,8 @@ fn check_steps(root: &Path, client: Client) -> Vec<Step> {
         Client::None => steps.push(clippy(&["--workspace", "--all-targets"])),
         Client::Csr => steps.extend([
             clippy(&["--workspace", "--all-targets"]),
-            clippy(&["--workspace", "--target", WASM]),
+            // `xtask` only ever runs on the host.
+            clippy(&["--workspace", "--exclude", "xtask", "--target", WASM]),
         ]),
         Client::Islands | Client::Hydrate => steps.extend([
             clippy(&["--workspace", "--all-targets", "--features", "app/ssr"]),
@@ -390,6 +434,9 @@ fn check_steps(root: &Path, client: Client) -> Vec<Step> {
                 "app/hydrate,web/hydrate",
             ]),
         ]),
+    }
+    if worker {
+        steps.push(clippy(&["-p", "api", "--target", WASM]));
     }
     steps
 }
@@ -627,6 +674,29 @@ mod tests {
         );
         assert_eq!(read("[package.metadata.leptos]\nsite-root = \"c\""), "c");
         assert_eq!(read("[workspace]"), "target/site");
+    }
+
+    #[test]
+    fn worker_and_shell_extras() {
+        let steps = lines(&check_steps(Path::new("r"), Client::None, true));
+        assert_eq!(
+            steps.last().unwrap(),
+            "cargo clippy -p api --target wasm32-unknown-unknown -- -D warnings"
+        );
+        let project = Project {
+            root: Path::new("r"),
+            site: &SiteManifest::DEFAULTS,
+            content: &[],
+            env: Env::Preview,
+        };
+        assert_eq!(
+            lines(&[worker_step(&project)]),
+            ["worker-build --release --out-dir ../../dist/worker"]
+        );
+        let html = with_prefs_scripts("<html><head><title>a</title>", project.site).unwrap();
+        assert!(html.starts_with("<html><head><script>"), "{html}");
+        assert!(html.ends_with("</script><title>a</title>"), "{html}");
+        assert!(with_prefs_scripts("<html>", project.site).is_err());
     }
 
     #[test]

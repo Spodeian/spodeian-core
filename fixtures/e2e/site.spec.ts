@@ -63,14 +63,47 @@ test("the phone menu is a modal that gives focus back", async ({ page }) => {
   await expect(page.locator("[aria-current=page]").first()).toHaveAttribute("href", "/classes");
 });
 
-test("a page that ships wasm is hydrated", async ({ page, request }) => {
-  test.skip(!(await (await request.get("/")).text()).includes("/pkg/"), "no wasm");
+test("a page that ships wasm runs it", async ({ page, request }) => {
+  const home = await (await request.get("/")).text();
+  test.skip(!home.includes("/pkg/") && !home.includes(".wasm"), "no wasm");
   await page.goto("/", { waitUntil: "networkidle" });
   const counter = page.locator("[data-test=counter]");
   await counter.click();
   await expect(counter).toHaveText("Count: 1");
 });
 
-test("an unknown path is a 404", async ({ request }) => {
-  expect((await request.get("/no-such-page")).status()).toBe(404);
+test("the API answers its own pages and nobody else", async ({ page, request }) => {
+  const probe = await request.get("/api/health");
+  // A client-side app answers any path with its shell, so look for JSON.
+  test.skip(!probe.headers()["content-type"]?.includes("json"), "no Worker");
+  const health = await probe.json();
+  expect(health.mode).toBe("preview");
+  // No `Origin`, as from another site's script or a bare client.
+  expect((await request.post("/api/v1/places")).status()).toBe(403);
+  await page.goto("/", { waitUntil: "networkidle" });
+  await page.locator("[data-test=places]").click();
+  await expect(page.locator("[data-test=answer]")).toContainText('"left":4');
+});
+
+test("the egui app is usable through the accessibility tree", async ({ page, request }) => {
+  test.skip((await request.get("/app/")).status() !== 200, "no egui app");
+  const home = await (await request.get("/")).text();
+  test.skip(!home.includes('href="/app/"'), "no egui app");
+  const seen = errors(page);
+  await page.goto("/app/");
+  const add = page.getByRole("button", { name: "Add a pot" });
+  await add.focus({ timeout: 30_000 });
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Pots: 1")).toBeAttached();
+  expect(seen).toEqual([]);
+});
+
+test("an unknown path says there is nothing there", async ({ page, request }) => {
+  // A client-side app is served its shell for any path; the app itself says not found.
+  if ((await (await request.get("/")).text()).includes("<h1")) {
+    expect((await request.get("/no-such-page")).status()).toBe(404);
+  } else {
+    await page.goto("/no-such-page");
+    await expect(page.locator("main h1")).toHaveText("Page not found");
+  }
 });

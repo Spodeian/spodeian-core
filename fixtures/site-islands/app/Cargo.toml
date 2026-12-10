@@ -1,0 +1,16 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+ssr = ["leptos/ssr", "spodeian-leptos-ui/ssr"]
+hydrate = ["leptos/hydrate", "spodeian-leptos-ui/hydrate", "dep:gloo-net"]
+
+[dependencies]
+gloo-net = { version = "0.6", optional = true }
+leptos = { workspace = true }
+serde = "1"
+shared = { path = "../shared" }
+spodeian-leptos-ui = { path = "../../../crates/spodeian-leptos-ui", features = ["site"] }

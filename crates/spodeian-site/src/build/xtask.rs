@@ -38,6 +38,12 @@ impl<'a> XtaskConfig<'a> {
     /// **Stability: Experimental** · **Contexts: build**
     #[must_use]
     pub fn new(root: &'a Path, site: &'a SiteManifest, content: &'a [(&'a str, &'a str)]) -> Self {
+        // `<crate>/..`, as an `xtask` names its workspace: Trunk compares paths literally.
+        let root = if root.ends_with("..") {
+            root.parent().and_then(Path::parent).unwrap_or(root)
+        } else {
+            root
+        };
         Self {
             root,
             site,
@@ -613,6 +619,13 @@ mod tests {
         for bad in [&[][..], &["unknown"][..], &["build", "--nope"][..]] {
             assert!(parse_args(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_root_written_from_the_xtask_crate_is_tidied() {
+        let given = Path::new("work/xtask/..");
+        let config = XtaskConfig::new(given, &SiteManifest::DEFAULTS, &[]);
+        assert_eq!(config.root, Path::new("work"));
     }
 
     #[test]
