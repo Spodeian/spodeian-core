@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Added
+- The `pre-push` hook that projects get (`crates/spodeian-site/templates/pre-push`), reusable `lib.yml` and `project.yml` workflows, and a per-feature check in `tools/ci-steps.sh`.
 - `spodeian-site` pre-launch checks: page aliases become `301` rules; a production deploy refuses to break a live URL, to run without its Worker secrets or to send mail without SPF, DKIM and DMARC; `doctor --env production` checks the domain.
 - `spodeian-site` `xtask`: `deploy` (migrations, `wrangler deploy`, smoke check), `serve`, `seed`, `rollback`, `release` and `doctor`; `ci --e2e` and the `local-ci` status. `.well-known/spodeian-app.json` names the build.
 - `spodeian-site` 0.1.0 (Experimental): the `manifest` types of the site kit and the compile-time `SiteManifest::validate()`; the `prefs`, `guard` and `icons` modules; behind the `build` feature, the first two stages of the publish pipeline (content checks, formatting and lints, client build) and `dist/report.json`.

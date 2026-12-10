@@ -1,0 +1,81 @@
+# Reusable CI and production deploy for every site and app (ecosystem plan §11.4). A project's
+# ci.yml triggers on `main` only (push, pull_request, workflow_dispatch) and is one `uses:` line
+# pinned to a core tag, with `secrets: inherit`. The project provides `cargo xtask` and `e2e/`.
+name: project
+
+on:
+  workflow_call:
+    inputs:
+      deploy:
+        description: Deploy to production after a push to main passes.
+        type: boolean
+        default: true
+      tools:
+        description: Builders to install, as taiki-e/install-action names them.
+        type: string
+        default: cargo-leptos,trunk,worker-build
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: rustup show && rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ inputs.tools }}
+      # The CLI must match the library in Cargo.lock exactly.
+      - run: cargo install wasm-bindgen-cli --locked --version "$(cargo pkgid wasm-bindgen | sed 's/.*[@#]//')"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - run: npm ci && npm ci --prefix e2e && npx --prefix e2e playwright install --with-deps
+      - run: cargo xtask ci --e2e --env production
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: report-${{ github.job }}
+          path: dist/report.json
+
+  deploy:
+    if: inputs.deploy && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ci
+    runs-on: ubuntu-latest
+    concurrency: deploy-production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: rustup show && rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ inputs.tools }}
+      - run: cargo install wasm-bindgen-cli --locked --version "$(cargo pkgid wasm-bindgen | sed 's/.*[@#]//')"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+      - run: npm ci
+      - run: cargo xtask deploy --env production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: report-deploy
+          path: dist/report.json

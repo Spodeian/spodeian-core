@@ -7,10 +7,29 @@ step "clippy" cargo clippy --workspace --all-targets -- -D warnings
 step "tests" cargo nextest run --workspace --all-targets --profile ci
 step "wasm32 check" cargo check --workspace --target wasm32-unknown-unknown
 
+# Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
+# `cargo check` leaves dev-dependencies out, so no feature is switched on by a test.
+features() {
+  local status=0 c f
+  for c in site leptos-ui ui; do
+    for f in "" $(sed -n '/^\[features\]/,/^\[dependencies\]/s/^\([a-z0-9_-]*\) = .*/\1/p' "crates/spodeian-$c/Cargo.toml"); do
+      [ "$f" = default ] && continue
+      cargo check -p "spodeian-$c" --no-default-features ${f:+--features "$f"} || status=1
+      case $f in
+        web | server) cargo clippy -p "spodeian-$c" --features "$f" \
+          --target wasm32-unknown-unknown -- -D warnings || status=1 ;;
+      esac
+    done
+  done
+  return $status
+}
+step "feature sets" features
+
 if [ -n "${CHROMEDRIVER:-}" ]; then
   step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
     WASM_BINDGEN_TEST_TIMEOUT=120 cargo test --target wasm32-unknown-unknown --lib --tests \
-    -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui
+    -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui \
+    -p spodeian-site --features spodeian-site/web
 else
   skip "wasm browser tests" "set CHROMEDRIVER to match your Chrome"
 fi
