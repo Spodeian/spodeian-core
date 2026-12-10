@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Added
+- `xtask deploy` refuses a Worker over `worker-budget-kb` (default 2048 KiB, compressed), before uploading it.
+- `tools/fixtures.sh`, which `local-ci` runs when the fixtures' packages are installed.
 - `fixtures/`: static, hydrate, islands (with a Worker), CSR and egui-web sites with a shared Playwright suite (plan §14.1).
 - `xtask build` bundles `crates/api` with `worker-build` into `dist/worker`, and puts the preference scripts into a CSR project's shell.
 - `spodeian-leptos-ui` `site` module (features `ssr`, `hydrate`, `csr`): `SiteShell`, `SiteNav`, `SiteFooter`, `PrefsControls`, `PageMeta` and `render_document`. `spodeian-site` gains `prefs::controls_script` and shell styles in `_kit.scss`, so the controls and the menu need no wasm.

@@ -2,6 +2,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
 
+// Set by each site's config, never read from the build under test.
+const has = (feature: string) => (process.env.EXPECT ?? "").split(",").includes(feature);
+
 const themes = ["light", "dark", "high-contrast-light", "high-contrast-dark"];
 
 async function paths(request: APIRequestContext): Promise<string[]> {
@@ -63,9 +66,8 @@ test("the phone menu is a modal that gives focus back", async ({ page }) => {
   await expect(page.locator("[aria-current=page]").first()).toHaveAttribute("href", "/classes");
 });
 
-test("a page that ships wasm runs it", async ({ page, request }) => {
-  const home = await (await request.get("/")).text();
-  test.skip(!home.includes("/pkg/") && !home.includes(".wasm"), "no wasm");
+test("a page that ships wasm runs it", async ({ page }) => {
+  test.skip(!has("wasm"), "no wasm");
   await page.goto("/", { waitUntil: "networkidle" });
   const counter = page.locator("[data-test=counter]");
   await counter.click();
@@ -73,10 +75,8 @@ test("a page that ships wasm runs it", async ({ page, request }) => {
 });
 
 test("the API answers its own pages and nobody else", async ({ page, request }) => {
-  const probe = await request.get("/api/health");
-  // A client-side app answers any path with its shell, so look for JSON.
-  test.skip(!probe.headers()["content-type"]?.includes("json"), "no Worker");
-  const health = await probe.json();
+  test.skip(!has("worker"), "no Worker");
+  const health = await (await request.get("/api/health")).json();
   expect(health.mode).toBe("preview");
   // No `Origin`, as from another site's script or a bare client.
   expect((await request.post("/api/v1/places")).status()).toBe(403);
@@ -85,12 +85,11 @@ test("the API answers its own pages and nobody else", async ({ page, request }) 
   await expect(page.locator("[data-test=answer]")).toContainText('"left":4');
 });
 
-test("the egui app is usable through the accessibility tree", async ({ page, request }) => {
-  test.skip((await request.get("/app/")).status() !== 200, "no egui app");
-  const home = await (await request.get("/")).text();
-  test.skip(!home.includes('href="/app/"'), "no egui app");
+test("the egui app is usable through the accessibility tree", async ({ page }) => {
+  test.skip(!has("egui"), "no egui app");
   const seen = errors(page);
-  await page.goto("/app/");
+  await page.goto("/");
+  await page.getByRole("link", { name: "Open the planner" }).click();
   const add = page.getByRole("button", { name: "Add a pot" });
   await add.focus({ timeout: 30_000 });
   await page.keyboard.press("Enter");
@@ -100,10 +99,10 @@ test("the egui app is usable through the accessibility tree", async ({ page, req
 
 test("an unknown path says there is nothing there", async ({ page, request }) => {
   // A client-side app is served its shell for any path; the app itself says not found.
-  if ((await (await request.get("/")).text()).includes("<h1")) {
-    expect((await request.get("/no-such-page")).status()).toBe(404);
-  } else {
+  if (has("spa")) {
     await page.goto("/no-such-page");
     await expect(page.locator("main h1")).toHaveText("Page not found");
+  } else {
+    expect((await request.get("/no-such-page")).status()).toBe(404);
   }
 });

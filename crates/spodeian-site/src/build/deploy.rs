@@ -305,6 +305,44 @@ pub(crate) fn deploy(project: &Project<'_>, report: &Report) -> Result<String, E
     Ok(url)
 }
 
+/// Bundles the Worker without uploading it and checks its compressed size (§6.2 rule 10).
+/// Returns the size in KiB.
+pub(crate) fn worker_size(root: &Path, shape: &Shape, env: Env) -> Result<f64, Error> {
+    let output = read(
+        root,
+        node_tool(root, "wrangler"),
+        &["deploy", "--dry-run", "--env", &wrangler_env(shape, env)],
+    )?;
+    within_budget(&output, shape.worker_budget_kb.unwrap_or(2048))
+}
+
+/// Reads wrangler's `gzip: <n> KiB` (or MiB) and compares it with the budget. An unknown unit
+/// fails, so a changed message cannot pass unread.
+fn within_budget(output: &str, budget_kb: u32) -> Result<f64, Error> {
+    let unread = || Error("wrangler named no compressed Worker size".into());
+    let mut words = output
+        .split_once("gzip:")
+        .ok_or_else(unread)?
+        .1
+        .split_whitespace();
+    let number: f64 = words
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(unread)?;
+    let size = match words.next() {
+        Some("KiB") => number,
+        Some("MiB") => number * 1024.0,
+        _ => return Err(unread()),
+    };
+    if size > f64::from(budget_kb) {
+        return Err(Error(format!(
+            "the Worker is {size} KiB compressed, over the {budget_kb} KiB budget"
+        )));
+    }
+    println!("Worker: {size} KiB compressed (budget {budget_kb})");
+    Ok(size)
+}
+
 /// What one request must show.
 struct Expect<'a> {
     path: &'a str,
@@ -730,6 +768,16 @@ pub(crate) fn doctor(project: &Project<'_>) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_worker_budget_reads_wranglers_size() {
+        let out = "Total Upload: 900.12 KiB / gzip: 304.50 KiB";
+        assert_eq!(within_budget(out, 2048).unwrap(), 304.5);
+        assert!(within_budget(out, 300).is_err());
+        assert!(within_budget("gzip: 1.20 MiB", 1024).is_err());
+        assert!(within_budget("gzip: 1.20 GiB", 2048).is_err());
+        assert!(within_budget("no size here", 2048).is_err());
+    }
 
     #[test]
     fn reads_wrangler_output() {

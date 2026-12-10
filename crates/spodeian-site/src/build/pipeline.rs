@@ -60,6 +60,10 @@ pub struct Shape {
     /// DKIM selector of the sending domain; Cloudflare Email Routing's if unset.
     #[serde(default)]
     pub dkim_selector: Option<String>,
+    /// Largest compressed Worker `deploy` accepts, in KiB; 2048 if unset (the free plan
+    /// stops at 3 MB).
+    #[serde(default)]
+    pub worker_budget_kb: Option<u32>,
 }
 
 /// The Leptos browser runtime of a [`Shape`].
@@ -226,6 +230,15 @@ where
         project,
         &check_steps(project.root, shape.client, shape.worker),
     )?;
+    if matches!(shape.client, Client::Islands | Client::Hydrate) {
+        // Everything left here is copied into `dist/public`, so start empty.
+        // shortcut: only under `target/`; another `site-root` may hold sources.
+        let site = leptos_site_root(project.root)?;
+        let site = Path::new(&site);
+        if site.starts_with("target") && project.root.join(site).exists() {
+            fs::remove_dir_all(project.root.join(site))?;
+        }
+    }
     run(project, &client_steps(project, shape.client, &target))?;
     if shape.worker {
         run(project, &[worker_step(project)])?;
@@ -257,6 +270,14 @@ where
     sizes(&public, &public, &mut report.sizes)?;
     write(&report)?;
     finalise_res?;
+    if shape.worker {
+        // wrangler needs the finished `dist/public` to bundle against.
+        let kib = super::deploy::worker_size(project.root, &shape, project.env)?;
+        report
+            .sizes
+            .insert("worker (gzip)".to_string(), (kib * 1024.0) as u64);
+        write(&report)?;
+    }
     Ok(report)
 }
 

@@ -54,6 +54,12 @@ else
   skip "ios clippy" "needs macOS"
 fi
 
+if [ -d fixtures/node_modules ]; then
+  step "fixture sites" bash tools/fixtures.sh
+else
+  skip "fixture sites" "run: npm ci --prefix fixtures"
+fi
+
 step "licences and advisories" cargo deny --all-features check licenses advisories bans
 
 if command -v cargo-semver-checks >/dev/null; then
