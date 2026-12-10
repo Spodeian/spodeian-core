@@ -163,7 +163,7 @@ fn release_stops_when_ci_fails() {
     git(&["commit", "--quiet", "-m", "fixture"]);
     git(&["init", "--quiet", "--bare", remote.to_str().unwrap()]);
     git(&["remote", "add", "origin", remote.to_str().unwrap()]);
-    git(&["push", "--quiet", "origin", "dev"]);
+    git(&["push", "--quiet", "origin", "dev", "dev:main"]);
 
     let content = [("hero", "Lorem ipsum dolor sit amet")];
     let config = XtaskConfig::new(&root, &SITE, &content);
@@ -177,4 +177,11 @@ fn release_stops_when_ci_fails() {
     git(&["push", "--quiet", "origin", "dev"]);
     let error = run(&config, Command::Release).unwrap_err().to_string();
     assert!(error.contains("content check"), "{error}");
+
+    // A commit on main that dev lacks would make an unchecked merge.
+    git(&["commit", "--quiet", "--allow-empty", "-m", "hotfix"]);
+    git(&["push", "--quiet", "origin", "dev:main"]);
+    git(&["reset", "--quiet", "--hard", "origin/dev"]);
+    let error = run(&config, Command::Release).unwrap_err().to_string();
+    assert!(error.contains("merge main into dev"), "{error}");
 }
