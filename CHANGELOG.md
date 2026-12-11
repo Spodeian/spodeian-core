@@ -7,6 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- Publish on write (plan §15.9): `Router::serve(prefix, store)` hands out published files
+  (`GET`/`HEAD`, plain paths only, `nosniff`, 60-second cache) from a `PublishStore`
+  (`R2Published` in a Worker, `MemoryPublished` in tests); `fill` fills a page template
+  with escaped title, description, canonical and `<noscript>` text. `Profiles` (route id
+  `PROFILE_EDIT`, `ProfileStore` with `D1Profiles`/`MemoryProfiles`, migration
+  `0004_profiles.sql`) saves a member's bio and publishes `/u/{handle}` and
+  `/data/u/{handle}.json`; it is registered with `Passkeys::holds`, so export includes the
+  profile and deleting the account unpublishes both files. Fixture `site-accounts` shows it
+  on R2 and D1.
 - `spodeian_leptos_ui::site::SignIn` and `AccountMenu`: passkey sign-in with an emailed-link
   fallback, and export, sign-out and delete, as plain markup plus one inline script (no wasm).
   Events `sk-account-changed` and `sk-account-ending` tell the app and other tabs.

@@ -12,6 +12,9 @@ mod abuse;
 #[cfg(feature = "accounts")]
 mod accounts;
 mod enquiry;
+#[cfg(feature = "accounts")]
+mod profiles;
+mod publish;
 
 use std::{future::Future, pin::Pin};
 
@@ -187,6 +190,7 @@ pub struct Router {
     limiter: Option<Box<dyn RateLimit>>,
     replays: Option<Box<dyn Replays>>,
     sessions: Option<Box<dyn Sessions>>,
+    served: Vec<(&'static str, Box<dyn PublishStore>)>,
 }
 
 impl Router {
@@ -201,7 +205,61 @@ impl Router {
             limiter: None,
             replays: None,
             sessions: None,
+            served: Vec::new(),
         }
+    }
+
+    /// Serves published files (`GET` and `HEAD`) under `prefix`, such as `"/u/"`, from `store`:
+    /// the generic route of plan §15.9, with no logic and no database. It is not in
+    /// `SITE.api`; point the Worker's `run_worker_first` at the prefix. Paths outside the
+    /// plain character set answer 404.
+    // shortcut: a short `max-age` instead of a purge when a file changes; upgrade to the
+    // Cache API purge when a site's traffic makes the origin reads matter.
+    #[must_use]
+    pub fn serve(mut self, prefix: &'static str, store: impl PublishStore + 'static) -> Self {
+        self.served.push((prefix, Box::new(store)));
+        self
+    }
+
+    async fn serve_published(&self, request: &Request) -> Option<Result<Response, Problem>> {
+        let path = request.uri().path();
+        let (_, store) = self
+            .served
+            .iter()
+            .find(|(prefix, _)| path.starts_with(prefix))?;
+        let head = request.method() == http::Method::HEAD;
+        if !head && request.method() != http::Method::GET {
+            return Some(Err(Problem::new(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method not allowed here.",
+            )));
+        }
+        let missing = || Problem::new(StatusCode::NOT_FOUND, "Nothing is published here.");
+        if !publish::safe_path(path) {
+            return Some(Err(missing()));
+        }
+        let found = match store.get(path).await {
+            Ok(Some(found)) => found,
+            Ok(None) => return Some(Err(missing())),
+            Err(error) => {
+                return Some(Err(Problem::new(StatusCode::SERVICE_UNAVAILABLE, error)));
+            }
+        };
+        let mut response = Response::new(if head { Vec::new() } else { found.body });
+        let headers = response.headers_mut();
+        // A stored content type is ours, but a header value can still be refused.
+        if let Ok(value) = HeaderValue::from_str(&found.content_type) {
+            headers.insert(header::CONTENT_TYPE, value);
+        }
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=60"),
+        );
+        headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        Some(Ok(response))
     }
 
     /// Sets the handler of the route with this [`ApiRoute::id`]. An id that is not in
@@ -276,6 +334,10 @@ impl Router {
             ));
         }
 
+        if let Some(answer) = self.serve_published(&request).await {
+            return answer;
+        }
+        let path = request.uri().path();
         let mut on_path = self.routes.iter().filter(|r| r.path == path).peekable();
         if on_path.peek().is_none() {
             return Err(Problem::new(StatusCode::NOT_FOUND, "No such route."));
@@ -588,6 +650,13 @@ pub use enquiry::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use enquiry::{CloudflareMailer, KvOutbox};
+#[cfg(all(feature = "accounts", target_arch = "wasm32"))]
+pub use profiles::D1Profiles;
+#[cfg(feature = "accounts")]
+pub use profiles::{MemoryProfiles, PROFILE_EDIT, Profile, ProfileStore, Profiles};
+#[cfg(target_arch = "wasm32")]
+pub use publish::R2Published;
+pub use publish::{MemoryPublished, PageFields, PublishStore, Published, fill, safe_path};
 
 #[cfg(test)]
 mod tests {

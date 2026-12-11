@@ -65,6 +65,7 @@ pub static SITE: SiteManifest = SiteManifest {
         signed_in("sign-out", Method::Post, "/api/v1/me/sign-out"),
         signed_in("export", Method::Get, "/api/v1/me/export"),
         signed_in("delete-account", Method::Post, "/api/v1/me/delete"),
+        signed_in("profile-edit", Method::Post, "/api/v1/me/profile"),
     ],
     ..SiteManifest::DEFAULTS
 };

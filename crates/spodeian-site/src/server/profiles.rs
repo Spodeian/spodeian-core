@@ -1,0 +1,597 @@
+//! Profiles (plan §15.9): a member edits a short text, D1 keeps it, and the public result is
+//! published as files, `/data/u/{handle}.json` and the page `/u/{handle}`, which
+//! [`Router::serve`](super::Router::serve) hands out. Deleting the account unpublishes both.
+//!
+//! The project declares one `Auth::Session` `POST` route with the id [`PROFILE_EDIT`] taking
+//! `{"bio": "…"}`, mounts [`Profiles::mount`], serves `/u/` and `/data/` from the same
+//! [`PublishStore`], and registers the profiles with
+//! [`Passkeys::holds`](super::Passkeys::holds) so export and deletion include them.
+//! Everything a member writes is text: the page template is filled with escaped text.
+//!
+//! **Stability: Experimental** · **Contexts: build | worker | native**
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use http::StatusCode;
+use serde::{Deserialize, Serialize};
+use web_time::{SystemTime, UNIX_EPOCH};
+
+use super::accounts::UserData;
+use super::publish::{PageFields, PublishStore, Published, fill};
+use super::{LocalFuture, Problem, Request, Response, Router, SignedIn, json};
+
+/// Route id: takes `{"bio"}` and publishes the signed-in member's profile.
+pub const PROFILE_EDIT: &str = "profile-edit";
+
+/// Longest bio, in characters.
+const BIO_MAX: usize = 500;
+
+/// A member's public profile.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    /// The account's name, which is also its address: `/u/{handle}`.
+    pub handle: String,
+    /// What the member wrote; plain text.
+    pub bio: String,
+    /// Unix seconds.
+    pub updated_at: u64,
+}
+
+/// Where profile rows live.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+pub trait ProfileStore {
+    /// The profile of account `user`.
+    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>>;
+    /// Saves it, replacing any earlier one.
+    fn put<'a>(
+        &'a self,
+        user: &'a str,
+        profile: &'a Profile,
+    ) -> LocalFuture<'a, Result<(), String>>;
+    /// Removes it; nothing if there is none.
+    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
+}
+
+impl<T: ProfileStore> ProfileStore for Rc<T> {
+    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
+        (**self).get(user)
+    }
+
+    fn put<'a>(
+        &'a self,
+        user: &'a str,
+        profile: &'a Profile,
+    ) -> LocalFuture<'a, Result<(), String>> {
+        (**self).put(user, profile)
+    }
+
+    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        (**self).delete(user)
+    }
+}
+
+/// Profile rows in memory.
+///
+/// **Stability: Experimental** · **Contexts: build | native**
+#[derive(Debug, Default)]
+pub struct MemoryProfiles(RefCell<HashMap<String, Profile>>);
+
+impl ProfileStore for MemoryProfiles {
+    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
+        Box::pin(async move { Ok(self.0.borrow().get(user).cloned()) })
+    }
+
+    fn put<'a>(
+        &'a self,
+        user: &'a str,
+        profile: &'a Profile,
+    ) -> LocalFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.0
+                .borrow_mut()
+                .insert(user.to_string(), profile.clone());
+            Ok(())
+        })
+    }
+
+    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.0.borrow_mut().remove(user);
+            Ok(())
+        })
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn storage(error: String) -> Problem {
+    Problem::new(StatusCode::SERVICE_UNAVAILABLE, error)
+}
+
+#[derive(Deserialize)]
+struct Edit {
+    bio: String,
+}
+
+/// Plain text, trimmed, within the limit, with no control characters but newlines.
+fn clean_bio(raw: &str) -> Result<String, Problem> {
+    let bio = raw.trim().replace("\r\n", "\n");
+    if bio.chars().count() > BIO_MAX || bio.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(Problem::new(
+            StatusCode::BAD_REQUEST,
+            format!("The bio must be plain text of at most {BIO_MAX} characters."),
+        ));
+    }
+    Ok(bio)
+}
+
+/// Profile editing and publishing over a store.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+pub struct Profiles<S, P> {
+    store: S,
+    published: P,
+    origin: String,
+    site_name: String,
+    template: &'static str,
+}
+
+impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
+    /// Profiles for pages served from `origin` (such as `https://example.com`). `template` is
+    /// the build's page template with `{{title}}`, `{{description}}`, `{{canonical}}` and
+    /// `{{noscript}}` where each belongs (see [`fill`]).
+    #[must_use]
+    pub fn new(
+        store: S,
+        published: P,
+        origin: &str,
+        site_name: &str,
+        template: &'static str,
+    ) -> Self {
+        Self {
+            store,
+            published,
+            origin: origin.trim_end_matches('/').to_string(),
+            site_name: site_name.to_string(),
+            template,
+        }
+    }
+
+    fn page_key(handle: &str) -> String {
+        format!("/u/{handle}")
+    }
+
+    fn data_key(handle: &str) -> String {
+        format!("/data/u/{handle}.json")
+    }
+
+    /// Writes the profile's JSON and page. Safe to repeat: it replaces what is there.
+    ///
+    /// # Errors
+    /// When the store refuses.
+    pub async fn publish(&self, profile: &Profile) -> Result<(), String> {
+        let handle = &profile.handle;
+        let description = if profile.bio.is_empty() {
+            format!("{handle} on {}", self.site_name)
+        } else {
+            profile.bio.chars().take(160).collect()
+        };
+        let title = format!("{handle} · {}", self.site_name);
+        let canonical = format!("{}{}", self.origin, Self::page_key(handle));
+        let page = fill(
+            self.template,
+            &PageFields {
+                title: &title,
+                description: &description,
+                canonical: &canonical,
+                noscript: &profile.bio,
+            },
+        );
+        let data = serde_json::to_vec(profile).map_err(|e| e.to_string())?;
+        // The data first: a page that exists always has its data.
+        self.published
+            .put(
+                &Self::data_key(handle),
+                Published {
+                    body: data,
+                    content_type: "application/json".into(),
+                },
+            )
+            .await?;
+        self.published
+            .put(
+                &Self::page_key(handle),
+                Published {
+                    body: page.into_bytes(),
+                    content_type: "text/html; charset=utf-8".into(),
+                },
+            )
+            .await
+    }
+
+    /// Removes the profile's published files.
+    ///
+    /// # Errors
+    /// When the store refuses.
+    pub async fn unpublish(&self, handle: &str) -> Result<(), String> {
+        self.published.delete(&Self::page_key(handle)).await?;
+        self.published.delete(&Self::data_key(handle)).await
+    }
+
+    async fn edit(&self, request: Request) -> Result<Response, Problem> {
+        let me = request
+            .extensions()
+            .get::<SignedIn>()
+            .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
+        let edit: Edit = serde_json::from_slice(request.body())
+            .map_err(|_| Problem::new(StatusCode::BAD_REQUEST, "The request is not understood."))?;
+        let profile = Profile {
+            handle: me.handle.clone(),
+            bio: clean_bio(&edit.bio)?,
+            updated_at: now(),
+        };
+        self.store.put(&me.user, &profile).await.map_err(storage)?;
+        // If publishing fails the row is saved and the next edit or `xtask republish` heals it.
+        self.publish(&profile).await.map_err(storage)?;
+        Ok(json(
+            StatusCode::OK,
+            &serde_json::json!({
+                "published": [Self::page_key(&profile.handle), Self::data_key(&profile.handle)],
+            }),
+        ))
+    }
+
+    /// Sets the handler of [`PROFILE_EDIT`]. Returns the profiles too, to register with
+    /// [`Passkeys::holds`](super::Passkeys::holds).
+    pub fn mount(self, router: Router) -> (Router, Rc<Self>) {
+        let this = Rc::new(self);
+        let handler = this.clone();
+        let router = router.on(PROFILE_EDIT, move |request| {
+            let this = handler.clone();
+            async move { this.edit(request).await }
+        });
+        (router, this)
+    }
+}
+
+impl<S: ProfileStore + 'static, P: PublishStore + 'static> UserData for Rc<Profiles<S, P>> {
+    fn name(&self) -> &'static str {
+        "profile"
+    }
+
+    fn export<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+        Box::pin(async move {
+            let profile = self.store.get(user).await?;
+            serde_json::to_value(profile).map_err(|e| e.to_string())
+        })
+    }
+
+    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            // The files first, while the row still says whose they are: a retry can finish.
+            if let Some(profile) = self.store.get(user).await? {
+                self.unpublish(&profile.handle).await?;
+            }
+            self.store.delete(user).await
+        })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use d1::D1Profiles;
+
+#[cfg(target_arch = "wasm32")]
+mod d1 {
+    use serde::Deserialize;
+    use worker::{D1Database, wasm_bindgen::JsValue};
+
+    use super::{LocalFuture, Profile, ProfileStore};
+
+    /// Profile rows in D1, with the table of [`super::super::ACCOUNTS_SCHEMA`].
+    ///
+    /// **Stability: Experimental** · **Contexts: worker**
+    pub struct D1Profiles(pub D1Database);
+
+    #[derive(Deserialize)]
+    struct Row {
+        handle: String,
+        bio: String,
+        updated_at: u64,
+    }
+
+    fn text(error: worker::Error) -> String {
+        worker::console_error!("profiles: {error}");
+        error.to_string()
+    }
+
+    impl ProfileStore for D1Profiles {
+        fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
+            Box::pin(async move {
+                let rows: Vec<Row> = self
+                    .0
+                    .prepare("SELECT handle, bio, updated_at FROM profiles WHERE user_id = ?1")
+                    .bind(&[user.into()])
+                    .map_err(text)?
+                    .all()
+                    .await
+                    .and_then(|result| result.results())
+                    .map_err(text)?;
+                Ok(rows.into_iter().next().map(|r| Profile {
+                    handle: r.handle,
+                    bio: r.bio,
+                    updated_at: r.updated_at,
+                }))
+            })
+        }
+
+        fn put<'a>(
+            &'a self,
+            user: &'a str,
+            profile: &'a Profile,
+        ) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                self.0
+                    .prepare(
+                        "INSERT INTO profiles (user_id, handle, bio, updated_at) \
+                         VALUES (?1, ?2, ?3, ?4) ON CONFLICT (user_id) DO UPDATE SET \
+                         bio = excluded.bio, updated_at = excluded.updated_at",
+                    )
+                    .bind(&[
+                        user.into(),
+                        profile.handle.as_str().into(),
+                        profile.bio.as_str().into(),
+                        JsValue::from(profile.updated_at as f64),
+                    ])
+                    .map_err(text)?
+                    .run()
+                    .await
+                    .map(|_| ())
+                    .map_err(text)
+            })
+        }
+
+        fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                self.0
+                    .prepare("DELETE FROM profiles WHERE user_id = ?1")
+                    .bind(&[user.into()])
+                    .map_err(text)?
+                    .run()
+                    .await
+                    .map(|_| ())
+                    .map_err(text)
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::{ApiRoute, Auth, Limit, Method, SiteManifest, Trust};
+    use crate::server::{ApiMode, MemoryPublished, Sessions};
+
+    const TEMPLATE: &str = "<title>{{title}}</title><meta name=description content=\"{{description}}\">\
+                            <link rel=canonical href=\"{{canonical}}\"><noscript>{{noscript}}</noscript>";
+
+    static SITE: SiteManifest = SiteManifest {
+        api: &[ApiRoute {
+            id: PROFILE_EDIT,
+            method: Method::Post,
+            path: "/profile",
+            why: &[Trust::Private],
+            auth: Auth::Session,
+            effects: &[],
+            limit: Limit::per_minute(60),
+        }],
+        ..SiteManifest::DEFAULTS
+    };
+
+    /// `cookie: u=<handle>` is signed in as that handle.
+    struct Cookie;
+
+    impl Sessions for Cookie {
+        fn signed_in<'a>(
+            &'a self,
+            request: &'a Request,
+        ) -> LocalFuture<'a, Result<Option<SignedIn>, Problem>> {
+            Box::pin(async move {
+                Ok(request
+                    .headers()
+                    .get("cookie")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("u="))
+                    .map(|handle| SignedIn {
+                        user: format!("id-{handle}"),
+                        handle: handle.to_string(),
+                        session: "s".into(),
+                    }))
+            })
+        }
+    }
+
+    fn block<T>(future: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(future)
+    }
+
+    struct Setup {
+        router: Router,
+        files: Rc<MemoryPublished>,
+        profiles: Rc<Profiles<Rc<MemoryProfiles>, Rc<MemoryPublished>>>,
+        rows: Rc<MemoryProfiles>,
+    }
+
+    fn setup() -> Setup {
+        let files = Rc::new(MemoryPublished::default());
+        let rows = Rc::new(MemoryProfiles::default());
+        let profiles = Profiles::new(
+            rows.clone(),
+            files.clone(),
+            "https://club.test/",
+            "Club",
+            TEMPLATE,
+        );
+        let router = Router::new(&SITE, ApiMode::Preview)
+            .sessions(Cookie)
+            .serve("/u/", files.clone())
+            .serve("/data/", files.clone());
+        let (router, profiles) = profiles.mount(router);
+        Setup {
+            router,
+            files,
+            profiles,
+            rows,
+        }
+    }
+
+    fn send(
+        router: &Router,
+        method: &str,
+        path: &str,
+        cookie: &str,
+        origin: Option<&str>,
+        body: &str,
+    ) -> (u16, Vec<u8>, http::HeaderMap) {
+        let mut request = http::Request::builder()
+            .method(method)
+            .uri(format!("https://club.test{path}"))
+            .header("host", "club.test");
+        if !cookie.is_empty() {
+            request = request.header("cookie", cookie);
+        }
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        let response =
+            block(router.handle(request.body(body.as_bytes().to_vec()).expect("request")));
+        (
+            response.status().as_u16(),
+            response.body().clone(),
+            response.headers().clone(),
+        )
+    }
+
+    const HERE: Option<&str> = Some("https://club.test");
+
+    fn edit(setup: &Setup, who: &str, bio: &str) -> u16 {
+        let body = serde_json::json!({ "bio": bio }).to_string();
+        send(&setup.router, "POST", "/profile", who, HERE, &body).0
+    }
+
+    #[test]
+    fn an_edit_publishes_a_page_and_its_data_with_everything_escaped() {
+        let s = setup();
+        assert_eq!(
+            edit(&s, "u=alice", "Hi <script>alert(1)</script> & \"you\""),
+            200
+        );
+        let (status, body, headers) = send(&s.router, "GET", "/u/alice", "", None, "");
+        let page = String::from_utf8(body).expect("utf8");
+        assert_eq!(status, 200);
+        assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert!(page.contains("<title>alice · Club</title>"), "{page}");
+        assert!(
+            page.contains("href=\"https://club.test/u/alice\""),
+            "{page}"
+        );
+        assert!(!page.contains("<script>"), "{page}");
+        assert!(page.contains("&lt;script&gt;"), "{page}");
+        let (status, body, headers) = send(&s.router, "GET", "/data/u/alice.json", "", None, "");
+        assert_eq!(status, 200);
+        assert_eq!(headers["content-type"], "application/json");
+        let data: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(data["handle"], "alice");
+        assert!(
+            data["bio"].as_str().expect("bio").contains("<script>"),
+            "data is data"
+        );
+        // A second edit replaces; HEAD has no body.
+        assert_eq!(edit(&s, "u=alice", "Second"), 200);
+        let (_, body, _) = send(&s.router, "GET", "/data/u/alice.json", "", None, "");
+        assert!(String::from_utf8_lossy(&body).contains("Second"));
+        assert_eq!(
+            send(&s.router, "HEAD", "/u/alice", "", None, "").1,
+            Vec::<u8>::new()
+        );
+    }
+
+    #[test]
+    fn only_a_signed_in_member_edits_only_their_own_and_within_limits() {
+        let s = setup();
+        assert_eq!(edit(&s, "", "x"), 401);
+        let body = r#"{"bio":"x"}"#;
+        assert_eq!(
+            send(
+                &s.router,
+                "POST",
+                "/profile",
+                "u=alice",
+                Some("https://evil.test"),
+                body
+            )
+            .0,
+            403
+        );
+        assert_eq!(edit(&s, "u=alice", &"a".repeat(501)), 400);
+        assert_eq!(edit(&s, "u=alice", "bad\u{7}"), 400);
+        assert_eq!(
+            send(&s.router, "POST", "/profile", "u=alice", HERE, "nope").0,
+            400
+        );
+        assert!(
+            s.files.keys().is_empty(),
+            "nothing published for refused edits"
+        );
+        // Bob's edit lands on bob's page, never alice's.
+        assert_eq!(edit(&s, "u=bob", "bob here"), 200);
+        assert_eq!(s.files.keys(), ["/data/u/bob.json", "/u/bob"]);
+    }
+
+    #[test]
+    fn serving_answers_only_for_what_is_published_by_plain_paths() {
+        let s = setup();
+        edit(&s, "u=alice", "x");
+        for (path, want) in [
+            ("/u/nobody", 404),
+            ("/u/../data/u/alice.json", 404),
+            ("/u//alice", 404),
+            ("/u/alice/", 404),
+            ("/u/%2e%2e/x", 404),
+        ] {
+            assert_eq!(send(&s.router, "GET", path, "", None, "").0, want, "{path}");
+        }
+        assert_eq!(send(&s.router, "POST", "/u/alice", "", HERE, "").0, 405);
+    }
+
+    #[test]
+    fn deleting_the_account_unpublishes_and_a_failed_erase_can_be_retried() {
+        let s = setup();
+        edit(&s, "u=alice", "bye");
+        edit(&s, "u=bob", "stay");
+        let alice = "id-alice";
+        assert_eq!(
+            block(s.profiles.export(alice)).expect("export")["bio"],
+            "bye"
+        );
+        block(s.profiles.erase(alice)).expect("erased");
+        block(s.profiles.erase(alice)).expect("and again");
+        assert_eq!(s.files.keys(), ["/data/u/bob.json", "/u/bob"]);
+        assert_eq!(send(&s.router, "GET", "/u/alice", "", None, "").0, 404);
+        assert!(block(s.rows.get(alice)).expect("get").is_none());
+        assert_eq!(
+            block(s.profiles.export(alice)).expect("export"),
+            serde_json::Value::Null
+        );
+    }
+}
