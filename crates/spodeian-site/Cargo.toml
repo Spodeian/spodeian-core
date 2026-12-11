@@ -29,6 +29,16 @@ server = [
     "dep:wasm-bindgen-futures",
     "dep:worker",
 ]
+# Passkey sign-in. The project must also patch `webauthn-rs-core` (vendor/…/PATCH.md).
+accounts = [
+    "server",
+    "dep:getrandom03",
+    "dep:getrandom04",
+    "dep:uuid",
+    "dep:webauthn-rs",
+    "dep:webauthn-rs-core",
+    "worker?/d1",
+]
 
 [dependencies]
 spodeian-tokens = { workspace = true }
@@ -39,12 +49,21 @@ spodeian-web-utils = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 form_urlencoded = { version = "1", optional = true }
 http = { version = "1", optional = true }
+# Pinned: the vendored patch is for exactly this version. The state is only ever stored
+# server-side, which is what the "danger" feature's warning is about.
+webauthn-rs = { version = "=0.6.2", features = ["danger-allow-state-serialisation"], optional = true }
+webauthn-rs-core = { version = "=0.6.2", optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 futures-util = { version = "0.3", optional = true }
 http-body-util = { version = "0.1", optional = true }
 js-sys = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
+# Randomness in the Worker, for both versions in the passkey tree.
+getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"], optional = true }
+getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"], optional = true }
+uuid = { version = "1", features = ["js"], optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["CssStyleDeclaration", "CustomEvent", "CustomEventInit", "MediaQueryList"] }
 worker = { version = "0.9", features = ["http"], optional = true }
@@ -57,6 +76,6 @@ tokio = { version = "1", features = ["rt", "time"] }
 
 [dev-dependencies]
 # So that `cargo test --workspace` covers the pipeline without `--all-features`.
-spodeian-site = { path = ".", features = ["build", "server"] }
+spodeian-site = { path = ".", features = ["accounts", "build", "server"] }
 serde_json = { workspace = true }
 trybuild = "1"

@@ -1,0 +1,23 @@
+[package]
+name = "worker-passkeys"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+spodeian-site = { path = "../../crates/spodeian-site", features = ["accounts"] }
+worker = { version = "0.9", features = ["d1", "http"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[patch.crates-io]
+webauthn-rs-core = { path = "../../vendor/webauthn-rs-core" }

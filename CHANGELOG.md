@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added
+
+- `spodeian-site` feature `accounts`: passkey register and sign-in (`server::Passkeys`,
+  `D1Accounts`, `ACCOUNTS_SCHEMA`). A project using it must patch `webauthn-rs-core`; see
+  `vendor/webauthn-rs-core/PATCH.md`.
+
 ## [4.2.0] - 2026-12-11
 
 `spodeian-ui` is 1.2.
