@@ -537,6 +537,76 @@ pub(crate) fn serve(project: &Project<'_>) -> Result<String, Error> {
 
 /// `xtask seed`: `fixtures/seed/<BINDING>.sql` into D1 and `<BINDING>.json` into KV, in local
 /// state for `--env dev` and in the preview bindings for `--env preview`.
+/// Calls the site's `profiles-republish` route with the Cloudflare Access service token from
+/// `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. The token goes to `curl` on its
+/// standard input, so it is in no command line, log or output.
+pub(crate) fn republish(project: &Project<'_>, url: Option<&str>) -> Result<String, Error> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    if project.env == Env::Dev {
+        return Err(Error("republish is for preview or production".into()));
+    }
+    let route = project
+        .site
+        .api
+        .iter()
+        .find(|r| r.id == "profiles-republish")
+        .ok_or_else(|| Error("the site has no profiles-republish route".into()))?;
+    let base = url.unwrap_or(project.site.base_url).trim_end_matches('/');
+    if !base.starts_with("https://") {
+        return Err(Error(format!(
+            "republish needs an https address, got {base}"
+        )));
+    }
+    let var = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|v| !v.is_empty() && !v.contains(['\n', '"', '\\']))
+            .ok_or_else(|| Error(format!("set {name} to the Access service token")))
+    };
+    let config = format!(
+        "header = \"CF-Access-Client-Id: {}\"\nheader = \"CF-Access-Client-Secret: {}\"\nheader = \"Origin: {base}\"\n",
+        var("CF_ACCESS_CLIENT_ID")?,
+        var("CF_ACCESS_CLIENT_SECRET")?
+    );
+    let target = format!("{base}{}", route.path);
+    println!("$ POST {target}");
+    let mut child = Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--fail-with-body",
+            "--max-time",
+            "120",
+            "-X",
+            "POST",
+            "-K",
+            "-",
+            &target,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Error(format!("could not start curl: {e}")))?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| Error("curl has no input".into()))?
+        .write_all(config.as_bytes())?;
+    let out = child.wait_with_output()?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Err(Error(format!(
+            "republish failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )))
+    }
+}
+
 pub(crate) fn seed(project: &Project<'_>) -> Result<String, Error> {
     let root = project.root;
     let (shape, _) = metadata(root)?;
