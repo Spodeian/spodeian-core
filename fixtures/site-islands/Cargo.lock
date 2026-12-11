@@ -42,11 +42,11 @@ dependencies = [
 name = "app"
 version = "0.1.0"
 dependencies = [
- "gloo-net",
  "leptos",
  "serde",
  "shared",
  "spodeian-leptos-ui",
+ "spodeian-site",
 ]
 
 [[package]]
@@ -1566,6 +1566,7 @@ dependencies = [
 name = "shared"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "spodeian-site",
 ]
 
@@ -1668,6 +1669,7 @@ dependencies = [
  "toml 0.8.23",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
  "worker",
 ]
