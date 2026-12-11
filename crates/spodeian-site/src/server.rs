@@ -578,9 +578,9 @@ pub use abuse::{CloudflareRateLimit, CloudflareTurnstile, KvReplays};
 pub use accounts::D1Accounts;
 #[cfg(feature = "accounts")]
 pub use accounts::{
-    ACCOUNTS_SCHEMA, AccountStore, END_SESSION, LINK_FINISH, LINK_START, ME, MemoryAccounts,
-    Passkeys, REGISTER_FINISH, REGISTER_START, SESSIONS, SIGN_IN_FINISH, SIGN_IN_START, SIGN_OUT,
-    Session, User,
+    ACCOUNTS_SCHEMA, Account, AccountStore, DELETE_ACCOUNT, END_SESSION, EXPORT, LINK_FINISH,
+    LINK_START, ME, MemoryAccounts, Passkeys, REGISTER_FINISH, REGISTER_START, SESSIONS,
+    SIGN_IN_FINISH, SIGN_IN_START, SIGN_OUT, Session, User, UserData,
 };
 pub use enquiry::{
     ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, OUTBOX_ROUTE, Outbox,

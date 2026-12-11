@@ -2,8 +2,8 @@
 //!
 //! A project declares in `SITE.api` four public `POST` routes with the ids
 //! [`REGISTER_START`], [`REGISTER_FINISH`], [`SIGN_IN_START`] and [`SIGN_IN_FINISH`], and
-//! four `Auth::Session` routes: [`ME`] and [`SESSIONS`] (`GET`), [`SIGN_OUT`] and
-//! [`END_SESSION`] (`POST`). It applies the D1 migrations in `migrations/accounts`, patches `webauthn-rs-core` (see
+//! six `Auth::Session` routes: [`ME`], [`SESSIONS`] and [`EXPORT`] (`GET`), [`SIGN_OUT`],
+//! [`END_SESSION`] and [`DELETE_ACCOUNT`] (`POST`). It applies the D1 migrations in `migrations/accounts`, patches `webauthn-rs-core` (see
 //! `vendor/webauthn-rs-core/PATCH.md`) and calls [`Passkeys::mount`].
 //!
 //! Emailed links are the fallback ([`Passkeys::email_links`], with two more public `POST`
@@ -55,6 +55,10 @@ pub const SIGN_OUT: &str = "sign-out";
 pub const SESSIONS: &str = "sessions";
 /// Route id: takes `{"session"}` and ends that one.
 pub const END_SESSION: &str = "end-session";
+/// Route id: everything held about the signed-in account, as a download.
+pub const EXPORT: &str = "export";
+/// Route id: takes `{"handle"}`, the account's own, and deletes the account.
+pub const DELETE_ACCOUNT: &str = "delete-account";
 
 /// Route id: takes `{"email","handle"?,"cf-turnstile-response"}` and mails a sign-in link.
 pub const LINK_START: &str = "email-link-start";
@@ -90,6 +94,37 @@ pub struct User {
     pub handle: String,
     /// Each passkey as JSON.
     pub passkeys: Vec<String>,
+}
+
+/// What is held about an account in this module's tables.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    /// Random id.
+    pub id: String,
+    /// The name the visitor chose.
+    pub handle: String,
+    /// The address proved by a sign-in link, if any.
+    pub email: Option<String>,
+    /// Unix seconds; 0 in [`MemoryAccounts`], which does not keep it.
+    pub created_at: u64,
+    /// Each passkey as JSON: its public key and counter, nothing secret.
+    pub passkeys: Vec<String>,
+}
+
+/// Something other than this module that holds a member's data, such as profiles or uploads.
+/// Register one with [`Passkeys::holds`] so export includes it and deletion removes it.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+pub trait UserData {
+    /// Its key in the export.
+    fn name(&self) -> &'static str;
+    /// Everything it holds about `user`.
+    fn export<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>>;
+    /// Removes it all, files included. Called again after a failure, so it must cope with
+    /// having already removed some or all of it.
+    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
 }
 
 /// One signed-in device.
@@ -177,6 +212,10 @@ pub trait AccountStore {
         user: &'a User,
         email: &'a str,
     ) -> LocalFuture<'a, Result<bool, String>>;
+    /// What this store holds about `user`.
+    fn account<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Account>, String>>;
+    /// Removes the account, its passkeys and its sessions together; nothing if it is gone.
+    fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
     /// Adds an address to an account that has none; `false` if the account has another, or
     /// another account has this one. Never replaces: a stolen session must not move an
     /// account to the thief's address.
@@ -236,6 +275,7 @@ pub struct Passkeys<S> {
     site_name: String,
     mail: Option<Mail>,
     human: Human,
+    holders: Vec<Box<dyn UserData>>,
 }
 
 type Human = Box<dyn Fn(String, Option<String>) -> LocalFuture<'static, Result<bool, String>>>;
@@ -274,6 +314,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             origin: url.origin().ascii_serialization(),
             site_name: site_name.to_string(),
             mail: None,
+            holders: Vec::new(),
             human: Box::new(move |token, ip| {
                 let turnstile = turnstile.clone();
                 Box::pin(async move {
@@ -302,7 +343,14 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         self
     }
 
-    /// Sets the handlers of the account routes, and the router's [`Sessions`].
+    /// Includes `holder`'s data in the export and has deletion remove it.
+    #[must_use]
+    pub fn holds(mut self, holder: impl UserData + 'static) -> Self {
+        self.holders.push(Box::new(holder));
+        self
+    }
+
+    /// Mounts the routes on `router`
     #[must_use]
     pub fn mount(self, router: Router) -> Router {
         let this = Rc::new(self);
@@ -324,6 +372,8 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         let router = on!(router, SIGN_OUT, sign_out);
         let router = on!(router, SESSIONS, list_sessions);
         let router = on!(router, END_SESSION, end_session);
+        let router = on!(router, EXPORT, export);
+        let router = on!(router, DELETE_ACCOUNT, delete_account);
         let router = on!(router, LINK_START, link_start);
         on!(router, LINK_FINISH, link_finish)
     }
@@ -662,6 +712,70 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         // The browser still has to forget the account's own data:
         // `web::accounts::forget_account`.
         let mut response = signed(StatusCode::OK, &me.user, &me.handle);
+        set_cookie(&mut response, "", 0)?;
+        Ok(response)
+    }
+
+    async fn export(&self, request: Request) -> Result<Response, Problem> {
+        let me = who(&request)?;
+        let account = self
+            .store
+            .account(&me.user)
+            .await
+            .map_err(storage)?
+            .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
+        let sessions = self
+            .store
+            .sessions(&me.user, now())
+            .await
+            .map_err(storage)?;
+        let passkeys: Vec<serde_json::Value> = account
+            .passkeys
+            .iter()
+            .map(|p| serde_json::from_str(p).unwrap_or_else(|_| p.clone().into()))
+            .collect();
+        let mut everything = serde_json::json!({
+            "account": {
+                "id": account.id,
+                "handle": account.handle,
+                "email": account.email,
+                "created_at": account.created_at,
+                "passkeys": passkeys,
+                "sessions": sessions,
+            },
+        });
+        for holder in &self.holders {
+            let held = holder.export(&me.user).await.map_err(storage)?;
+            everything[holder.name()] = held;
+        }
+        let mut response = json(StatusCode::OK, &everything);
+        response.headers_mut().insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment; filename=\"my-data.json\""),
+        );
+        Ok(response)
+    }
+
+    async fn delete_account(&self, request: Request) -> Result<Response, Problem> {
+        posted(&request)?;
+        let me = who(&request)?;
+        // Typing the name guards against a stray click; the Origin check already guards
+        // against other sites.
+        if valid_handle(&body::<Start>(&request)?.handle)? != me.handle {
+            return Err(Problem::new(
+                StatusCode::BAD_REQUEST,
+                "Type your own name to delete the account.",
+            ));
+        }
+        // Holders first and the account last: a failure leaves a member who can sign in
+        // and ask again, never files nobody can reach.
+        for holder in &self.holders {
+            holder.erase(&me.user).await.map_err(storage)?;
+        }
+        self.store.delete_user(&me.user).await.map_err(storage)?;
+        // The browser still has to forget the account's own data:
+        // `web::accounts::forget_account`.
+        let mut response = json(StatusCode::OK, &serde_json::json!({ "deleted": true }));
         set_cookie(&mut response, "", 0)?;
         Ok(response)
     }
@@ -1015,6 +1129,32 @@ impl AccountStore for MemoryAccounts {
         })
     }
 
+    fn account<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Account>, String>> {
+        Box::pin(async move {
+            Ok(self
+                .users
+                .borrow()
+                .iter()
+                .find(|(u, _)| u.id == user)
+                .map(|(u, _)| Account {
+                    id: u.id.clone(),
+                    handle: u.handle.clone(),
+                    email: self.emails.borrow().get(user).cloned(),
+                    created_at: 0,
+                    passkeys: u.passkeys.clone(),
+                }))
+        })
+    }
+
+    fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.users.borrow_mut().retain(|(u, _)| u.id != user);
+            self.sessions.borrow_mut().retain(|(_, u, _, _)| u != user);
+            self.emails.borrow_mut().remove(user);
+            Ok(())
+        })
+    }
+
     fn end_session<'a>(
         &'a self,
         user: &'a str,
@@ -1099,7 +1239,7 @@ mod d1 {
     use serde::Deserialize;
     use worker::{D1Database, D1PreparedStatement, wasm_bindgen::JsValue};
 
-    use super::{AccountStore, LocalFuture, Session, SignedIn, User, now};
+    use super::{Account, AccountStore, LocalFuture, Session, SignedIn, User, now};
 
     /// [`AccountStore`] in D1, with the tables of [`super::ACCOUNTS_SCHEMA`].
     ///
@@ -1115,6 +1255,14 @@ mod d1 {
     struct Row {
         id: String,
         data: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct AccountRow {
+        id: String,
+        handle: String,
+        email: Option<String>,
+        created_at: u64,
     }
 
     #[derive(Deserialize)]
@@ -1322,6 +1470,57 @@ mod d1 {
             })
         }
 
+        fn account<'a>(
+            &'a self,
+            user: &'a str,
+        ) -> LocalFuture<'a, Result<Option<Account>, String>> {
+            Box::pin(async move {
+                let rows: Vec<AccountRow> = self
+                    .statement(
+                        "SELECT id, handle, email, created_at FROM users WHERE id = ?1",
+                        &[user.into()],
+                    )?
+                    .all()
+                    .await
+                    .and_then(|result| result.results())
+                    .map_err(text)?;
+                let Some(row) = rows.into_iter().next() else {
+                    return Ok(None);
+                };
+                let keys: Vec<Data> = self
+                    .statement(
+                        "SELECT data FROM passkeys WHERE user_id = ?1 ORDER BY created_at",
+                        &[user.into()],
+                    )?
+                    .all()
+                    .await
+                    .and_then(|result| result.results())
+                    .map_err(text)?;
+                Ok(Some(Account {
+                    id: row.id,
+                    handle: row.handle,
+                    email: row.email,
+                    created_at: row.created_at,
+                    passkeys: keys.into_iter().map(|k| k.data).collect(),
+                }))
+            })
+        }
+
+        fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                // One transaction, children first: a half-deleted account cannot be left.
+                let mut steps = Vec::new();
+                for sql in [
+                    "DELETE FROM sessions WHERE user_id = ?1",
+                    "DELETE FROM passkeys WHERE user_id = ?1",
+                    "DELETE FROM users WHERE id = ?1",
+                ] {
+                    steps.push(self.statement(sql, &[user.into()])?);
+                }
+                self.0.batch(steps).await.map(|_| ()).map_err(text)
+            })
+        }
+
         fn end_session<'a>(
             &'a self,
             user: &'a str,
@@ -1514,6 +1713,8 @@ mod tests {
             route(SESSIONS, Method::Get, "/sessions"),
             route(SIGN_OUT, Method::Post, "/sign-out"),
             route(END_SESSION, Method::Post, "/end"),
+            route(EXPORT, Method::Get, "/export"),
+            route(DELETE_ACCOUNT, Method::Post, "/delete"),
         ],
         ..SiteManifest::DEFAULTS
     };
@@ -1569,6 +1770,110 @@ mod tests {
     }
 
     const HERE: Option<&str> = Some("https://example.com");
+
+    /// Something else that holds a member's data, such as profiles.
+    #[derive(Clone, Default)]
+    struct Notes {
+        erased: Rc<RefCell<Vec<String>>>,
+        broken: bool,
+    }
+
+    impl UserData for Notes {
+        fn name(&self) -> &'static str {
+            "notes"
+        }
+
+        fn export<'a>(
+            &'a self,
+            user: &'a str,
+        ) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+            Box::pin(async move { Ok(serde_json::json!([format!("note of {user}")])) })
+        }
+
+        fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                if self.broken {
+                    return Err("storage is down".into());
+                }
+                self.erased.borrow_mut().push(user.to_string());
+                Ok(())
+            })
+        }
+    }
+
+    fn get_body(router: &Router, path: &str, cookie: &str) -> (u16, String) {
+        let request = http::Request::builder()
+            .uri(format!("https://example.com{path}"))
+            .header("host", "example.com")
+            .header("cookie", cookie)
+            .body(Vec::new())
+            .expect("request");
+        let response = block(router.handle(request));
+        (
+            response.status().as_u16(),
+            String::from_utf8_lossy(response.body()).into_owned(),
+        )
+    }
+
+    #[test]
+    fn export_holds_everything_and_no_secret() {
+        let notes = Notes::default();
+        let passkeys = passkeys().holds(notes);
+        let (alice, _) = sign_in(&passkeys, "alice");
+        let leaked = passkeys.store.sessions.borrow()[0].0.clone();
+        let router = passkeys.mount(Router::new(&SITE, ApiMode::Preview));
+        assert_eq!(get_body(&router, "/export", "").0, 401);
+        let (status, body) = get_body(&router, "/export", &alice);
+        assert_eq!(status, 200);
+        let everything: serde_json::Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(everything["account"]["handle"], "alice");
+        assert_eq!(everything["notes"][0], "note of id-alice");
+        assert!(everything["account"]["sessions"][0]["id"].is_string());
+        assert!(!body.contains(&leaked), "the token hash is not exported");
+    }
+
+    #[test]
+    fn deleting_removes_everything_and_only_for_the_owner() {
+        let notes = Notes::default();
+        let erased = notes.erased.clone();
+        let passkeys = passkeys().holds(notes);
+        let (alice, _) = sign_in(&passkeys, "alice");
+        let (mallory, _) = sign_in(&passkeys, "mallory");
+        let router = passkeys.mount(Router::new(&SITE, ApiMode::Preview));
+        let delete = |cookie: &str, origin, name: &str| {
+            let body = serde_json::json!({ "handle": name }).to_string();
+            call(&router, "POST", "/delete", cookie, origin, &body)
+        };
+
+        assert_eq!(delete(&alice, HERE, "mallory"), 400, "not her own name");
+        assert_eq!(delete(&alice, Some("https://evil.example"), "alice"), 403);
+        assert_eq!(delete("", HERE, "alice"), 401);
+        assert_eq!(call(&router, "GET", "/delete", &alice, None, ""), 405);
+        assert!(erased.borrow().is_empty());
+        assert_eq!(get_body(&router, "/me", &alice).0, 200);
+
+        assert_eq!(delete(&alice, HERE, " Alice "), 200);
+        assert_eq!(*erased.borrow(), ["id-alice"]);
+        for path in ["/me", "/export"] {
+            assert_eq!(get_body(&router, path, &alice).0, 401, "{path}");
+        }
+        assert_eq!(get_body(&router, "/me", &mallory).0, 200, "others stay");
+    }
+
+    #[test]
+    fn a_failed_erase_keeps_the_account_so_it_can_be_tried_again() {
+        let notes = Notes {
+            broken: true,
+            ..Notes::default()
+        };
+        let passkeys = passkeys().holds(notes);
+        let (alice, _) = sign_in(&passkeys, "alice");
+        let router = passkeys.mount(Router::new(&SITE, ApiMode::Preview));
+        let body = r#"{"handle":"alice"}"#;
+        let failed = call(&router, "POST", "/delete", &alice, HERE, body);
+        assert!(failed >= 500, "{failed}");
+        assert_eq!(get_body(&router, "/me", &alice).0, 200);
+    }
 
     #[test]
     fn only_the_live_token_of_a_session_signs_in() {
