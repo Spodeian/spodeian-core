@@ -72,6 +72,8 @@ const COOKIE: &str = "__Host-session";
 const SESSION_SECONDS: u64 = 30 * 24 * 60 * 60;
 /// Longest device label kept.
 const LABEL_MAX: usize = 200;
+/// Deleting needs a sign-in this recent, so a session someone else found cannot erase the account.
+const FRESH_SECONDS: u64 = 10 * 60;
 
 /// The D1 tables passkey sign-in needs.
 pub const ACCOUNTS_SCHEMA: &str = concat!(
@@ -346,6 +348,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
     /// Includes `holder`'s data in the export and has deletion remove it.
     #[must_use]
     pub fn holds(mut self, holder: impl UserData + 'static) -> Self {
+        assert_ne!(holder.name(), "account", "that name is the module's own");
         self.holders.push(Box::new(holder));
         self
     }
@@ -767,8 +770,29 @@ impl<S: AccountStore + 'static> Passkeys<S> {
                 "Type your own name to delete the account.",
             ));
         }
-        // Holders first and the account last: a failure leaves a member who can sign in
-        // and ask again, never files nobody can reach.
+        let sessions = self
+            .store
+            .sessions(&me.user, now())
+            .await
+            .map_err(storage)?;
+        let fresh = sessions
+            .iter()
+            .any(|s| s.id == me.session && now().saturating_sub(s.created_at) <= FRESH_SECONDS);
+        if !fresh {
+            return Err(Problem::new(
+                StatusCode::UNAUTHORIZED,
+                "Sign in again to delete the account.",
+            ));
+        }
+        // Every device signs out first, so none can add data while it is being erased.
+        // Holders next and the account last: a failure leaves a member who can sign in and
+        // ask again, never files nobody can reach.
+        for session in &sessions {
+            self.store
+                .end_session(&me.user, &session.id)
+                .await
+                .map_err(storage)?;
+        }
         for holder in &self.holders {
             holder.erase(&me.user).await.map_err(storage)?;
         }
@@ -1511,6 +1535,10 @@ mod d1 {
                 // One transaction, children first: a half-deleted account cannot be left.
                 let mut steps = Vec::new();
                 for sql in [
+                    // An open sign-in link holds the address, so it goes too.
+                    "DELETE FROM ceremonies WHERE CASE WHEN json_valid(data) \
+                     THEN json_extract(data, '$.Link.email') END = \
+                     (SELECT email FROM users WHERE id = ?1)",
                     "DELETE FROM sessions WHERE user_id = ?1",
                     "DELETE FROM passkeys WHERE user_id = ?1",
                     "DELETE FROM users WHERE id = ?1",
@@ -1861,7 +1889,33 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_erase_keeps_the_account_so_it_can_be_tried_again() {
+    fn deleting_needs_a_recent_sign_in_and_ends_every_device() {
+        let passkeys = passkeys().holds(Notes::default());
+        let (alice, _) = sign_in(&passkeys, "alice");
+        let old = Session {
+            id: "old".into(),
+            label: String::new(),
+            created_at: 0,
+        };
+        block(
+            passkeys
+                .store
+                .create_session(&hash("old"), "id-alice", &old, u64::MAX),
+        )
+        .expect("stored");
+        let router = passkeys.mount(Router::new(&SITE, ApiMode::Preview));
+        let body = r#"{"handle":"alice"}"#;
+        // The other device signed in long ago, so it cannot delete.
+        let other = format!("{COOKIE}=old");
+        assert_eq!(call(&router, "POST", "/delete", &other, HERE, body), 401);
+        assert_eq!(get_body(&router, "/me", &alice).0, 200);
+        // The fresh one can, and the old device is signed out with it.
+        assert_eq!(call(&router, "POST", "/delete", &alice, HERE, body), 200);
+        assert_eq!(get_body(&router, "/me", &other).0, 401);
+    }
+
+    #[test]
+    fn a_failed_erase_signs_out_but_does_not_delete_the_account() {
         let notes = Notes {
             broken: true,
             ..Notes::default()
@@ -1872,7 +1926,9 @@ mod tests {
         let body = r#"{"handle":"alice"}"#;
         let failed = call(&router, "POST", "/delete", &alice, HERE, body);
         assert!(failed >= 500, "{failed}");
-        assert_eq!(get_body(&router, "/me", &alice).0, 200);
+        // Signed out, as every device is first, but the account itself is still there to
+        // sign in to and try again.
+        assert_eq!(get_body(&router, "/me", &alice).0, 401);
     }
 
     #[test]
