@@ -16,6 +16,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `/data/u/{handle}.json`; it is registered with `Passkeys::holds`, so export includes the
   profile and deleting the account unpublishes both files. Fixture `site-accounts` shows it
   on R2 and D1.
+- Image uploads (plan §15.9): `Uploads` (route id `UPLOAD`) checks type from the bytes (PNG,
+  JPEG, WebP; SVG and HTML refused), that the claimed type matches, size, and dimensions
+  (`Limits`), then stores under a random name in a per-member folder served by `Router::serve`
+  as the checked type with `nosniff`. Export lists a member's files and deleting the account
+  deletes them. `check_image` and `sniff_image` can be used on their own. `PublishStore` gains
+  `list(prefix)`; an implementation outside core must add it. Headers are read, not pixels.
 - Moderation (plan §15.9): `Moderation` with routes `REPORT`, `BLOCK`/`UNBLOCK`, `MUTE`/`UNMUTE`,
   `RELATIONS` (the member's own lists) and, for staff, `QUEUE` and `RESOLVE`. Taking a profile
   down (`Profiles::take_down`) deletes its files, keeps bulk republish from bringing it back and

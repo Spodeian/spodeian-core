@@ -34,6 +34,8 @@ pub trait PublishStore {
     fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), String>>;
     /// Removes the file at `key`; nothing if there is none.
     fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>>;
+    /// Every key that starts with `prefix`, in order.
+    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>>;
 }
 
 impl<T: PublishStore> PublishStore for std::rc::Rc<T> {
@@ -47,6 +49,10 @@ impl<T: PublishStore> PublishStore for std::rc::Rc<T> {
 
     fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>> {
         (**self).delete(key)
+    }
+
+    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>> {
+        (**self).list(prefix)
     }
 }
 
@@ -88,6 +94,18 @@ impl PublishStore for MemoryPublished {
             }
             self.0.borrow_mut().remove(key);
             Ok(())
+        })
+    }
+
+    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>> {
+        Box::pin(async move {
+            Ok(self
+                .0
+                .borrow()
+                .keys()
+                .filter(|k| k.starts_with(prefix))
+                .cloned()
+                .collect())
         })
     }
 }
@@ -226,6 +244,25 @@ mod r2 {
 
         fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>> {
             Box::pin(async move { self.0.delete(object(key)).await.map_err(text) })
+        }
+
+        fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>> {
+            Box::pin(async move {
+                let mut keys = Vec::new();
+                let mut cursor: Option<String> = None;
+                loop {
+                    let mut request = self.0.list().prefix(object(prefix));
+                    if let Some(cursor) = &cursor {
+                        request = request.cursor(cursor);
+                    }
+                    let page = request.execute().await.map_err(text)?;
+                    keys.extend(page.objects().iter().map(|o| format!("/{}", o.key())));
+                    match page.cursor() {
+                        Some(next) if page.truncated() => cursor = Some(next),
+                        _ => return Ok(keys),
+                    }
+                }
+            })
         }
     }
 }

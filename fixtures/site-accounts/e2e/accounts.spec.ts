@@ -291,3 +291,40 @@ test("reports reach staff, taking a profile down unpublishes it, and blocks are 
   expect((await (await page.request.get("/api/v1/me/relations")).json()).blocked).toEqual([]);
   await second.close();
 });
+
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+
+test("uploads are checked, named at random, served as images, and deleted with the account", async ({ page }) => {
+  await virtualPasskey(page);
+  const name = `u${Date.now()}`;
+  await page.goto("/sign-in");
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Create an account with a passkey" }).click();
+  await expect(page.getByRole("button", { name: `Account: ${name}` })).toBeVisible();
+  const origin = new URL(page.url()).origin;
+  const up = (data: Buffer | string, type: string) =>
+    page.request.post("/api/v1/upload", { data, headers: { origin, "content-type": type } });
+
+  expect((await up("<svg onload=alert(1)/>", "image/svg+xml")).status()).toBe(415);
+  expect((await up("<html><script>alert(1)</script>", "image/png")).status()).toBe(415);
+  expect((await up(PIXEL, "image/jpeg")).status()).toBe(415);
+  const made = await up(PIXEL, "image/png");
+  expect(made.status()).toBe(201);
+  const { url } = await made.json();
+  expect(url).toMatch(/^\/uploads\/[0-9a-f]{16}\/[0-9a-f]{32}\.png$/);
+
+  const anonymous = await page.context().browser()!.newContext({ baseURL: origin });
+  const served = await anonymous.request.get(url);
+  expect(served.status()).toBe(200);
+  expect(served.headers()["content-type"]).toBe("image/png");
+  expect(served.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(Buffer.compare(await served.body(), PIXEL)).toBe(0);
+  expect((await (await page.request.get("/api/v1/me/export")).json()).uploads).toEqual([url]);
+
+  await page.getByRole("button", { name: `Account: ${name}` }).click();
+  await page.getByLabel("Type your account name to delete it").fill(name);
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page.locator("[data-sk-note]")).toHaveText("Your account is deleted.");
+  expect((await anonymous.request.get(url)).status()).toBe(404);
+  await anonymous.close();
+});

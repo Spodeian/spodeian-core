@@ -84,6 +84,7 @@ pub static SITE: SiteManifest = SiteManifest {
         signed_in("mute", Method::Post, "/api/v1/mute"),
         signed_in("unmute", Method::Post, "/api/v1/unmute"),
         signed_in("relations", Method::Get, "/api/v1/me/relations"),
+        signed_in("upload", Method::Post, "/api/v1/upload"),
         staff("moderation-queue", Method::Get, "/api/v1/admin/reports"),
         staff("moderation-resolve", Method::Post, "/api/v1/admin/resolve"),
         staff(
