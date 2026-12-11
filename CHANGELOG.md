@@ -9,7 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 - `Blocks`: the content blocks drawn as a page body, for projects that write no views.
 - `spodeian_site::client`: `Endpoint` and `ApiClient`, a typed call to the site's Worker from
-  the browser (the same client for native comes next).
+  the browser, and with feature `native` from desktop and mobile apps (`ApiClient::at`).
 - `spodeian_site::web::bridge`: typed messages between a page and a surface.
 - Embedded egui surfaces: the `EguiSurface` component and `spodeian_ui::web::run_surface`
   (feature `surface`). Tab and Escape leave a surface, and skip links pass it.

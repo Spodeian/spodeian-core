@@ -114,6 +114,14 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
+    /// A client for the Worker at `base`, such as `"https://example.com"`.
+    #[must_use]
+    pub fn at(base: impl Into<String>) -> Self {
+        Self {
+            base: base.into().trim_end_matches('/').to_string(),
+        }
+    }
+
     /// A client for the page's own origin, with its cookies.
     #[must_use]
     pub fn same_origin() -> Self {
@@ -168,6 +176,38 @@ impl ApiClient {
     }
 }
 
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+impl ApiClient {
+    /// Calls `endpoint` with `body` (`&()` for none).
+    ///
+    /// # Errors
+    /// [`ApiError`] when the server refuses, is unavailable, or can't be reached.
+    // shortcut: no session yet; add the bearer token with native sign-in (§15.8).
+    pub async fn call<Req: Serialize, Res: DeserializeOwned>(
+        &self,
+        endpoint: &Endpoint<Req, Res>,
+        body: &Req,
+    ) -> Result<Res, ApiError> {
+        let network = |e: reqwest::Error| ApiError::Network(e.to_string());
+        let request = prepare(endpoint, body, uuid::Uuid::new_v4().to_string())?;
+        let method = reqwest::Method::from_bytes(request.method.as_bytes())
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        let mut call =
+            reqwest::Client::new().request(method, format!("{}{}", self.base, request.path));
+        if let Some(json) = request.body {
+            call = call.header("content-type", "application/json").body(json);
+        }
+        if let Some(key) = request.idempotency_key {
+            call = call.header("idempotency-key", key);
+        }
+        // Same-origin checks look for an `Origin` header the way a browser sends it.
+        call = call.header("origin", &self.base);
+        let response = call.send().await.map_err(network)?;
+        let status = response.status().as_u16();
+        parse(status, &response.text().await.map_err(network)?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,6 +254,65 @@ mod tests {
             (none.body, none.idempotency_key.as_deref()),
             (None, Some("k"))
         );
+    }
+
+    /// Answers one request on a local port with `status` and `body`; hands back what it read.
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    async fn serve_once(
+        status: &'static str,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = vec![0; 4096];
+            let n = socket.read(&mut buffer).await.unwrap();
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&buffer[..n]).to_lowercase()
+        });
+        (base, seen)
+    }
+
+    #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn the_native_client_sends_what_the_browser_does() {
+        let (base, seen) = serve_once("200 OK", r#"{"left":4}"#).await;
+        let places = Endpoint::<Booking, serde_json::Value>::new(&ROUTE);
+        let answer = ApiClient::at(format!("{base}/"))
+            .call(&places, &Booking { seats: 2 })
+            .await
+            .unwrap();
+        assert_eq!(answer["left"], 4);
+        let request = seen.await.unwrap();
+        assert!(
+            request.starts_with("post /api/v1/book http/1.1"),
+            "{request}"
+        );
+        for header in [
+            "content-type: application/json",
+            "idempotency-key: ",
+            "origin: http://127.0.0.1",
+        ] {
+            assert!(request.contains(header), "{header} in {request}");
+        }
+        assert!(request.ends_with(r#"{"seats":2}"#), "{request}");
+
+        let (base, _seen) = serve_once("503 Service Unavailable", "{}").await;
+        let refused = ApiClient::at(base)
+            .call(&places, &Booking { seats: 1 })
+            .await;
+        assert_eq!(refused.unwrap_err(), ApiError::Unavailable);
+        // Nobody listening.
+        let nobody = ApiClient::at("http://127.0.0.1:1")
+            .call(&places, &Booking { seats: 1 })
+            .await;
+        assert!(matches!(nobody, Err(ApiError::Network(_))));
     }
 
     #[test]
