@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use spodeian_cache::web::IndexedDbStore;
 use spodeian_persist::app_store::SaveOutcome;
-use spodeian_persist::{AppStore, StorageError, StoreState, VersionedSnapshot};
+use spodeian_persist::{AppStore, OpenOptions, StorageError, StoreState, VersionedSnapshot};
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -124,4 +124,27 @@ async fn migrates_and_clears_legacy_local_storage_key() {
     );
     let _ = SaveOutcome::Saved;
     reopened.close();
+}
+
+#[wasm_bindgen_test]
+async fn a_legacy_database_record_moves_across_once_and_unreadable_ones_are_kept() {
+    let old_name = unique("old-db");
+    let old = IndexedDbStore::open(&old_name, "state").await.unwrap();
+    old.put_bytes("session", br#"{"name":"from web state store"}"#)
+        .await
+        .unwrap();
+    let options = |id: &str| OpenOptions::new(id).with_legacy_database(&old_name, "session");
+
+    let (store, loaded) = AppStore::<BrowserDocV2>::open_with(options(&unique("new")))
+        .await
+        .unwrap();
+    assert_eq!(loaded.unwrap().title, "from web state store");
+    assert!(old.get_bytes("session").await.unwrap().is_none());
+    store.close();
+
+    old.put_bytes("session", b"not json").await.unwrap();
+    let opened = AppStore::<BrowserDocV2>::open_with(options(&unique("new"))).await;
+    assert!(opened.is_err());
+    assert!(old.get_bytes("session").await.unwrap().is_some());
+    old.close();
 }

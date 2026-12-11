@@ -29,6 +29,8 @@ use web_time::Instant;
 /// Default debounce window for frequent state updates (ecosystem plan §7.2).
 pub const DEFAULT_SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 
+const LEGACY_DB_PREFIX: &str = "idb:";
+
 #[cfg(target_arch = "wasm32")]
 const IDB_STORE_NAME: &str = "state";
 #[cfg(target_arch = "wasm32")]
@@ -93,6 +95,15 @@ impl OpenOptions {
         S: Into<String>,
     {
         self.legacy_keys = keys.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Also migrates the record `key` of an earlier IndexedDB database (as written by
+    /// `WebStateStore`), ahead of any `localStorage` key. Browser only.
+    pub fn with_legacy_database(mut self, db_name: &str, key: &str) -> Self {
+        // Carried in `legacy_keys`: a new public field would be a breaking change.
+        self.legacy_keys
+            .push(format!("{LEGACY_DB_PREFIX}{db_name}/{key}"));
         self
     }
 
@@ -204,6 +215,28 @@ impl<T: StoreState> AppStore<T> {
                 .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?;
             let state = decode_snapshot_str::<T>(&content)?;
             return Ok((store, Some(state)));
+        }
+
+        for (name, key) in options
+            .legacy_keys
+            .iter()
+            .filter_map(|k| legacy_database(k))
+        {
+            let old = IndexedDbStore::open(name, IDB_STORE_NAME).await?;
+            let Some(bytes) = old.get_bytes(key).await? else {
+                old.close();
+                continue;
+            };
+            // Unreadable is an error, not "nothing saved": the app must not start over it.
+            let content = String::from_utf8(bytes)
+                .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?;
+            let migrated = decode_snapshot_str::<T>(&content)?;
+            let json = StateMigrator::serialize_versioned(&migrated, T::SCHEMA, unix_secs())?;
+            store.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await?;
+            old.delete(key).await?;
+            old.close();
+            remove_legacy_local_storage(&options.legacy_keys);
+            return Ok((store, Some(migrated)));
         }
 
         if let Some(migrated) = load_legacy_local_storage::<T>(&options.legacy_keys) {
@@ -372,6 +405,11 @@ fn parse_and_migrate<T: StoreState>(val: serde_json::Value) -> Result<T, Storage
 }
 
 #[cfg(target_arch = "wasm32")]
+fn legacy_database(legacy_key: &str) -> Option<(&str, &str)> {
+    legacy_key.strip_prefix(LEGACY_DB_PREFIX)?.split_once('/')
+}
+
+#[cfg(target_arch = "wasm32")]
 fn load_legacy_local_storage<T: StoreState>(legacy_keys: &[String]) -> Option<T> {
     let storage = web_sys::window()?.local_storage().ok().flatten()?;
     for key in legacy_keys {
@@ -406,18 +444,22 @@ fn remove_if_exists(path: &Path) -> Result<(), StorageError> {
 #[cfg(not(target_arch = "wasm32"))]
 fn load_migrated_atomic<T: StoreState>(path: &Path) -> Result<Option<T>, StorageError> {
     let bak = crate::companion_path(path, ".bak");
+    let mut unreadable = None;
     for candidate in [path, bak.as_path()] {
-        if let Ok(content) = std::fs::read_to_string(candidate) {
-            match decode_snapshot_str::<T>(&content) {
-                Ok(state) => return Ok(Some(state)),
-                Err(e) => tracing::warn!(
-                    "Failed to decode state candidate {}: {e}",
-                    candidate.display()
-                ),
+        let read = match std::fs::read_to_string(candidate) {
+            Ok(content) => decode_snapshot_str::<T>(&content),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => Err(StorageError::Io(e)),
+        };
+        match read {
+            Ok(state) => return Ok(Some(state)),
+            Err(e) => {
+                tracing::warn!("Failed to read state {}: {e}", candidate.display());
+                unreadable.get_or_insert(e);
             }
         }
     }
-    Ok(None)
+    unreadable.map_or(Ok(None), Err)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

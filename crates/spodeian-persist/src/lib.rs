@@ -24,6 +24,8 @@ pub mod app_store;
 #[cfg(not(target_arch = "wasm32"))]
 pub use app_store::resolve_app_data_dir;
 pub use app_store::{AppStore, OpenOptions, StoreState};
+pub mod store_handle;
+pub use store_handle::StoreHandle;
 
 pub mod undo;
 #[doc = "**Stability: Stable** — moved here from `spodeian-ui` in v0.1.3"]
