@@ -54,9 +54,14 @@ impl<T: PublishStore> PublishStore for std::rc::Rc<T> {
 ///
 /// **Stability: Experimental** · **Contexts: build | native**
 #[derive(Debug, Default)]
-pub struct MemoryPublished(RefCell<BTreeMap<String, Published>>);
+pub struct MemoryPublished(RefCell<BTreeMap<String, Published>>, std::cell::Cell<bool>);
 
 impl MemoryPublished {
+    /// Makes the next `delete` fail once, to test retries.
+    pub fn fail_next_delete(&self) {
+        self.1.set(true);
+    }
+
     /// The keys now published, in order.
     #[must_use]
     pub fn keys(&self) -> Vec<String> {
@@ -78,6 +83,9 @@ impl PublishStore for MemoryPublished {
 
     fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>> {
         Box::pin(async move {
+            if self.1.replace(false) {
+                return Err("store unavailable".to_string());
+            }
             self.0.borrow_mut().remove(key);
             Ok(())
         })

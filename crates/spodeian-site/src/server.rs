@@ -212,11 +212,18 @@ impl Router {
     /// Serves published files (`GET` and `HEAD`) under `prefix`, such as `"/u/"`, from `store`:
     /// the generic route of plan §15.9, with no logic and no database. It is not in
     /// `SITE.api`; point the Worker's `run_worker_first` at the prefix. Paths outside the
-    /// plain character set answer 404.
+    /// plain character set answer 404. Published files are served in every [`ApiMode`].
     // shortcut: a short `max-age` instead of a purge when a file changes; upgrade to the
     // Cache API purge when a site's traffic makes the origin reads matter.
     #[must_use]
+    ///
+    /// # Panics
+    /// If a route of `SITE.api` lies under `prefix`: this route would answer before it.
     pub fn serve(mut self, prefix: &'static str, store: impl PublishStore + 'static) -> Self {
+        assert!(
+            self.routes.iter().all(|r| !r.path.starts_with(prefix)),
+            "an API route lies under the served prefix {prefix}"
+        );
         self.served.push((prefix, Box::new(store)));
         self
     }
@@ -242,7 +249,12 @@ impl Router {
             Ok(Some(found)) => found,
             Ok(None) => return Some(Err(missing())),
             Err(error) => {
-                return Some(Err(Problem::new(StatusCode::SERVICE_UNAVAILABLE, error)));
+                // The store's own message may name internals; visitors get a fixed one.
+                let _ = error;
+                return Some(Err(Problem::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Published files are unavailable. Try again shortly.",
+                )));
             }
         };
         let mut response = Response::new(if head { Vec::new() } else { found.body });
@@ -327,15 +339,15 @@ impl Router {
         if path == HEALTH_PATH && request.method() == http::Method::GET {
             return Ok(self.health());
         }
+        // Published files are not the API: they are served in every mode.
+        if let Some(answer) = self.serve_published(&request).await {
+            return answer;
+        }
         if self.mode == ApiMode::Off {
             return Err(Problem::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The API is not available in this deployment.",
             ));
-        }
-
-        if let Some(answer) = self.serve_published(&request).await {
-            return answer;
         }
         let path = request.uri().path();
         let mut on_path = self.routes.iter().filter(|r| r.path == path).peekable();

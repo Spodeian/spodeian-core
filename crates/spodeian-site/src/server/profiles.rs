@@ -238,8 +238,14 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
             updated_at: now(),
         };
         self.store.put(&me.user, &profile).await.map_err(storage)?;
-        // If publishing fails the row is saved and the next edit or `xtask republish` heals it.
+        // If publishing fails the row is saved and the member's next edit heals it.
+        // shortcut: no bulk republish yet; add one when a template change must reach every page.
         self.publish(&profile).await.map_err(storage)?;
+        // An account deleted while this edit ran must not leave files nobody owns.
+        if self.store.get(&me.user).await.map_err(storage)?.is_none() {
+            self.unpublish(&profile.handle).await.map_err(storage)?;
+            return Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."));
+        }
         Ok(json(
             StatusCode::OK,
             &serde_json::json!({
@@ -341,7 +347,7 @@ mod d1 {
                     .prepare(
                         "INSERT INTO profiles (user_id, handle, bio, updated_at) \
                          VALUES (?1, ?2, ?3, ?4) ON CONFLICT (user_id) DO UPDATE SET \
-                         bio = excluded.bio, updated_at = excluded.updated_at",
+                         handle = excluded.handle, bio = excluded.bio, updated_at = excluded.updated_at",
                     )
                     .bind(&[
                         user.into(),
@@ -559,6 +565,12 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "lies under the served prefix")]
+    fn a_served_prefix_may_not_cover_an_api_route() {
+        let _ = Router::new(&SITE, ApiMode::Preview).serve("/pro", MemoryPublished::default());
+    }
+
+    #[test]
     fn serving_answers_only_for_what_is_published_by_plain_paths() {
         let s = setup();
         edit(&s, "u=alice", "x");
@@ -583,6 +595,12 @@ mod tests {
         assert_eq!(
             block(s.profiles.export(alice)).expect("export")["bio"],
             "bye"
+        );
+        s.files.fail_next_delete();
+        assert!(block(s.profiles.erase(alice)).is_err());
+        assert!(
+            block(s.rows.get(alice)).expect("get").is_some(),
+            "the row is kept for the retry"
         );
         block(s.profiles.erase(alice)).expect("erased");
         block(s.profiles.erase(alice)).expect("and again");
