@@ -7,6 +7,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     let mut turns = 0;
+    let mut name = String::new();
     spodeian_ui::web::run_surface(canvas_id, &shared::SITE, move |ui| {
         if ui.button("Turn the pot").clicked() {
             turns += 1;
@@ -18,6 +19,12 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             "light"
         };
         ui.label(format!("Viewer theme: {theme}"));
+        let label = ui.label("Pot name");
+        ui.text_edit_singleline(&mut name).labelled_by(label.id);
+        ui.menu_button("Glaze", |ui| {
+            ui.label("Celadon");
+        });
+        let _ = ui.button("Done");
     })
     .await
 }

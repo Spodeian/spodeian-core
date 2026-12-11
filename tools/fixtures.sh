@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds every fixture site and runs the shared Playwright suite against each (plan §6.2 r7).
-# Needs `npm ci --prefix fixtures`, a Playwright Chromium, wrangler, cargo-leptos, Trunk and
+# Needs `npm ci --prefix fixtures`, Playwright Chromium and Firefox, wrangler, cargo-leptos, Trunk and
 # worker-build.
 set -euo pipefail
 cd "$(dirname "$0")/../fixtures"
