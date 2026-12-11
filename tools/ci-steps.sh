@@ -1,10 +1,11 @@
-# Mirrors the jobs of .github/workflows/ci.yml. Sourced by tools/local-ci.sh, which provides
-# `step`, `skip` and `missing` (see there).
-export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 RUSTC_WRAPPER=""
+# This repo's checks. Sourced by tools/local-ci.sh, which explains `step`, `fresh`, `slow`,
+# `skip`, `gap` and `missing`. GitHub Actions repeats them on `main` and release tags
+# (.github/workflows/ci.yml), along with what one machine cannot run.
 
 step "fmt" cargo fmt --all -- --check
 step "clippy" cargo clippy --workspace --all-targets -- -D warnings
 step "tests" cargo nextest run --workspace --all-targets --profile ci
+step "doc tests" cargo test --doc --workspace
 step "wasm32 check" cargo check --workspace --target wasm32-unknown-unknown
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
@@ -26,20 +27,20 @@ features() {
 step "feature sets" features
 
 if [ -n "${CHROMEDRIVER:-}" ]; then
-  step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  slow step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
     WASM_BINDGEN_TEST_TIMEOUT=120 cargo test --target wasm32-unknown-unknown --lib --tests \
     -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui \
     -p spodeian-site --features spodeian-site/web
 else
-  skip "wasm browser tests" "set CHROMEDRIVER to match your Chrome"
+  slow gap "wasm browser tests" "set CHROMEDRIVER to match your Chrome"
 fi
 
-if [ -n "${ANDROID_NDK_HOME:-}" ] && command -v cargo-ndk >/dev/null; then
-  step "android check" cargo ndk -t arm64-v8a check --workspace
-elif [ -z "${ANDROID_NDK_HOME:-}" ]; then
-  skip "android check" "set ANDROID_NDK_HOME"
+if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+  slow gap "android check" "set ANDROID_NDK_HOME"
+elif command -v cargo-ndk >/dev/null; then
+  slow step "android check" cargo ndk -t arm64-v8a check --workspace
 else
-  missing "android check" cargo-ndk
+  slow missing "android check" cargo-ndk
 fi
 
 ios_crates=()
@@ -48,19 +49,19 @@ for c in cache export leptos-ui parallel persist site telemetry tokens ui web-ut
 done
 if [ "$(uname)" = Darwin ]; then
   for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-    step "ios clippy $target" cargo clippy --target "$target" --all-targets "${ios_crates[@]}" -- -D warnings
+    slow step "ios clippy $target" cargo clippy --target "$target" --all-targets "${ios_crates[@]}" -- -D warnings
   done
 else
   skip "ios clippy" "needs macOS"
 fi
 
-if [ -d fixtures/node_modules ]; then
-  step "fixture sites" bash tools/fixtures.sh
+if command -v npx >/dev/null; then
+  slow step "fixture sites" bash tools/fixtures.sh
 else
-  skip "fixture sites" "run: npm ci --prefix fixtures"
+  slow missing "fixture sites" Node
 fi
 
-step "licences and advisories" cargo deny --all-features check licenses advisories bans
+fresh "licences and advisories" cargo deny --all-features check licenses advisories bans
 
 if command -v cargo-semver-checks >/dev/null; then
   semver() {
@@ -70,7 +71,7 @@ if command -v cargo-semver-checks >/dev/null; then
     done
     return $status
   }
-  step "semver" semver
+  slow fresh "semver" semver
 else
-  missing "semver" cargo-semver-checks
+  slow missing "semver" cargo-semver-checks
 fi

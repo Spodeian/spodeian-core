@@ -37,11 +37,15 @@ jobs:
         with:
           tool: ${{ inputs.tools }}
       # The CLI must match the library in Cargo.lock exactly.
-      - run: cargo install wasm-bindgen-cli --locked --version "$(cargo pkgid wasm-bindgen | sed 's/.*[@#]//')"
+      - id: wasm-bindgen
+        run: echo "version=$(cargo pkgid wasm-bindgen | sed 's/.*[@#]//')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - uses: actions/setup-node@v6
         with:
           node-version: lts/*
-      - run: npm ci && npm ci --prefix e2e && npx --prefix e2e playwright install --with-deps
+      - run: npm ci && npm ci --prefix e2e && npx --prefix e2e playwright install --with-deps chromium
       - run: cargo xtask ci --e2e --env production
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,7 +69,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: ${{ inputs.tools }}
-      - run: cargo install wasm-bindgen-cli --locked --version "$(cargo pkgid wasm-bindgen | sed 's/.*[@#]//')"
+      - id: wasm-bindgen
+        run: echo "version=$(cargo pkgid wasm-bindgen | sed 's/.*[@#]//')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - uses: actions/setup-node@v6
         with:
           node-version: lts/*

@@ -33,5 +33,9 @@ if gh pr view "$bump" --repo "$repo" >/dev/null 2>&1; then
 else
   gh pr create --repo "$repo" --base "$base" --head "$bump" \
     --title "chore: spodeian-core $tag" \
-    --body "Automated bump to spodeian-core $tag. Review the core changelog, check CI, then merge."
+    --body "Automated bump to spodeian-core $tag. Review the core changelog, run tools/local-ci.sh, then merge."
 fi
+# Checking and merging an older bump as well would be wasted work.
+gh pr list --repo "$repo" --base "$base" --json number,headRefName \
+  --jq '.[] | select(.headRefName | startswith("bump/spodeian-core-")) | select(.headRefName != "'"$bump"'") | .number' |
+  while read -r old; do gh pr close "$old" --repo "$repo" --comment "Superseded by the $tag bump."; done
