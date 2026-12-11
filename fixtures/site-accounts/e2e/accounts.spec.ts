@@ -263,6 +263,24 @@ test("reports reach staff, taking a profile down unpublishes it, and blocks are 
   expect((await api("admin/republish", {}, staff)).status()).toBe(200);
   expect((await page.request.get(`/u/${other}`)).status()).toBe(404);
 
+  // Deleting the account and signing up again with the same name does not undo it.
+  expect((await secondPage.request.post("/api/v1/me/delete", { data: JSON.stringify({ handle: other }), headers: { origin } })).status()).toBe(200);
+  const third = await browser.newContext({ baseURL: origin });
+  const thirdPage = await third.newPage();
+  await virtualPasskey(thirdPage);
+  await thirdPage.goto("/sign-in");
+  await thirdPage.getByLabel("Name", { exact: true }).fill(other);
+  await thirdPage.getByRole("button", { name: "Create an account with a passkey" }).click();
+  await expect(thirdPage.getByRole("button", { name: `Account: ${other}` })).toBeVisible();
+  expect((await thirdPage.request.post("/api/v1/me/profile", { data: JSON.stringify({ bio: "back again" }), headers: { origin } })).status()).toBe(403);
+  expect((await page.request.get(`/u/${other}`)).status()).toBe(404);
+  await third.close();
+
+  // A report on a handle with no profile is accepted but not queued.
+  expect((await api("report", { handle: `ghost${stamp}`, reason: "x" })).status()).toBe(200);
+  const later = (await (await page.request.get("/api/v1/admin/reports", { headers: staff })).json()).reports;
+  expect(later.filter((r: { handle: string }) => r.handle === `ghost${stamp}`)).toHaveLength(0);
+
   // Blocks and mutes are private, and the export holds them.
   expect((await api("block", { handle: other })).status()).toBe(200);
   expect((await api("mute", { handle: other })).status()).toBe(200);

@@ -67,7 +67,10 @@ pub trait ProfileStore {
         &'a self,
         handle: &'a str,
     ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>>;
-    /// Marks the profile as taken down (or restores it). Nothing if there is none.
+    /// Whether staff took down the profile with this handle. It outlives the account.
+    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>>;
+    /// Marks the profile as taken down (or restores it), and records or clears the handle's
+    /// takedown. Nothing if there is no profile.
     fn set_removed<'a>(
         &'a self,
         user: &'a str,
@@ -106,6 +109,10 @@ impl<T: ProfileStore> ProfileStore for Rc<T> {
         (**self).by_handle(handle)
     }
 
+    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
+        (**self).taken_down(handle)
+    }
+
     fn set_removed<'a>(
         &'a self,
         user: &'a str,
@@ -127,7 +134,10 @@ impl<T: ProfileStore> ProfileStore for Rc<T> {
 ///
 /// **Stability: Experimental** · **Contexts: build | native**
 #[derive(Debug, Default)]
-pub struct MemoryProfiles(RefCell<HashMap<String, Profile>>);
+pub struct MemoryProfiles(
+    RefCell<HashMap<String, Profile>>,
+    RefCell<std::collections::HashSet<String>>,
+);
 
 impl ProfileStore for MemoryProfiles {
     fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
@@ -140,9 +150,15 @@ impl ProfileStore for MemoryProfiles {
         profile: &'a Profile,
     ) -> LocalFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            self.0
-                .borrow_mut()
-                .insert(user.to_string(), profile.clone());
+            let mut all = self.0.borrow_mut();
+            let removed = all.get(user).is_some_and(|p| p.removed);
+            all.insert(
+                user.to_string(),
+                Profile {
+                    removed,
+                    ..profile.clone()
+                },
+            );
             Ok(())
         })
     }
@@ -168,6 +184,10 @@ impl ProfileStore for MemoryProfiles {
         })
     }
 
+    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
+        Box::pin(async move { Ok(self.1.borrow().contains(handle)) })
+    }
+
     fn set_removed<'a>(
         &'a self,
         user: &'a str,
@@ -176,6 +196,11 @@ impl ProfileStore for MemoryProfiles {
         Box::pin(async move {
             if let Some(profile) = self.0.borrow_mut().get_mut(user) {
                 profile.removed = removed;
+                if removed {
+                    self.1.borrow_mut().insert(profile.handle.clone());
+                } else {
+                    self.1.borrow_mut().remove(&profile.handle);
+                }
             }
             Ok(())
         })
@@ -321,6 +346,11 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         self.published.delete(&Self::data_key(handle)).await
     }
 
+    /// Whether a profile with this handle exists.
+    pub(super) async fn exists(&self, handle: &str) -> Result<bool, String> {
+        Ok(self.store.by_handle(handle).await?.is_some())
+    }
+
     /// Takes the profile with this handle down: marks it removed and deletes its files.
     /// Returns whether there was one. Safe to repeat.
     ///
@@ -365,17 +395,14 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
             .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
         let edit: Edit = serde_json::from_slice(request.body())
             .map_err(|_| Problem::new(StatusCode::BAD_REQUEST, "The request is not understood."))?;
-        if self
-            .store
-            .get(&me.user)
-            .await
-            .map_err(storage)?
-            .is_some_and(|p| p.removed)
-        {
-            return Err(Problem::new(
+        let taken = || {
+            Problem::new(
                 StatusCode::FORBIDDEN,
                 "This profile was taken down by a moderator.",
-            ));
+            )
+        };
+        if self.store.taken_down(&me.handle).await.map_err(storage)? {
+            return Err(taken());
         }
         let profile = Profile {
             handle: me.handle.clone(),
@@ -387,10 +414,20 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         // If publishing fails the row is saved and the member's next edit heals it.
         // shortcut: no bulk republish yet; add one when a template change must reach every page.
         self.publish(&profile).await.map_err(storage)?;
-        // An account deleted while this edit ran must not leave files nobody owns.
+        // An account deleted, or a profile taken down, while this edit ran must not leave
+        // files behind.
         if self.store.get(&me.user).await.map_err(storage)?.is_none() {
             self.unpublish(&profile.handle).await.map_err(storage)?;
             return Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."));
+        }
+        if self
+            .store
+            .taken_down(&profile.handle)
+            .await
+            .map_err(storage)?
+        {
+            self.unpublish(&profile.handle).await.map_err(storage)?;
+            return Err(taken());
         }
         Ok(json(
             StatusCode::OK,
@@ -431,8 +468,13 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> UserData for Rc<Profi
 
     fn export<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>> {
         Box::pin(async move {
-            let profile = self.store.get(user).await?;
-            serde_json::to_value(profile).map_err(|e| e.to_string())
+            let Some(profile) = self.store.get(user).await? else {
+                return Ok(serde_json::Value::Null);
+            };
+            let mut value = serde_json::to_value(&profile).map_err(|e| e.to_string())?;
+            // The public file leaves this out; the member is told.
+            value["taken_down"] = profile.removed.into();
+            Ok(value)
         })
     }
 
@@ -560,12 +602,44 @@ mod d1 {
             })
         }
 
+        fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
+            #[derive(Deserialize)]
+            struct Count {
+                n: u64,
+            }
+            Box::pin(async move {
+                let rows: Vec<Count> = self
+                    .0
+                    .prepare("SELECT COUNT(*) AS n FROM takedowns WHERE handle = ?1")
+                    .bind(&[handle.into()])
+                    .map_err(text)?
+                    .all()
+                    .await
+                    .and_then(|result| result.results())
+                    .map_err(text)?;
+                Ok(rows.first().is_some_and(|c| c.n > 0))
+            })
+        }
+
         fn set_removed<'a>(
             &'a self,
             user: &'a str,
             removed: bool,
         ) -> LocalFuture<'a, Result<(), String>> {
             Box::pin(async move {
+                // The takedown first: if the flag then fails, the handle is still barred.
+                let tombstone = if removed {
+                    "INSERT OR IGNORE INTO takedowns (handle) SELECT handle FROM profiles WHERE user_id = ?1"
+                } else {
+                    "DELETE FROM takedowns WHERE handle IN (SELECT handle FROM profiles WHERE user_id = ?1)"
+                };
+                self.0
+                    .prepare(tombstone)
+                    .bind(&[user.into()])
+                    .map_err(text)?
+                    .run()
+                    .await
+                    .map_err(text)?;
                 self.0
                     .prepare("UPDATE profiles SET removed = ?2 WHERE user_id = ?1")
                     .bind(&[user.into(), JsValue::from(f64::from(u8::from(removed)))])

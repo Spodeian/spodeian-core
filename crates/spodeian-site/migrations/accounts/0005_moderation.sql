@@ -2,6 +2,10 @@
 ALTER TABLE profiles ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX profiles_handle ON profiles (handle);
 
+-- Handles whose profile staff took down. Not tied to the account, so deleting the account
+-- and signing up again with the same handle does not undo it.
+CREATE TABLE takedowns (handle TEXT PRIMARY KEY);
+
 CREATE TABLE reports (
   id TEXT PRIMARY KEY,
   reporter TEXT NOT NULL,

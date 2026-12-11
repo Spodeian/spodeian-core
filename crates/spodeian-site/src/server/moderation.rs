@@ -43,6 +43,8 @@ pub const RESOLVE: &str = "moderation-resolve";
 const REASON_MAX: usize = 500;
 /// Open reports one queue answer holds.
 const QUEUE_PAGE: usize = 100;
+/// Open reports one member may have at a time.
+pub(crate) const REPORTS_OPEN_MAX: usize = 20;
 /// Most blocks (or mutes) one member keeps.
 const RELATIONS_MAX: usize = 1000;
 
@@ -111,8 +113,11 @@ impl Outcome {
 ///
 /// **Stability: Experimental** · **Contexts: build | worker | native**
 pub trait ModerationStore {
-    /// Files a report; `false` if this member already has one open on that profile.
+    /// Files a report; `false` if this member already has one open on that profile or has too
+    /// many open.
     fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, String>>;
+    /// Every report `user` filed, open or closed.
+    fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, String>>;
     /// Open reports, oldest first.
     fn open_reports(&self, limit: usize) -> LocalFuture<'_, Result<Vec<Report>, String>>;
     /// The open report with this id.
@@ -160,13 +165,26 @@ impl ModerationStore for MemoryModeration {
     fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, String>> {
         Box::pin(async move {
             let mut all = self.reports.borrow_mut();
-            let again = all.iter().any(|(r, state)| {
-                state.is_none() && r.reporter == report.reporter && r.handle == report.handle
-            });
-            if !again {
+            let mine =
+                |r: &&(Report, Option<Outcome>)| r.1.is_none() && r.0.reporter == report.reporter;
+            let refused = all.iter().filter(mine).count() >= REPORTS_OPEN_MAX
+                || all.iter().filter(mine).any(|r| r.0.handle == report.handle);
+            if !refused {
                 all.push((report.clone(), None));
             }
-            Ok(!again)
+            Ok(!refused)
+        })
+    }
+
+    fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, String>> {
+        Box::pin(async move {
+            Ok(self
+                .reports
+                .borrow()
+                .iter()
+                .filter(|(r, _)| r.reporter == user)
+                .map(|(r, _)| r.clone())
+                .collect())
         })
     }
 
@@ -266,6 +284,10 @@ impl ModerationStore for MemoryModeration {
     fn forget<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
         Box::pin(async move {
             self.relations.borrow_mut().retain(|r| r.0 != user);
+            // Closed reports are gone with the account; open ones stay for staff, unattached.
+            self.reports
+                .borrow_mut()
+                .retain(|(r, state)| !(state.is_some() && r.reporter == user));
             for (r, _) in self.reports.borrow_mut().iter_mut() {
                 if r.reporter == user {
                     r.reporter.clear();
@@ -356,7 +378,14 @@ where
             ));
         }
         // Reporting something that is not there is answered like reporting something that is,
-        // so reports do not reveal which handles exist.
+        // so reports do not reveal which handles exist; it is not kept, so made-up handles
+        // cannot fill the queue.
+        if !self.profiles.exists(&handle).await.map_err(storage)? {
+            return Ok(json(
+                StatusCode::OK,
+                &serde_json::json!({ "reported": true }),
+            ));
+        }
         let report = Report {
             id: Uuid::new_v4().simple().to_string(),
             reporter: who.user.clone(),
@@ -459,12 +488,18 @@ where
             .await
             .map_err(storage)?
             .ok_or_else(|| Problem::new(StatusCode::NOT_FOUND, "No such open report."))?;
+        let mut outcome = outcome;
         if outcome == Outcome::Removed {
             // Files first: if closing fails the report stays open and the retry is harmless.
-            self.profiles
+            // A profile that has gone since the report leaves nothing to remove.
+            let found = self
+                .profiles
                 .take_down(&report.handle)
                 .await
                 .map_err(storage)?;
+            if !found {
+                outcome = Outcome::Dismissed;
+            }
         }
         self.store
             .close(&report.handle, outcome)
@@ -517,6 +552,7 @@ where
             Ok(serde_json::json!({
                 "blocked": self.store.related(user, Relation::Block).await?,
                 "muted": self.store.related(user, Relation::Mute).await?,
+                "reports_filed": self.store.filed(user).await?,
             }))
         })
     }
@@ -534,7 +570,9 @@ mod d1 {
     use serde::Deserialize;
     use worker::{D1Database, wasm_bindgen::JsValue};
 
-    use super::{LocalFuture, ModerationStore, Outcome, RELATIONS_MAX, Relation, Report};
+    use super::{
+        LocalFuture, ModerationStore, Outcome, RELATIONS_MAX, REPORTS_OPEN_MAX, Relation, Report,
+    };
 
     /// Reports and relations in D1, with the tables of
     /// [`ACCOUNTS_SCHEMA`](super::super::ACCOUNTS_SCHEMA).
@@ -609,6 +647,15 @@ mod d1 {
     impl ModerationStore for D1Moderation {
         fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, String>> {
             Box::pin(async move {
+                let open: Vec<Count> = self
+                    .rows(
+                        "SELECT COUNT(*) AS n FROM reports WHERE reporter = ?1 AND state = 'open'",
+                        &[report.reporter.as_str().into()],
+                    )
+                    .await?;
+                if open.first().is_some_and(|c| c.n >= REPORTS_OPEN_MAX as u64) {
+                    return Ok(false);
+                }
                 let before: Vec<Count> = self
                     .rows(
                         "SELECT COUNT(*) AS n FROM reports WHERE reporter = ?1 AND handle = ?2 AND state = 'open'",
@@ -631,7 +678,24 @@ mod d1 {
                         ],
                     )
                     .await;
-                Ok(inserted.is_ok())
+                match inserted {
+                    Ok(()) => Ok(true),
+                    // A second request won the race; the one report stands.
+                    Err(error) if error.contains("UNIQUE") => Ok(false),
+                    Err(error) => Err(error),
+                }
+            })
+        }
+
+        fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, String>> {
+            Box::pin(async move {
+                let rows: Vec<Row> = self
+                    .rows(
+                        "SELECT id, reporter, handle, reason, at FROM reports WHERE reporter = ?1 ORDER BY at, id",
+                        &[user.into()],
+                    )
+                    .await?;
+                Ok(rows.into_iter().map(Report::from).collect())
             })
         }
 
@@ -743,10 +807,10 @@ mod d1 {
             Box::pin(async move {
                 self.run("DELETE FROM relations WHERE user_id = ?1", &[user.into()])
                     .await?;
-                // Open reports keep their text for staff; the reporter's id goes. Open ones
-                // that would then collide on the unique index are closed as dismissed.
+                // Closed reports go with the account. Open ones keep their text for staff and
+                // lose the reporter's id (the unique index ignores an empty reporter).
                 self.run(
-                    "UPDATE reports SET state = 'dismissed' WHERE reporter = ?1 AND state = 'open' AND EXISTS (SELECT 1 FROM reports o WHERE o.reporter = '' AND o.handle = reports.handle AND o.state = 'open')",
+                    "DELETE FROM reports WHERE reporter = ?1 AND state <> 'open'",
                     &[user.into()],
                 )
                 .await?;
@@ -919,6 +983,12 @@ mod tests {
         assert_eq!(report("alice", "BAD HANDLE", "x"), 400);
         assert_eq!(report("alice", "mallory", &"a".repeat(501)), 400);
         assert_eq!(report("alice", "mallory", "bad\u{7}"), 400);
+        post(
+            &s,
+            "/profile",
+            "mallory",
+            serde_json::json!({ "bio": "hi" }),
+        );
         assert_eq!(report("alice", "mallory", "spam <b>"), 200);
         assert_eq!(
             report("alice", "mallory", "again"),
@@ -938,7 +1008,11 @@ mod tests {
             "staff only"
         );
         let open = queue(&s);
-        assert_eq!(open.len(), 3);
+        assert_eq!(
+            open.len(),
+            2,
+            "a report on a handle with no profile is not kept"
+        );
         assert!(open.iter().all(|r| r.get("reporter").is_none()), "{open:?}");
         assert_eq!(
             open[0]["reason"], "spam <b>",
@@ -1083,10 +1157,28 @@ mod tests {
         ask("/mute", "alice", "carol");
         post(
             &s,
-            "/report",
-            "alice",
-            serde_json::json!({ "handle": "mallory", "reason": "spam" }),
+            "/profile",
+            "mallory",
+            serde_json::json!({ "bio": "hi" }),
         );
+        let file = |reason: &str| {
+            post(
+                &s,
+                "/report",
+                "alice",
+                serde_json::json!({ "handle": "mallory", "reason": reason }),
+            )
+        };
+        file("spam");
+        let exported = block(s.moderation.export("id-alice")).expect("export");
+        assert_eq!(
+            exported["reports_filed"][0]["reason"], "spam",
+            "the member sees what they wrote"
+        );
+        let first = queue(&s)[0]["id"].as_str().expect("id").to_string();
+        let body = serde_json::json!({ "id": first, "action": "dismiss" }).to_string();
+        send(&s, "POST", "/resolve", "", true, &body);
+        file("again");
         assert_eq!(
             block(s.moderation.export("id-alice")).expect("export")["muted"],
             serde_json::json!(["carol"])
@@ -1103,10 +1195,70 @@ mod tests {
             "others keep theirs"
         );
         let open = block(s.moderation.store.open_reports(10)).expect("open");
-        assert_eq!(open.len(), 1, "the report stays for staff");
+        assert_eq!(
+            open.len(),
+            1,
+            "the open report stays for staff; the closed one is gone"
+        );
         assert_eq!(
             open[0].reporter, "",
             "but is no longer tied to the deleted account"
         );
+    }
+
+    #[test]
+    fn a_takedown_survives_deleting_the_account_and_signing_up_again() {
+        let s = setup();
+        post(
+            &s,
+            "/profile",
+            "mallory",
+            serde_json::json!({ "bio": "buy now" }),
+        );
+        post(
+            &s,
+            "/report",
+            "alice",
+            serde_json::json!({ "handle": "mallory", "reason": "spam" }),
+        );
+        let id = queue(&s)[0]["id"].as_str().expect("id").to_string();
+        let body = serde_json::json!({ "id": id, "action": "remove" }).to_string();
+        assert_eq!(send(&s, "POST", "/resolve", "", true, &body).0, 200);
+        // The member deletes their account, then registers the same handle again.
+        block(s.profiles.erase("id-mallory")).expect("erase");
+        let again = |who: &str| post(&s, "/profile", who, serde_json::json!({ "bio": "back" }));
+        assert_eq!(again("mallory"), 403, "the handle stays barred");
+        assert_eq!(page_status(&s, "mallory"), 404);
+        assert_eq!(again("someone-else"), 200);
+        // A report on a profile that has gone since is closed as dismissed, not removed.
+        post(
+            &s,
+            "/report",
+            "alice",
+            serde_json::json!({ "handle": "someone-else", "reason": "x" }),
+        );
+        block(s.profiles.erase("id-someone-else")).expect("erase");
+        let id = queue(&s)[0]["id"].as_str().expect("id").to_string();
+        let body = serde_json::json!({ "id": id, "action": "remove" }).to_string();
+        assert_eq!(
+            send(&s, "POST", "/resolve", "", true, &body).1["outcome"],
+            "dismissed"
+        );
+    }
+
+    #[test]
+    fn reports_per_member_are_capped() {
+        let s = setup();
+        for n in 0..REPORTS_OPEN_MAX + 3 {
+            let handle = format!("target{n:02}");
+            post(&s, "/profile", &handle, serde_json::json!({ "bio": "x" }));
+            post(
+                &s,
+                "/report",
+                "alice",
+                serde_json::json!({ "handle": handle, "reason": "x" }),
+            );
+        }
+        assert_eq!(queue(&s).len(), REPORTS_OPEN_MAX);
     }
 }
