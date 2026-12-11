@@ -1,0 +1,14 @@
+# Local only: this Worker is never deployed, so the database id is a placeholder.
+name = "spodeian-fixture-passkeys"
+main = "build/index.js"
+compatibility_date = "2026-11-23"
+
+[vars]
+API_MODE = "preview"
+ORIGIN = "http://localhost:8788"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "passkeys"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../../crates/spodeian-site/migrations/accounts"

@@ -14,6 +14,8 @@ members = [
     "crates/spodeian-provenance",
     "crates/spodeian-audit",
 ]
+# Vendored and fixture crates are their own thing.
+exclude = ["fixtures", "vendor"]
 
 [workspace.package]
 # Release version of the workspace as a whole: each release is tagged `v<version>`. Every
@@ -143,3 +145,7 @@ strip = true
 [profile.dev]
 opt-level = 0
 debug = true
+
+# The Worker panics without it; see vendor/webauthn-rs-core/PATCH.md.
+[patch.crates-io]
+webauthn-rs-core = { path = "vendor/webauthn-rs-core" }

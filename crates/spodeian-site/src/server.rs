@@ -9,6 +9,8 @@
 //! **Contexts: build | worker | native**
 
 mod abuse;
+#[cfg(feature = "accounts")]
+mod accounts;
 mod enquiry;
 
 use std::{future::Future, pin::Pin};
@@ -517,6 +519,13 @@ pub use abuse::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use abuse::{CloudflareRateLimit, CloudflareTurnstile, KvReplays};
+#[cfg(all(feature = "accounts", target_arch = "wasm32"))]
+pub use accounts::D1Accounts;
+#[cfg(feature = "accounts")]
+pub use accounts::{
+    ACCOUNTS_SCHEMA, AccountStore, MemoryAccounts, Passkeys, REGISTER_FINISH, REGISTER_START,
+    SIGN_IN_FINISH, SIGN_IN_START, User,
+};
 pub use enquiry::{
     ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, OUTBOX_ROUTE, Outbox,
     PreviewMailer, enquiry, outbox,

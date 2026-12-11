@@ -16,3 +16,6 @@ for site in site-*; do
     npx --no-install playwright test
   )
 done
+
+echo "== worker-passkeys"
+(cd worker-passkeys/e2e && npx --no-install playwright test)
