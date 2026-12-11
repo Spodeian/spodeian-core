@@ -3,7 +3,8 @@
 //!
 //! **Stability: Experimental** · **Contexts: browser | native**
 
-use egui::{Color32, Context, RichText, Theme, Ui};
+use egui::containers::menu::{MenuButton, MenuConfig};
+use egui::{Color32, Context, PopupCloseBehavior, RichText, Theme, Ui};
 use spodeian_persist::StorageDiagnostics;
 use spodeian_site::manifest::{Nav, NoticeKind, SiteManifest};
 use spodeian_site::prefs::{
@@ -42,41 +43,82 @@ fn palette_for(site: &SiteManifest, mode: ThemeMode) -> ThemePalette {
     }
 }
 
-/// Applies theme, brand accent, motion, dyslexia spacing and text size. Call every frame.
+/// What [`apply_prefs`] last did, so it only touches what the visitor changed.
+#[derive(Clone, Copy)]
+struct Applied {
+    mode: Option<ThemeMode>,
+    /// The app's animation time, kept while motion is reduced.
+    animation_time: Option<f32>,
+    dyslexia: bool,
+    font_scale: f32,
+}
+
+/// Applies theme, brand accent, motion, dyslexia spacing and text size. Call every frame:
+/// it acts only on a change, so the app's own style and the user's zoom survive.
 pub fn apply_prefs(ctx: &Context, site: &SiteManifest, prefs: &Preferences) {
+    let id = egui::Id::unique("sk-applied");
+    let mut applied = ctx.data(|d| d.get_temp(id)).unwrap_or(Applied {
+        mode: None,
+        animation_time: None,
+        dyslexia: false,
+        font_scale: 1.0,
+    });
     let system = system_preferences(ctx);
     let mode = prefs.theme_for(system, site.default_theme);
-    ctx.set_theme(if mode.is_dark() {
-        Theme::Dark
-    } else {
-        Theme::Light
-    });
-    crate::apply_palette(ctx, mode, &palette_for(site, mode));
-
     let reduced = prefs.motion_for(system) == MotionPreference::Reduced;
-    let default = egui::Style::default();
+    let scale = prefs.font_scale.value();
+    let mut changed = false;
+
+    if applied.mode != Some(mode) {
+        ctx.set_theme(if mode.is_dark() {
+            Theme::Dark
+        } else {
+            Theme::Light
+        });
+        crate::apply_palette(ctx, mode, &palette_for(site, mode));
+        applied.mode = Some(mode);
+        changed = true;
+    }
+    if reduced != applied.animation_time.is_some() {
+        let restore = applied.animation_time;
+        applied.animation_time = reduced.then(|| ctx.global_style().animation_time);
+        ctx.all_styles_mut(|style| {
+            style.animation_time = if reduced {
+                0.0
+            } else {
+                restore.unwrap_or(style.animation_time)
+            };
+        });
+        changed = true;
+    }
     // shortcut: egui has no global letter spacing, so dyslexia mode only opens up the
     // layout until the Atkinson Hyperlegible font is embedded (P7 `dyslexia-font`).
     // shortcut: `colorblind` is not applied; egui has no colour filter.
-    let wider = if prefs.dyslexia { 1.5 } else { 1.0 };
-    ctx.all_styles_mut(|style| {
-        style.animation_time = if reduced { 0.0 } else { default.animation_time };
-        style.spacing.item_spacing = default.spacing.item_spacing * wider;
-    });
-
-    // Only on change, so the user's own Ctrl +/- zoom is not undone each frame.
-    let id = egui::Id::unique("sk-font-scale");
-    let scale = prefs.font_scale.value();
-    if ctx.data(|d| d.get_temp::<f32>(id)).unwrap_or(1.0) != scale {
+    if prefs.dyslexia != applied.dyslexia {
+        let factor = if prefs.dyslexia { 1.5 } else { 1.0 / 1.5 };
+        ctx.all_styles_mut(|style| style.spacing.item_spacing *= factor);
+        applied.dyslexia = prefs.dyslexia;
+        changed = true;
+    }
+    if scale != applied.font_scale {
         ctx.set_zoom_factor(scale);
-        ctx.data_mut(|d| d.insert_temp(id, scale));
+        applied.font_scale = scale;
+        changed = true;
+    }
+
+    if changed {
+        // The frame's root `Ui` already copied the old style, so another frame is needed.
+        ctx.data_mut(|d| d.insert_temp(id, applied));
+        ctx.request_repaint();
     }
 }
 
 /// The "Display" menu. Returns `true` when a choice changed, so the app can save it.
 pub fn prefs_menu(ui: &mut Ui, prefs: &mut Preferences) -> bool {
     let before = *prefs;
-    ui.menu_button("Display", |ui| {
+    // Stays open while choosing: the default closes on any click inside.
+    let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    MenuButton::new("Display").config(config).ui(ui, |ui| {
         ui.label("Theme");
         for (label, theme) in [
             ("Match system", None),
@@ -98,14 +140,22 @@ pub fn prefs_menu(ui: &mut Ui, prefs: &mut Preferences) -> bool {
         }
         ui.separator();
         ui.checkbox(&mut prefs.dyslexia, "Dyslexia-friendly spacing");
-        let mut scale = prefs.font_scale.value();
+        // Applied on release: zooming mid-drag would move the slider under the pointer.
+        let dragging = egui::Id::unique("sk-text-size");
+        let mut scale = ui
+            .data(|d| d.get_temp(dragging))
+            .unwrap_or(prefs.font_scale.value());
         let slider = egui::Slider::new(&mut scale, FontScale::MIN..=FontScale::MAX)
             .step_by(0.25)
             .text("Text size");
-        // Applying mid-drag would move the slider under the pointer.
-        let response = ui.add(slider.update_while_editing(false));
-        if response.changed() {
-            prefs.font_scale = FontScale::new(scale);
+        let response = ui.add(slider);
+        if response.dragged() {
+            ui.data_mut(|d| d.insert_temp(dragging, scale));
+        } else {
+            ui.data_mut(|d| d.remove_temp::<f32>(dragging));
+            if response.drag_stopped() || response.changed() {
+                prefs.font_scale = FontScale::new(scale);
+            }
         }
         if ui.button("Reset display settings").clicked() {
             *prefs = Preferences::default();
@@ -114,13 +164,21 @@ pub fn prefs_menu(ui: &mut Ui, prefs: &mut Preferences) -> bool {
     *prefs != before
 }
 
+fn href(site: &SiteManifest, path: &str) -> String {
+    if cfg!(target_arch = "wasm32") || !path.starts_with('/') {
+        path.to_owned()
+    } else {
+        format!("{}{path}", site.base_url)
+    }
+}
+
 /// Brand name, primary pages, the display menu and the About button. Returns `true` when
 /// a display preference changed.
 pub fn site_top_bar(ui: &mut Ui, site: &SiteManifest, state: &mut SiteUiState) -> bool {
     ui.horizontal_wrapped(|ui| {
         ui.heading(site.brand.name);
         for page in site.pages.iter().filter(|p| p.nav == Nav::Primary) {
-            ui.hyperlink_to(page.nav_label, page.path);
+            ui.hyperlink_to(page.nav_label, href(site, page.path));
         }
         let changed = prefs_menu(ui, &mut state.prefs);
         if ui.button("About").clicked() {
@@ -145,11 +203,11 @@ pub fn about_window(ctx: &Context, site: &SiteManifest, open: &mut bool) {
                 ui.separator();
                 ui.strong(group.title);
                 for link in group.links {
-                    ui.hyperlink_to(link.label, link.href);
+                    ui.hyperlink_to(link.label, href(site, link.href));
                 }
             }
             for page in site.pages.iter().filter(|p| p.nav == Nav::FooterOnly) {
-                ui.hyperlink_to(page.nav_label, page.path);
+                ui.hyperlink_to(page.nav_label, href(site, page.path));
             }
             for notice in site.notices {
                 ui.separator();
@@ -256,6 +314,26 @@ mod tests {
             style.spacing.item_spacing,
             egui::Style::default().spacing.item_spacing
         );
+    }
+
+    #[test]
+    fn the_apps_own_style_survives() {
+        let ctx = Context::default();
+        ctx.all_styles_mut(|style| {
+            style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+            style.animation_time = 0.5;
+        });
+        let calm = Preferences {
+            motion: Some(MotionPreference::Reduced),
+            dyslexia: true,
+            ..Preferences::default()
+        };
+        for prefs in [Preferences::default(), calm, calm, Preferences::default()] {
+            apply_prefs(&ctx, &SITE, &prefs);
+        }
+        let style = ctx.global_style();
+        assert_eq!(style.animation_time, 0.5);
+        assert!((style.spacing.item_spacing.y - 10.0).abs() < 0.01);
     }
 
     #[test]
