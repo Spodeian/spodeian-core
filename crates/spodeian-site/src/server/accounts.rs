@@ -250,7 +250,8 @@ impl<S: AccountStore + 'static> Passkeys<S> {
     /// For pages served from `origin`, such as `https://example.com`. Passkeys are bound
     /// to its host name, so changing domains strands them. `turnstile` guards the two
     /// routes anyone can use to create accounts or send mail; pick the live or preview one
-    /// with [`ByMode`](super::ByMode).
+    /// with [`ByMode`](super::ByMode). With `None` (not configured) those two refuse and
+    /// existing members still sign in with their passkeys.
     ///
     /// # Errors
     /// When `origin` is not a URL with a domain name.
@@ -258,9 +259,9 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         origin: &str,
         site_name: &str,
         store: S,
-        turnstile: T,
+        turnstile: Option<T>,
     ) -> Result<Self, String> {
-        let turnstile = Rc::new(turnstile);
+        let turnstile = turnstile.map(Rc::new);
         let url = Url::parse(origin).map_err(|e| e.to_string())?;
         let domain = url.domain().ok_or("The origin needs a domain name.")?;
         let webauthn = WebauthnBuilder::new(domain, &url)
@@ -275,7 +276,12 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             mail: None,
             human: Box::new(move |token, ip| {
                 let turnstile = turnstile.clone();
-                Box::pin(async move { turnstile.verify(&token, ip.as_deref()).await })
+                Box::pin(async move {
+                    match turnstile {
+                        Some(turnstile) => turnstile.verify(&token, ip.as_deref()).await,
+                        None => Err("Turnstile is not configured".to_string()),
+                    }
+                })
             }),
         })
     }
@@ -337,12 +343,12 @@ impl<S: AccountStore + 'static> Passkeys<S> {
 
     async fn register_start(&self, request: Request) -> Result<Response, Problem> {
         let handle = handle(&request)?;
-        // Before the lookup, so names can't be listed by script.
-        self.human(&request).await?;
         // Handles are public (profile pages), so saying one is taken reveals nothing.
         if self.store.user(&handle).await.map_err(storage)?.is_some() {
             return Err(taken());
         }
+        // After the checks above: a token works once, so a taken name must not use it up.
+        self.human(&request).await?;
         let id = Uuid::new_v4();
         let (options, state) = self
             .webauthn
@@ -1462,7 +1468,7 @@ mod tests {
             "https://example.com",
             "Test",
             MemoryAccounts::default(),
-            Token,
+            Some(Token),
         )
         .expect("builds")
     }
@@ -1755,6 +1761,22 @@ mod tests {
         // Refusals don't use up the address's mail for this minute.
         ask(&passkeys, "ann@example.com", None, "");
         assert_eq!(inbox.0.borrow().len(), 1);
+    }
+
+    #[test]
+    fn without_turnstile_only_the_guarded_routes_refuse() {
+        let passkeys = Passkeys::new(
+            "https://example.com",
+            "Test",
+            MemoryAccounts::default(),
+            None::<Token>,
+        )
+        .expect("builds");
+        let ask = serde_json::json!({ "handle": "ann", "cf-turnstile-response": "ok" });
+        assert_eq!(status(block(passkeys.register_start(post(ask)))), 503);
+        // Signing in is untouched: an unknown name is the usual refusal, not "unavailable".
+        let sign_in = post(serde_json::json!({ "handle": "ann" }));
+        assert_eq!(status(block(passkeys.sign_in_start(sign_in))), 401);
     }
 
     #[test]

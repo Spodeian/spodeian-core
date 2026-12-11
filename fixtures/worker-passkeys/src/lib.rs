@@ -78,7 +78,7 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
     }
     let origin = env.var("ORIGIN")?.to_string();
     let accounts = D1Accounts(env.d1("DB")?);
-    let passkeys = Passkeys::new(&origin, "Passkeys", accounts, TestTurnstile)
+    let passkeys = Passkeys::new(&origin, "Passkeys", accounts, Some(TestTurnstile))
         .map_err(worker::Error::RustError)?
         .email_links(
             "hello@passkeys.test",
