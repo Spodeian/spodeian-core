@@ -163,6 +163,33 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
   expect(seen).toEqual([]);
 });
 
+test("a page and an embedded surface exchange messages", async ({ page }) => {
+  test.skip(!has("surface"), "no embedded surface");
+  const seen = errors(page);
+  await page.goto("/classes");
+  await page.getByRole("button", { name: "Turn the pot" }).waitFor({ state: "attached", timeout: 30_000 });
+  // The test stands in for the page's side of the bridge.
+  const answer = await page.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        const host = document.querySelector('[data-spodeian-surface="viewer"]')!;
+        host.addEventListener("sk-message", (e) => {
+          // The garbage sent below reaches this listener too.
+          const message = (e as CustomEvent<string>).detail.startsWith("{")
+            ? JSON.parse((e as CustomEvent<string>).detail)
+            : {};
+          if (message.Renamed) resolve(message.Renamed);
+        });
+        host.dispatchEvent(new CustomEvent("sk-message", { detail: "not a message" }));
+        host.dispatchEvent(new CustomEvent("sk-message", { detail: '{"Rename":"Teapot"}' }));
+      }),
+  );
+  expect(answer).toBe("Teapot");
+  // The surface redraws for a message without any input.
+  await expect(page.getByText("Named: Teapot")).toBeAttached();
+  expect(seen).toEqual([]);
+});
+
 test("an unknown path says there is nothing there", async ({ page, request }) => {
   // A client-side app is served its shell for any path; the app itself says not found.
   if (has("spa")) {

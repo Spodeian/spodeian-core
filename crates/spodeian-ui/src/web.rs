@@ -70,6 +70,7 @@ pub async fn run_surface(
         .ok_or("no canvas")?
         .dyn_into::<web_sys::HtmlCanvasElement>()?;
     let host = canvas.parent_element().ok_or("the canvas has no parent")?;
+    let events = host.clone();
     eframe::WebRunner::new()
         .start(
             canvas,
@@ -92,6 +93,16 @@ pub async fn run_surface(
                         listener.as_ref().unchecked_ref(),
                     )
                     .map_err(|e| format!("{e:?}"))?;
+                // A message from the page needs a frame too.
+                let ctx = cc.egui_ctx.clone();
+                let message = Closure::<dyn FnMut()>::new(move || ctx.request_repaint());
+                events
+                    .add_event_listener_with_callback(
+                        spodeian_site::web::bridge::EVENT,
+                        message.as_ref().unchecked_ref(),
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                message.forget();
                 // Lives as long as the page.
                 listener.forget();
                 let mut prefs = spodeian_site::prefs::Preferences::default();

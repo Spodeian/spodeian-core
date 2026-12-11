@@ -955,6 +955,7 @@ name = "egui-viewer"
 version = "0.1.0"
 dependencies = [
  "shared",
+ "spodeian-site",
  "spodeian-ui",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3295,6 +3296,7 @@ dependencies = [
 name = "shared"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "spodeian-site",
 ]
 

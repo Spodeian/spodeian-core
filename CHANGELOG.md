@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ### Added
 
 - `Blocks`: the content blocks drawn as a page body, for projects that write no views.
+- `spodeian_site::web::bridge`: typed messages between a page and a surface.
 - Embedded egui surfaces: the `EguiSurface` component and `spodeian_ui::web::run_surface`
   (feature `surface`). Tab and Escape leave a surface, and skip links pass it.
 - `spodeian-site` feature `accounts`: passkey register and sign-in (`server::Passkeys`,
