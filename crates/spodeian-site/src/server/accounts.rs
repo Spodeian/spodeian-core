@@ -80,6 +80,7 @@ pub const ACCOUNTS_SCHEMA: &str = concat!(
     include_str!("../../migrations/accounts/0001_accounts.sql"),
     include_str!("../../migrations/accounts/0002_sessions.sql"),
     include_str!("../../migrations/accounts/0003_email.sql"),
+    include_str!("../../migrations/accounts/0004_profiles.sql"),
 );
 
 /// Seconds a browser has to answer a challenge.

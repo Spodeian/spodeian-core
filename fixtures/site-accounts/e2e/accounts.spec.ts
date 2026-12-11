@@ -160,3 +160,42 @@ test("an ordinary page anchor is not a sign-in link", async ({ page }) => {
   await page.goto("/sign-in#" + "a".repeat(43));
   await expect(page.getByRole("button", { name: "Finish signing in" })).toBeVisible();
 });
+
+test("a profile edit publishes a page and data, and deleting the account unpublishes them", async ({ page }) => {
+  await virtualPasskey(page);
+  const name = `p${Date.now()}`;
+  await page.goto("/sign-in");
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Create an account with a passkey" }).click();
+  const toggle = page.getByRole("button", { name: `Account: ${name}` });
+  await expect(toggle).toBeVisible();
+
+  const bio = `Hello <script>alert(1)</script> & "friends"`;
+  const edited = await page.evaluate(async (bio) => {
+    const response = await fetch("/api/v1/me/profile", { method: "POST", body: JSON.stringify({ bio }) });
+    return { status: response.status, body: await response.json() };
+  }, bio);
+  expect(edited.status).toBe(200);
+  expect(edited.body.published).toEqual([`/u/${name}`, `/data/u/${name}.json`]);
+
+  // Anyone, signed in or not, reads the published files, and the page is escaped text.
+  const anonymous = await page.context().browser()!.newContext({ baseURL: page.url() });
+  const html = await (await anonymous.request.get(`/u/${name}`)).text();
+  expect(html).toContain(`<title>${name} · Club</title>`);
+  expect(html).not.toContain("<script>alert");
+  expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  const data = await (await anonymous.request.get(`/data/u/${name}.json`)).json();
+  expect(data).toMatchObject({ handle: name, bio });
+  expect((await anonymous.request.get(`/u/${name}x`)).status()).toBe(404);
+
+  // The export holds the profile; deleting the account takes both files away.
+  const exported = await (await page.request.get("/api/v1/me/export")).json();
+  expect(exported.profile.bio).toBe(bio);
+  await toggle.click();
+  await page.getByLabel("Type your account name to delete it").fill(name);
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page.locator("[data-sk-note]")).toHaveText("Your account is deleted.");
+  expect((await anonymous.request.get(`/u/${name}`)).status()).toBe(404);
+  expect((await anonymous.request.get(`/data/u/${name}.json`)).status()).toBe(404);
+  await anonymous.close();
+});

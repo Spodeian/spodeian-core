@@ -2,8 +2,11 @@
 #![cfg(target_arch = "wasm32")]
 
 use shared::SITE;
+use std::rc::Rc;
+
 use spodeian_site::server::{
-    D1Accounts, KvOutbox, Outbox, Passkeys, PreviewMailer, Router, Turnstile, mode, serve,
+    D1Accounts, D1Profiles, KvOutbox, Outbox, Passkeys, PreviewMailer, Profiles, R2Published,
+    Router, Turnstile, mode, serve,
 };
 use worker::{Context, Env, HttpRequest, HttpResponse, event};
 
@@ -28,6 +31,14 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
         return worker::Response::ok(text)?.try_into();
     }
     let origin = env.var("ORIGIN")?.to_string();
+    let files = Rc::new(R2Published(env.bucket("PUBLISHED")?));
+    let profiles = Profiles::new(
+        D1Profiles(env.d1("DB")?),
+        files.clone(),
+        &origin,
+        "Club",
+        include_str!("../profile.html"),
+    );
     let passkeys = Passkeys::new(
         &origin,
         "Club",
@@ -40,6 +51,10 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
         "/sign-in",
         PreviewMailer(KvOutbox(env.kv("OUTBOX")?)),
     );
-    let router = passkeys.mount(Router::new(&SITE, mode(&env)));
+    let router = Router::new(&SITE, mode(&env))
+        .serve("/u/", files.clone())
+        .serve("/data/", files);
+    let (router, profiles) = profiles.mount(router);
+    let router = passkeys.holds(profiles).mount(router);
     serve(&router, request).await
 }
