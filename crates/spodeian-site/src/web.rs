@@ -208,6 +208,7 @@ pub mod accounts {
 /// loads late and misses what was sent before, so have it announce itself.
 ///
 /// **Stability: Experimental** · **Contexts: browser**
+#[cfg(target_arch = "wasm32")]
 pub mod bridge {
     use serde::{Serialize, de::DeserializeOwned};
     use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
