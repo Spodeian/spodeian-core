@@ -42,16 +42,18 @@ test("register, sign in, and refuse replays", async ({ page }) => {
         })) as PublicKeyCredential
       ).toJSON();
 
+    const human = { "cf-turnstile-response": "ok" };
     // Someone else asking for the same name before either finishes.
-    const rivalStart = await post("register/start", { handle });
-    const start = await post("register/start", { handle });
+    const rivalStart = await post("register/start", { handle, ...human });
+    const start = await post("register/start", { handle, ...human });
     const made = {
       ceremony: start.body.ceremony,
       credential: await create(start.body.options),
     };
     const registered = await post("register/finish", made);
     const replayedRegistration = await post("register/finish", made);
-    const taken = await post("register/start", { handle });
+    const taken = await post("register/start", { handle, ...human });
+    const robot = (await post("register/start", { handle: `${handle}x` })).status;
     const rival = await post("register/finish", {
       ceremony: rivalStart.body.ceremony,
       credential: await create(rivalStart.body.options),
@@ -80,6 +82,7 @@ test("register, sign in, and refuse replays", async ({ page }) => {
       replayedRegistration: replayedRegistration.status,
       taken: taken.status,
       rival: rival.status,
+      robot,
       signedIn,
       replayed: replayed.status,
       secondSignIn: secondSignIn.status,
@@ -90,6 +93,7 @@ test("register, sign in, and refuse replays", async ({ page }) => {
   expect(result.replayedRegistration).toBe(400);
   expect(result.taken).toBe(409);
   expect(result.rival).toBe(409);
+  expect(result.robot).toBe(403);
   expect(result.signedIn.status, JSON.stringify(result.signedIn.body)).toBe(200);
   expect(result.signedIn.body.user).toBe(result.registered.body.user);
   expect(result.replayed).toBe(401);
@@ -114,7 +118,10 @@ test("the session cookie signs in until sign-out clears the account's data", asy
       (await fetch(url, { method: "POST", body: JSON.stringify(body) })).json();
 
     const before = await me();
-    const start = await post("/api/v1/passkey/register/start", { handle });
+    const start = await post("/api/v1/passkey/register/start", {
+      handle,
+      "cf-turnstile-response": "ok",
+    });
     const made = (await navigator.credentials.create({
       publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(start.options.publicKey),
     })) as PublicKeyCredential;
@@ -171,16 +178,17 @@ test("an emailed link makes an account and works once", async ({ page }) => {
     const token = async () => (await (await fetch("/last-mail")).text()).split("#")[1].split(/\s/)[0];
     const email = `${name}@passkeys.test`;
 
-    const asked = await post("/api/v1/email/start", { email, handle: name });
+    const human = { "cf-turnstile-response": "ok" };
+    const asked = await post("/api/v1/email/start", { email, handle: name, ...human });
     const first = await token();
     // A second request within a minute sends nothing new.
-    const again = await post("/api/v1/email/start", { email });
+    const again = await post("/api/v1/email/start", { email, ...human });
     const throttled = (await token()) === first;
     const opened = await post("/api/v1/email/finish", { token: first });
     const me = (await (await fetch("/api/v1/me")).json()).handle;
     const reused = await post("/api/v1/email/finish", { token: first });
     // An account without a passkey still holds its name.
-    const taken = await post("/api/v1/passkey/register/start", { handle: name });
+    const taken = await post("/api/v1/passkey/register/start", { handle: name, ...human });
     const noPasskey = await post("/api/v1/passkey/sign-in/start", { handle: name });
     return { asked, again, throttled, opened, me, reused, taken, noPasskey };
   }, `m${Date.now()}`);

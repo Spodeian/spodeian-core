@@ -5,7 +5,7 @@ use spodeian_site::manifest::{ApiRoute, Auth, Limit, Method, SiteManifest, Trust
 use spodeian_site::server::{
     D1Accounts, END_SESSION, KvOutbox, LINK_FINISH, LINK_START, ME, Outbox, Passkeys,
     PreviewMailer, REGISTER_FINISH, REGISTER_START, Router, SESSIONS, SIGN_IN_FINISH,
-    SIGN_IN_START, SIGN_OUT, mode, serve,
+    SIGN_IN_START, SIGN_OUT, Turnstile, mode, serve,
 };
 use worker::{Context, Env, HttpRequest, HttpResponse, event};
 
@@ -50,6 +50,15 @@ static SITE: SiteManifest = SiteManifest {
     ..SiteManifest::DEFAULTS
 };
 
+/// Passes the token `ok`, so the test needs no network.
+struct TestTurnstile;
+
+impl Turnstile for TestTurnstile {
+    async fn verify(&self, token: &str, _ip: Option<&str>) -> Result<bool, String> {
+        Ok(token == "ok")
+    }
+}
+
 #[event(fetch, respond_with_errors)]
 async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<HttpResponse> {
     // The browser needs a page on this origin to run the ceremonies from.
@@ -68,7 +77,8 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
         return Ok(worker::Response::ok(text)?.try_into()?);
     }
     let origin = env.var("ORIGIN")?.to_string();
-    let passkeys = Passkeys::new(&origin, "Passkeys", D1Accounts(env.d1("DB")?))
+    let accounts = D1Accounts(env.d1("DB")?);
+    let passkeys = Passkeys::new(&origin, "Passkeys", accounts, Some(TestTurnstile))
         .map_err(worker::Error::RustError)?
         .email_links(
             "hello@passkeys.test",
