@@ -36,6 +36,8 @@ test("register, sign in, and refuse replays", async ({ page }) => {
         })) as PublicKeyCredential
       ).toJSON();
 
+    // Someone else asking for the same name before either finishes.
+    const rivalStart = await post("register/start", { handle });
     const start = await post("register/start", { handle });
     const made = {
       ceremony: start.body.ceremony,
@@ -44,6 +46,10 @@ test("register, sign in, and refuse replays", async ({ page }) => {
     const registered = await post("register/finish", made);
     const replayedRegistration = await post("register/finish", made);
     const taken = await post("register/start", { handle });
+    const rival = await post("register/finish", {
+      ceremony: rivalStart.body.ceremony,
+      credential: await create(rivalStart.body.options),
+    });
 
     const asked = await post("sign-in/start", { handle });
     const assertion = await get(asked.body.options);
@@ -67,6 +73,7 @@ test("register, sign in, and refuse replays", async ({ page }) => {
       registered,
       replayedRegistration: replayedRegistration.status,
       taken: taken.status,
+      rival: rival.status,
       signedIn,
       replayed: replayed.status,
       secondSignIn: secondSignIn.status,
@@ -76,6 +83,7 @@ test("register, sign in, and refuse replays", async ({ page }) => {
   expect(result.registered.status, JSON.stringify(result.registered.body)).toBe(201);
   expect(result.replayedRegistration).toBe(400);
   expect(result.taken).toBe(409);
+  expect(result.rival).toBe(409);
   expect(result.signedIn.status, JSON.stringify(result.signedIn.body)).toBe(200);
   expect(result.signedIn.body.user).toBe(result.registered.body.user);
   expect(result.replayed).toBe(401);

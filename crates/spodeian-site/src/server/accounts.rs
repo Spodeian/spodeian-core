@@ -261,7 +261,17 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             .map_err(storage)?
             .filter(|user| user.id == user_id)
             .ok_or_else(failed)?;
-        for mut passkey in passkeys(&user)? {
+        for json in &user.passkeys {
+            let mut passkey: Passkey =
+                serde_json::from_str(json).map_err(|_| storage(String::new()))?;
+            if passkey.cred_id() != result.cred_id() {
+                continue;
+            }
+            // The library compares with the count from when the challenge was issued; a
+            // sign-in since then may have raised it.
+            if copied(counter(json)?, result.counter()) {
+                return Err(refused("the signature counter did not advance"));
+            }
             if passkey.update_credential(&result) == Some(true) {
                 self.store
                     .update_passkey(&credential_id(&passkey)?, &to_json(&passkey)?)
@@ -359,6 +369,20 @@ fn passkeys(user: &User) -> Result<Vec<Passkey>, Problem> {
         .iter()
         .map(|json| serde_json::from_str(json).map_err(|_| storage(String::new())))
         .collect()
+}
+
+/// The signature count stored with a passkey.
+fn counter(json: &str) -> Result<u64, Problem> {
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|value| value["cred"]["counter"].as_u64())
+        .ok_or_else(|| storage(String::new()))
+}
+
+/// A key that counts must count upwards, or two copies of it exist. Synced passkeys always
+/// report 0.
+fn copied(stored: u64, answered: u32) -> bool {
+    stored > 0 && u64::from(answered) <= stored
 }
 
 /// The database key of a passkey: its credential id, as JSON.
@@ -584,7 +608,9 @@ mod d1 {
         ) -> LocalFuture<'a, Result<(), String>> {
             Box::pin(async move {
                 self.statement(
-                    "UPDATE passkeys SET data = ?2 WHERE credential_id = ?1",
+                    // Never lowers the count, whichever of two sign-ins writes last.
+                    "UPDATE passkeys SET data = ?2 WHERE credential_id = ?1 AND \
+                     json_extract(data, '$.cred.counter') <= json_extract(?2, '$.cred.counter')",
                     &[credential_id.into(), passkey.into()],
                 )?
                 .run()
@@ -637,6 +663,14 @@ mod tests {
             block(passkeys.ceremony(id)).err().map(|p| p.status),
             Some(StatusCode::BAD_REQUEST)
         );
+    }
+
+    #[test]
+    fn a_count_that_stands_still_means_a_copy() {
+        assert!(!copied(0, 0), "synced passkeys never count");
+        assert!(!copied(4, 5));
+        assert!(copied(5, 5));
+        assert!(copied(5, 0));
     }
 
     #[test]
