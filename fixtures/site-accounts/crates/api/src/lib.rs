@@ -5,8 +5,8 @@ use shared::SITE;
 use std::rc::Rc;
 
 use spodeian_site::server::{
-    D1Accounts, D1Profiles, KvOutbox, Outbox, Passkeys, PreviewMailer, Profiles, R2Published,
-    Router, Turnstile, mode, serve,
+    D1Accounts, D1Moderation, D1Profiles, KvOutbox, Moderation, Outbox, Passkeys, PreviewMailer,
+    Profiles, R2Published, Router, Turnstile, mode, serve,
 };
 use worker::{Context, Env, HttpRequest, HttpResponse, event};
 
@@ -57,6 +57,8 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
         .serve("/u/", files.clone())
         .serve("/data/", files);
     let (router, profiles) = profiles.mount(router);
-    let router = passkeys.holds(profiles).mount(router);
+    let (router, moderation) =
+        Moderation::new(D1Moderation(env.d1("DB")?), profiles.clone()).mount(router);
+    let router = passkeys.holds(profiles).holds(moderation).mount(router);
     serve(&router, request).await
 }

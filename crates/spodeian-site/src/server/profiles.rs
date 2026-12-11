@@ -43,6 +43,9 @@ pub struct Profile {
     pub bio: String,
     /// Unix seconds.
     pub updated_at: u64,
+    /// Taken down by staff: never published, and the member cannot edit it. Not public.
+    #[serde(skip)]
+    pub removed: bool,
 }
 
 /// Where profile rows live.
@@ -59,7 +62,19 @@ pub trait ProfileStore {
     ) -> LocalFuture<'a, Result<(), String>>;
     /// Removes it; nothing if there is none.
     fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
-    /// Up to `limit` profiles with an account id after `after`, in id order.
+    /// The profile with this handle, and its account id.
+    fn by_handle<'a>(
+        &'a self,
+        handle: &'a str,
+    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>>;
+    /// Marks the profile as taken down (or restores it). Nothing if there is none.
+    fn set_removed<'a>(
+        &'a self,
+        user: &'a str,
+        removed: bool,
+    ) -> LocalFuture<'a, Result<(), String>>;
+    /// Up to `limit` profiles that are not removed, with an account id after `after`, in id
+    /// order.
     fn list<'a>(
         &'a self,
         after: Option<&'a str>,
@@ -82,6 +97,21 @@ impl<T: ProfileStore> ProfileStore for Rc<T> {
 
     fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
         (**self).delete(user)
+    }
+
+    fn by_handle<'a>(
+        &'a self,
+        handle: &'a str,
+    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
+        (**self).by_handle(handle)
+    }
+
+    fn set_removed<'a>(
+        &'a self,
+        user: &'a str,
+        removed: bool,
+    ) -> LocalFuture<'a, Result<(), String>> {
+        (**self).set_removed(user, removed)
     }
 
     fn list<'a>(
@@ -124,6 +154,33 @@ impl ProfileStore for MemoryProfiles {
         })
     }
 
+    fn by_handle<'a>(
+        &'a self,
+        handle: &'a str,
+    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
+        Box::pin(async move {
+            Ok(self
+                .0
+                .borrow()
+                .iter()
+                .find(|(_, p)| p.handle == handle)
+                .map(|(id, p)| (id.clone(), p.clone())))
+        })
+    }
+
+    fn set_removed<'a>(
+        &'a self,
+        user: &'a str,
+        removed: bool,
+    ) -> LocalFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            if let Some(profile) = self.0.borrow_mut().get_mut(user) {
+                profile.removed = removed;
+            }
+            Ok(())
+        })
+    }
+
     fn list<'a>(
         &'a self,
         after: Option<&'a str>,
@@ -134,7 +191,7 @@ impl ProfileStore for MemoryProfiles {
                 .0
                 .borrow()
                 .iter()
-                .filter(|(id, _)| after.is_none_or(|a| id.as_str() > a))
+                .filter(|(id, p)| !p.removed && after.is_none_or(|a| id.as_str() > a))
                 .map(|(id, p)| (id.clone(), p.clone()))
                 .collect();
             all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -264,6 +321,21 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         self.published.delete(&Self::data_key(handle)).await
     }
 
+    /// Takes the profile with this handle down: marks it removed and deletes its files.
+    /// Returns whether there was one. Safe to repeat.
+    ///
+    /// # Errors
+    /// When the store refuses.
+    pub async fn take_down(&self, handle: &str) -> Result<bool, String> {
+        let Some((user, _)) = self.store.by_handle(handle).await? else {
+            return Ok(false);
+        };
+        // Marked first, so a failure in between never leaves a profile that can be republished.
+        self.store.set_removed(&user, true).await?;
+        self.unpublish(handle).await?;
+        Ok(true)
+    }
+
     /// Publishes every stored profile again; the files come out the same as when each was
     /// first published. Returns how many. Safe to repeat, and a failure part-way leaves what
     /// was done in place, so run it again.
@@ -293,10 +365,23 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
             .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
         let edit: Edit = serde_json::from_slice(request.body())
             .map_err(|_| Problem::new(StatusCode::BAD_REQUEST, "The request is not understood."))?;
+        if self
+            .store
+            .get(&me.user)
+            .await
+            .map_err(storage)?
+            .is_some_and(|p| p.removed)
+        {
+            return Err(Problem::new(
+                StatusCode::FORBIDDEN,
+                "This profile was taken down by a moderator.",
+            ));
+        }
         let profile = Profile {
             handle: me.handle.clone(),
             bio: clean_bio(&edit.bio)?,
             updated_at: now(),
+            removed: false,
         };
         self.store.put(&me.user, &profile).await.map_err(storage)?;
         // If publishing fails the row is saved and the member's next edit heals it.
@@ -382,6 +467,18 @@ mod d1 {
         handle: String,
         bio: String,
         updated_at: u64,
+        removed: i64,
+    }
+
+    impl Row {
+        fn profile(self) -> Profile {
+            Profile {
+                handle: self.handle,
+                bio: self.bio,
+                updated_at: self.updated_at,
+                removed: self.removed != 0,
+            }
+        }
     }
 
     fn text(error: worker::Error) -> String {
@@ -394,18 +491,16 @@ mod d1 {
             Box::pin(async move {
                 let rows: Vec<Row> = self
                     .0
-                    .prepare("SELECT handle, bio, updated_at FROM profiles WHERE user_id = ?1")
+                    .prepare(
+                        "SELECT handle, bio, updated_at, removed FROM profiles WHERE user_id = ?1",
+                    )
                     .bind(&[user.into()])
                     .map_err(text)?
                     .all()
                     .await
                     .and_then(|result| result.results())
                     .map_err(text)?;
-                Ok(rows.into_iter().next().map(|r| Profile {
-                    handle: r.handle,
-                    bio: r.bio,
-                    updated_at: r.updated_at,
-                }))
+                Ok(rows.into_iter().next().map(|r| r.profile()))
             })
         }
 
@@ -435,6 +530,53 @@ mod d1 {
             })
         }
 
+        fn by_handle<'a>(
+            &'a self,
+            handle: &'a str,
+        ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
+            #[derive(Deserialize)]
+            struct Found {
+                user_id: String,
+                #[serde(flatten)]
+                row: Row,
+            }
+            Box::pin(async move {
+                let rows: Vec<Found> = self
+                    .0
+                    .prepare(
+                        "SELECT user_id, handle, bio, updated_at, removed FROM profiles \
+                         WHERE handle = ?1",
+                    )
+                    .bind(&[handle.into()])
+                    .map_err(text)?
+                    .all()
+                    .await
+                    .and_then(|result| result.results())
+                    .map_err(text)?;
+                Ok(rows
+                    .into_iter()
+                    .next()
+                    .map(|r| (r.user_id, r.row.profile())))
+            })
+        }
+
+        fn set_removed<'a>(
+            &'a self,
+            user: &'a str,
+            removed: bool,
+        ) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                self.0
+                    .prepare("UPDATE profiles SET removed = ?2 WHERE user_id = ?1")
+                    .bind(&[user.into(), JsValue::from(f64::from(u8::from(removed)))])
+                    .map_err(text)?
+                    .run()
+                    .await
+                    .map(|_| ())
+                    .map_err(text)
+            })
+        }
+
         fn list<'a>(
             &'a self,
             after: Option<&'a str>,
@@ -450,8 +592,8 @@ mod d1 {
                 let rows: Vec<Listed> = self
                     .0
                     .prepare(
-                        "SELECT user_id, handle, bio, updated_at FROM profiles \
-                         WHERE user_id > ?1 ORDER BY user_id LIMIT ?2",
+                        "SELECT user_id, handle, bio, updated_at, removed FROM profiles \
+                         WHERE removed = 0 AND user_id > ?1 ORDER BY user_id LIMIT ?2",
                     )
                     .bind(&[after.unwrap_or("").into(), JsValue::from(limit as f64)])
                     .map_err(text)?
@@ -461,16 +603,7 @@ mod d1 {
                     .map_err(text)?;
                 Ok(rows
                     .into_iter()
-                    .map(|r| {
-                        (
-                            r.user_id,
-                            Profile {
-                                handle: r.row.handle,
-                                bio: r.row.bio,
-                                updated_at: r.row.updated_at,
-                            },
-                        )
-                    })
+                    .map(|r| (r.user_id, r.row.profile()))
                     .collect())
             })
         }

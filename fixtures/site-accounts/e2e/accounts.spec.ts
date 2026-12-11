@@ -220,3 +220,56 @@ test("republishing rebuilds the published files from D1, for staff only", async 
   expect((await done.json()).republished).toBeGreaterThanOrEqual(1);
   expect(await read()).toBe(before);
 });
+
+test("reports reach staff, taking a profile down unpublishes it, and blocks are private", async ({ browser, page }) => {
+  await virtualPasskey(page);
+  const stamp = Date.now();
+  const other = `m${stamp}`;
+  const reporter = `q${stamp}`;
+  await page.goto("/sign-in");
+  await page.getByLabel("Name", { exact: true }).fill(reporter);
+  await page.getByRole("button", { name: "Create an account with a passkey" }).click();
+  await expect(page.getByRole("button", { name: `Account: ${reporter}` })).toBeVisible();
+  const origin = new URL(page.url()).origin;
+  const api = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    page.request.post(`/api/v1/${path}`, { data: JSON.stringify(body), headers: { origin, ...headers } });
+
+  // A second member, in a second browser context, publishes a profile.
+  const second = await browser.newContext({ baseURL: origin });
+  const secondPage = await second.newPage();
+  await virtualPasskey(secondPage);
+  await secondPage.goto("/sign-in");
+  await secondPage.getByLabel("Name", { exact: true }).fill(other);
+  await secondPage.getByRole("button", { name: "Create an account with a passkey" }).click();
+  await expect(secondPage.getByRole("button", { name: `Account: ${other}` })).toBeVisible();
+  expect((await secondPage.request.post("/api/v1/me/profile", { data: JSON.stringify({ bio: "buy now" }), headers: { origin } })).status()).toBe(200);
+  expect((await page.request.get(`/u/${other}`)).status()).toBe(200);
+
+  // Report it twice (one open report), and staff see it without who reported.
+  expect((await api("report", { handle: other, reason: "spam" })).status()).toBe(200);
+  expect((await api("report", { handle: other, reason: "spam again" })).status()).toBe(200);
+  const staff = { "x-test-staff": "1" };
+  expect((await page.request.get("/api/v1/admin/reports")).status()).toBe(403);
+  const queue = (await (await page.request.get("/api/v1/admin/reports", { headers: staff })).json()).reports;
+  const mine = queue.filter((r: { handle: string }) => r.handle === other);
+  expect(mine).toHaveLength(1);
+  expect(mine[0].reporter).toBeUndefined();
+
+  // Taking it down removes the files and the member cannot put them back.
+  expect((await api("admin/resolve", { id: mine[0].id, action: "remove" }, staff)).status()).toBe(200);
+  expect((await page.request.get(`/u/${other}`)).status()).toBe(404);
+  expect((await page.request.get(`/data/u/${other}.json`)).status()).toBe(404);
+  expect((await secondPage.request.post("/api/v1/me/profile", { data: JSON.stringify({ bio: "back" }), headers: { origin } })).status()).toBe(403);
+  expect((await api("admin/republish", {}, staff)).status()).toBe(200);
+  expect((await page.request.get(`/u/${other}`)).status()).toBe(404);
+
+  // Blocks and mutes are private, and the export holds them.
+  expect((await api("block", { handle: other })).status()).toBe(200);
+  expect((await api("mute", { handle: other })).status()).toBe(200);
+  const lists = await (await page.request.get("/api/v1/me/relations")).json();
+  expect(lists).toEqual({ blocked: [other], muted: [other] });
+  expect((await (await page.request.get("/api/v1/me/export")).json()).moderation.blocked).toEqual([other]);
+  expect((await api("unblock", { handle: other })).status()).toBe(200);
+  expect((await (await page.request.get("/api/v1/me/relations")).json()).blocked).toEqual([]);
+  await second.close();
+});
