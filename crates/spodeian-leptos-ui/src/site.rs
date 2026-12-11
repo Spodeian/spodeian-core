@@ -247,6 +247,134 @@ fn surface_loader(name: &str) -> String {
         .replace("NAME", name)
 }
 
+/// The route paths the account script calls, by route id, and the inline script itself. Both
+/// components carry the paths; the script runs once per page whichever is present.
+fn account_attrs(site: &SiteManifest) -> String {
+    let routes: serde_json::Map<String, serde_json::Value> = site
+        .api
+        .iter()
+        .map(|r| (r.id.to_string(), r.path.into()))
+        .collect();
+    serde_json::Value::Object(routes).to_string()
+}
+
+fn account_script() -> String {
+    // CRLF would change the CSP hash (see `surface_loader`); `export` is not valid inline.
+    format!(
+        "{}\n{}",
+        spodeian_site::FORGET_ACCOUNT_JS.replace("export async", "async"),
+        include_str!("account.js")
+    )
+    .replace("\r\n", "\n")
+}
+
+/// The sign-in form: a name, a passkey to create or use, and an emailed link as the fallback.
+/// It needs the site's account routes in `SITE.api` (see `spodeian_site::server::Passkeys`)
+/// and a script, which the component adds. `children` go inside the form, before the buttons:
+/// put the Turnstile widget there (its `cf-turnstile-response` field is sent with the
+/// requests that need it). When a visitor opens an emailed link, the page shows a "Finish
+/// signing in" button. After signing in the document gets an `sk-account-changed` event.
+#[component]
+pub fn SignIn(
+    site: &'static SiteManifest,
+    #[prop(optional)] children: Option<Children>,
+) -> impl IntoView {
+    view! {
+        <form
+            class="sk-signin"
+            data-sk-signin
+            data-sk-site=site.id
+            data-sk-paths=account_attrs(site)
+            aria-label="Sign in"
+        >
+            <p>
+                <label for="sk-handle">"Name"</label>
+                <input
+                    id="sk-handle"
+                    name="handle"
+                    maxlength="32"
+                    autocomplete="username webauthn"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    aria-describedby="sk-handle-help"
+                />
+            </p>
+            <p id="sk-handle-help">"3 to 32 letters, numbers, - or _."</p>
+            {children.map(|c| c())}
+            <p>
+                <button type="button" data-action="create">
+                    "Create an account with a passkey"
+                </button>
+                <button type="button" data-action="sign-in">
+                    "Sign in with a passkey"
+                </button>
+            </p>
+            <details>
+                <summary>"Email me a link instead"</summary>
+                <p>
+                    <label for="sk-email">"Email address"</label>
+                    <input id="sk-email" name="email" type="email" autocomplete="email" />
+                </p>
+                <p>
+                    <button type="button" data-action="link">
+                        "Email me a link"
+                    </button>
+                </p>
+            </details>
+            <div data-sk-finish hidden>
+                <p>"You opened a sign-in link."</p>
+                <button type="button">"Finish signing in"</button>
+            </div>
+            <p role="status"></p>
+            <script type="module" inner_html=account_script()></script>
+        </form>
+    }
+}
+
+/// Who is signed in: a link to `sign_in_href` for nobody, and for a member a disclosure with
+/// export, sign-out and delete (the member types their own name first). It asks `me` itself,
+/// so the page stays static; it follows `sk-account-changed`, including from other tabs.
+/// Before an account's local data is removed the document gets `sk-account-ending`: stop
+/// saving then.
+#[component]
+pub fn AccountMenu(site: &'static SiteManifest, sign_in_href: &'static str) -> impl IntoView {
+    view! {
+        <div data-sk-account data-sk-site=site.id data-sk-paths=account_attrs(site)>
+            <a data-sk-out href=sign_in_href>
+                "Sign in"
+            </a>
+            <button
+                type="button"
+                data-sk-toggle
+                hidden
+                aria-expanded="false"
+                aria-controls="sk-account-panel"
+            >
+                "Account: " <span data-sk-handle></span>
+            </button>
+            <div id="sk-account-panel" data-sk-panel hidden>
+                <p>
+                    <button type="button" data-sk-export>
+                        "Export my data"
+                    </button>
+                    <button type="button" data-sk-sign-out>
+                        "Sign out"
+                    </button>
+                </p>
+                <p>
+                    <label for="sk-delete-name">"Type your account name to delete it"</label>
+                    <input id="sk-delete-name" data-sk-name autocomplete="off" />
+                    <button type="button" data-sk-delete disabled>
+                        "Delete account"
+                    </button>
+                </p>
+                <p role="status"></p>
+            </div>
+            <script type="module" inner_html=account_script()></script>
+        </div>
+    }
+}
+
 /// An egui canvas inside a page: space reserved, the manifest's fallback text over it, and the
 /// surface's own module (crate `egui-<name>`, exporting `start(canvas_id)`) loaded late.
 /// Tab and Escape leave it, and links before and after skip past it without JavaScript.
@@ -484,5 +612,34 @@ mod tests {
         let data = json_ld(&SITE, &SITE.pages[0]);
         assert!(!data.contains('<'), "{data}");
         assert!(data.contains("\"Organization\""));
+    }
+
+    #[test]
+    fn the_account_script_can_sit_inline() {
+        let script = account_script();
+        // CRLF would change the CSP hash, and `export` is a syntax error in an inline module.
+        assert!(!script.contains('\r'));
+        assert!(!script.lines().any(|l| l.starts_with("export ")));
+        assert!(script.contains("async function forgetAccount"));
+        assert!(script.contains("window.__skAccount"));
+    }
+
+    #[test]
+    fn the_components_get_their_route_paths_from_the_manifest() {
+        use spodeian_site::manifest::{ApiRoute, Auth, Limit, Method, Trust};
+        const API: &[ApiRoute] = &[ApiRoute {
+            id: "me",
+            method: Method::Get,
+            path: "/api/v1/me",
+            why: &[Trust::Private],
+            auth: Auth::Session,
+            effects: &[],
+            limit: Limit::per_minute(60),
+        }];
+        let site = SiteManifest {
+            api: API,
+            ..SiteManifest::DEFAULTS
+        };
+        assert_eq!(account_attrs(&site), r#"{"me":"/api/v1/me"}"#);
     }
 }

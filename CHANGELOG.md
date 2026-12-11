@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian_leptos_ui::site::SignIn` and `AccountMenu`: passkey sign-in with an emailed-link
+  fallback, and export, sign-out and delete, as plain markup plus one inline script (no wasm).
+  Events `sk-account-changed` and `sk-account-ending` tell the app and other tabs.
+  `spodeian_site::FORGET_ACCOUNT_JS`. Fixture `site-accounts`.
 - `spodeian_ui::site::account_menu`, with `Account` and `AccountAction`: sign in, or export,
   sign out and delete (after typing the name), for the egui adapter.
 - Accounts: `EXPORT` (everything held about the signed-in member, as a download) and
