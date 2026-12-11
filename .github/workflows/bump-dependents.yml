@@ -25,7 +25,7 @@ jobs:
       matrix: ${{ steps.m.outputs.matrix }}
       tag: ${{ steps.m.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: m
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
@@ -49,7 +49,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.list.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Open bump PR
         env:
