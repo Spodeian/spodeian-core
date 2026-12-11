@@ -270,6 +270,8 @@ impl<P: PublishStore + 'static> Uploads<P> {
         let image = check(request.body(), claimed, &self.limits)?;
         let folder = folder(&who.user);
         let storage = |e: String| Problem::new(StatusCode::SERVICE_UNAVAILABLE, e);
+        // shortcut: list-then-put, so parallel uploads can overshoot `max_files` by the number
+        // in flight; upgrade to a D1 counter if the quota must be exact.
         let held = self.files.list(&folder).await.map_err(storage)?;
         if held.len() >= self.limits.max_files {
             return Err(Problem::new(
@@ -300,8 +302,19 @@ impl<P: PublishStore + 'static> Uploads<P> {
     }
 
     /// Sets the handler of [`UPLOAD`]. Returns the uploads too, to register with
-    /// [`Passkeys::holds`](super::Passkeys::holds).
+    /// [`Passkeys::holds`](super::Passkeys::holds). Files are served from [`PREFIX`], so serve
+    /// that prefix.
+    ///
+    /// # Panics
+    /// If the site's `upload` route cannot take a body as large as `Limits::max_bytes`: its
+    /// `Limit::body_kb` is the real limit, and a smaller one would make `max_bytes` dead.
     pub fn mount(self, router: Router) -> (Router, Rc<Self>) {
+        if let Some(route) = router.routes.iter().find(|r| r.id == UPLOAD) {
+            assert!(
+                route.limit.body_kb as usize * 1024 >= self.limits.max_bytes,
+                "the upload route's body_kb is smaller than Limits::max_bytes"
+            );
+        }
         let this = Rc::new(self);
         let handler = this.clone();
         let router = router.on(UPLOAD, move |request| {
@@ -539,6 +552,45 @@ mod tests {
             response.body().clone(),
             response.headers().clone(),
         )
+    }
+
+    #[test]
+    fn lossy_webp_and_standalone_jpeg_markers_are_read() {
+        // VP8: frame tag, start code at 23, 14-bit sizes at 26 and 28.
+        let mut vp8 = b"RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a".to_vec();
+        vp8.extend(40u16.to_le_bytes());
+        vp8.extend((30u16 | 0xC000).to_le_bytes());
+        let image = check(&vp8, Some("image/webp"), &SMALL).unwrap();
+        assert_eq!(
+            (image.width, image.height),
+            (40, 30),
+            "the scale bits are masked off"
+        );
+        // A restart marker and fill bytes before the frame header carry no length.
+        let mut b = vec![
+            0xFF, 0xD8, 0xFF, 0xD0, 0xFF, 0xFF, 0xFF, 0xC0, 0, 17, 8, 0, 30, 0, 40,
+        ];
+        b.extend([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+        assert_eq!(sniff(&b).map(|i| (i.width, i.height)), Some((40, 30)));
+        // A segment that claims no length, or one longer than the file, is refused.
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0xFF, 0xC0]), None);
+        assert_eq!(
+            sniff(&[0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xF0, 0xFF, 0xC0, 0, 17]),
+            None
+        );
+        for cut in 0..60 {
+            let ext = webp_extended(10, 10);
+            let _ = sniff(&ext[..cut.min(ext.len())]);
+            let _ = sniff(&vp8[..cut.min(vp8.len())]);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "smaller than Limits::max_bytes")]
+    fn a_route_that_cannot_take_the_limit_is_refused_when_mounting() {
+        // The test site's route keeps the default 16 KiB body.
+        let _ = Uploads::new(MemoryPublished::default(), Limits::DEFAULT)
+            .mount(Router::new(&SITE, ApiMode::Preview));
     }
 
     #[test]
