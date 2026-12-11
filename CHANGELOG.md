@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-12
+
+`spodeian-ui` is 1.3. Everything below is for the site kit and is new; nothing existing changes.
+
 ### Added
 
 - `Blocks`: the content blocks drawn as a page body, for projects that write no views.
