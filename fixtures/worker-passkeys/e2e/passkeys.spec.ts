@@ -162,3 +162,37 @@ test("the session cookie signs in until sign-out clears the account's data", asy
     databases: [],
   });
 });
+
+test("an emailed link makes an account and works once", async ({ page }) => {
+  await page.goto("/");
+  const result = await page.evaluate(async (name) => {
+    const post = async (url: string, body: unknown) =>
+      (await fetch(url, { method: "POST", body: JSON.stringify(body) })).status;
+    const token = async () => (await (await fetch("/last-mail")).text()).split("#")[1].split(/\s/)[0];
+    const email = `${name}@passkeys.test`;
+
+    const asked = await post("/api/v1/email/start", { email, handle: name });
+    const first = await token();
+    // A second request within a minute sends nothing new.
+    const again = await post("/api/v1/email/start", { email });
+    const throttled = (await token()) === first;
+    const opened = await post("/api/v1/email/finish", { token: first });
+    const me = (await (await fetch("/api/v1/me")).json()).handle;
+    const reused = await post("/api/v1/email/finish", { token: first });
+    // An account without a passkey still holds its name.
+    const taken = await post("/api/v1/passkey/register/start", { handle: name });
+    const noPasskey = await post("/api/v1/passkey/sign-in/start", { handle: name });
+    return { asked, again, throttled, opened, me, reused, taken, noPasskey };
+  }, `m${Date.now()}`);
+
+  expect(result).toMatchObject({
+    asked: 200,
+    again: 200,
+    throttled: true,
+    opened: 201,
+    reused: 400,
+    taken: 409,
+    noPasskey: 401,
+  });
+  expect(result.me).toMatch(/^m\d+$/);
+});

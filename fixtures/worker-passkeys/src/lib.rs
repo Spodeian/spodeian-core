@@ -3,8 +3,9 @@
 
 use spodeian_site::manifest::{ApiRoute, Auth, Limit, Method, SiteManifest, Trust};
 use spodeian_site::server::{
-    D1Accounts, END_SESSION, ME, Passkeys, REGISTER_FINISH, REGISTER_START, Router, SESSIONS,
-    SIGN_IN_FINISH, SIGN_IN_START, SIGN_OUT, mode, serve,
+    D1Accounts, END_SESSION, KvOutbox, LINK_FINISH, LINK_START, ME, Outbox, Passkeys,
+    PreviewMailer, REGISTER_FINISH, REGISTER_START, Router, SESSIONS, SIGN_IN_FINISH,
+    SIGN_IN_START, SIGN_OUT, mode, serve,
 };
 use worker::{Context, Env, HttpRequest, HttpResponse, event};
 
@@ -39,6 +40,8 @@ static SITE: SiteManifest = SiteManifest {
         post(REGISTER_FINISH, "/api/v1/passkey/register/finish"),
         post(SIGN_IN_START, "/api/v1/passkey/sign-in/start"),
         post(SIGN_IN_FINISH, "/api/v1/passkey/sign-in/finish"),
+        post(LINK_START, "/api/v1/email/start"),
+        post(LINK_FINISH, "/api/v1/email/finish"),
         signed_in(ME, Method::Get, "/api/v1/me"),
         signed_in(SESSIONS, Method::Get, "/api/v1/me/sessions"),
         signed_in(SIGN_OUT, Method::Post, "/api/v1/me/sign-out"),
@@ -55,9 +58,23 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
             worker::Response::from_html("<!doctype html><title>Passkeys</title>")?.try_into()?,
         );
     }
+    // This fixture is never deployed, so the test may read the mail it "sent".
+    if request.uri().path() == "/last-mail" {
+        let mails = KvOutbox(env.kv("OUTBOX")?)
+            .list()
+            .await
+            .map_err(worker::Error::RustError)?;
+        let text = mails.first().map_or("", |mail| mail.text.as_str());
+        return Ok(worker::Response::ok(text)?.try_into()?);
+    }
     let origin = env.var("ORIGIN")?.to_string();
     let passkeys = Passkeys::new(&origin, "Passkeys", D1Accounts(env.d1("DB")?))
-        .map_err(worker::Error::RustError)?;
+        .map_err(worker::Error::RustError)?
+        .email_links(
+            "hello@passkeys.test",
+            "/sign-in",
+            PreviewMailer(KvOutbox(env.kv("OUTBOX")?)),
+        );
     let router = passkeys.mount(Router::new(&SITE, mode(&env)));
     serve(&router, request).await
 }

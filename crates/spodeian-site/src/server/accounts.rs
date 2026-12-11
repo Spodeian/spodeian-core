@@ -6,6 +6,11 @@
 //! [`END_SESSION`] (`POST`). It applies the D1 migrations in `migrations/accounts`, patches `webauthn-rs-core` (see
 //! `vendor/webauthn-rs-core/PATCH.md`) and calls [`Passkeys::mount`].
 //!
+//! Emailed links are the fallback ([`Passkeys::email_links`], with two more public `POST`
+//! routes, [`LINK_START`] and [`LINK_FINISH`]). A link is `{origin}{page}#{token}`: the part
+//! after `#` never reaches a server, so a mail scanner opening it uses nothing up, and the
+//! page signs in only when the visitor presses its button, by posting the token.
+//!
 //! A session is a random token in a `__Host-` cookie; only its SHA-256 is stored. Another
 //! site cannot use it: the cookie is `SameSite=Lax` and the router checks `Origin`.
 //! shortcut: sessions end 30 days after sign-in, however recently they were used.
@@ -25,7 +30,10 @@ use webauthn_rs::prelude::{
     RegisterPublicKeyCredential, Url, Uuid, Webauthn, WebauthnBuilder,
 };
 
-use super::{LocalFuture, Problem, Request, Response, Router, Sessions, SignedIn, json};
+use super::enquiry::plausible_email;
+use super::{
+    Email, LocalFuture, Mailer, Problem, Request, Response, Router, Sessions, SignedIn, json,
+};
 
 /// Without the patch the Worker panics at the first ceremony, so it must not build.
 const _: () = webauthn_rs_core::SPODEIAN_WASM_PATCH;
@@ -47,6 +55,14 @@ pub const SESSIONS: &str = "sessions";
 /// Route id: takes `{"session"}` and ends that one.
 pub const END_SESSION: &str = "end-session";
 
+/// Route id: takes `{"email","handle"?}` and mails a sign-in link.
+pub const LINK_START: &str = "email-link-start";
+/// Route id: takes `{"token"}` from the link.
+pub const LINK_FINISH: &str = "email-link-finish";
+
+const LINK_SECONDS: u64 = 15 * 60;
+/// One link per address in this time, so nobody's inbox can be flooded.
+const MAIL_EVERY_SECONDS: u64 = 60;
 const COOKIE: &str = "__Host-session";
 const SESSION_SECONDS: u64 = 30 * 24 * 60 * 60;
 /// Longest device label kept.
@@ -56,6 +72,7 @@ const LABEL_MAX: usize = 200;
 pub const ACCOUNTS_SCHEMA: &str = concat!(
     include_str!("../../migrations/accounts/0001_accounts.sql"),
     include_str!("../../migrations/accounts/0002_sessions.sql"),
+    include_str!("../../migrations/accounts/0003_email.sql"),
 );
 
 /// Seconds a browser has to answer a challenge.
@@ -143,6 +160,30 @@ pub trait AccountStore {
     /// Ends the session with this public id, only if it is `user`'s.
     fn end_session<'a>(&'a self, user: &'a str, id: &'a str)
     -> LocalFuture<'a, Result<(), String>>;
+    /// Takes `key` until `expires_at`; `false` if it is already taken. Atomic.
+    fn claim<'a>(
+        &'a self,
+        key: &'a str,
+        now: u64,
+        expires_at: u64,
+    ) -> LocalFuture<'a, Result<bool, String>>;
+    /// The account with this proven address; its passkeys are not needed.
+    fn user_by_email<'a>(&'a self, email: &'a str)
+    -> LocalFuture<'a, Result<Option<User>, String>>;
+    /// Creates an account without a passkey; `false` if the handle or address is in use.
+    fn create_email_user<'a>(
+        &'a self,
+        user: &'a User,
+        email: &'a str,
+    ) -> LocalFuture<'a, Result<bool, String>>;
+    /// Adds an address to an account that has none; `false` if the account has another, or
+    /// another account has this one. Never replaces: a stolen session must not move an
+    /// account to the thief's address.
+    fn add_email<'a>(
+        &'a self,
+        user: &'a str,
+        email: &'a str,
+    ) -> LocalFuture<'a, Result<bool, String>>;
 }
 
 /// An open challenge. The browser only ever holds its id.
@@ -157,6 +198,12 @@ enum Ceremony {
         user_id: String,
         handle: String,
         state: PasskeyAuthentication,
+    },
+    Link {
+        email: String,
+        handle: Option<String>,
+        /// The signed-in account that asked to add this address.
+        add_to: Option<String>,
     },
 }
 
@@ -177,6 +224,15 @@ struct Finish<C> {
 pub struct Passkeys<S> {
     webauthn: Webauthn,
     store: S,
+    origin: String,
+    site_name: String,
+    mail: Option<Mail>,
+}
+
+struct Mail {
+    from: String,
+    page: String,
+    send: Box<dyn Fn(Email) -> LocalFuture<'static, Result<(), String>>>,
 }
 
 impl<S: AccountStore + 'static> Passkeys<S> {
@@ -192,10 +248,32 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             .map(|builder| builder.rp_name(site_name))
             .and_then(WebauthnBuilder::build)
             .map_err(|e| e.to_string())?;
-        Ok(Self { webauthn, store })
+        Ok(Self {
+            webauthn,
+            store,
+            origin: url.origin().ascii_serialization(),
+            site_name: site_name.to_string(),
+            mail: None,
+        })
     }
 
-    /// Sets the handlers of the eight routes, and the router's [`Sessions`].
+    /// Turns on emailed links: sent from `from`, pointing at the site's `page` (such as
+    /// `"/sign-in"`). Pick the live or preview mailer with [`ByMode`](super::ByMode).
+    #[must_use]
+    pub fn email_links<M: Mailer + 'static>(mut self, from: &str, page: &str, mailer: M) -> Self {
+        let mailer = Rc::new(mailer);
+        self.mail = Some(Mail {
+            from: from.to_string(),
+            page: page.to_string(),
+            send: Box::new(move |email| {
+                let mailer = mailer.clone();
+                Box::pin(async move { mailer.send(&email).await })
+            }),
+        });
+        self
+    }
+
+    /// Sets the handlers of the account routes, and the router's [`Sessions`].
     #[must_use]
     pub fn mount(self, router: Router) -> Router {
         let this = Rc::new(self);
@@ -216,7 +294,9 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         let router = on!(router, ME, me);
         let router = on!(router, SIGN_OUT, sign_out);
         let router = on!(router, SESSIONS, list_sessions);
-        on!(router, END_SESSION, end_session)
+        let router = on!(router, END_SESSION, end_session);
+        let router = on!(router, LINK_START, link_start);
+        on!(router, LINK_FINISH, link_finish)
     }
 
     async fn register_start(&self, request: Request) -> Result<Response, Problem> {
@@ -281,6 +361,10 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             .map_err(storage)?
             .ok_or_else(failed)?;
         let passkeys = passkeys(&user)?;
+        // The library accepts an empty list, which would ask the browser for any passkey.
+        if passkeys.is_empty() {
+            return Err(failed());
+        }
         let (options, state) = self
             .webauthn
             .start_passkey_authentication(&passkeys)
@@ -338,6 +422,127 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         self.sign_in_as(StatusCode::OK, &user, &request).await
     }
 
+    async fn link_start(&self, request: Request) -> Result<Response, Problem> {
+        #[derive(Deserialize)]
+        struct Ask {
+            email: String,
+            handle: Option<String>,
+        }
+        let mail = self.mail.as_ref().ok_or_else(|| storage(String::new()))?;
+        let ask: Ask = body(&request)?;
+        let email = ask.email.trim().to_lowercase();
+        if !plausible_email(&email) {
+            return Err(Problem::new(
+                StatusCode::BAD_REQUEST,
+                "Please give a valid email address.",
+            ));
+        }
+        let handle = ask.handle.as_deref().map(valid_handle).transpose()?;
+        // The same answer whether or not the address has an account, and when throttled.
+        let sent = json(StatusCode::OK, &serde_json::json!({}));
+        let key = format!("mail:{}", hash(&email));
+        let free = self
+            .store
+            .claim(&key, now(), now() + MAIL_EVERY_SECONDS)
+            .await
+            .map_err(storage)?;
+        if !free {
+            return Ok(sent);
+        }
+        let token = random_token();
+        let ceremony = Ceremony::Link {
+            email: email.clone(),
+            handle,
+            add_to: self.signed_in(&request).await?.map(|me| me.user),
+        };
+        self.store
+            .put_ceremony(&hash(&token), &to_json(&ceremony)?, now() + LINK_SECONDS)
+            .await
+            .map_err(storage)?;
+        let text = format!(
+            "Sign in to {name}:\n\n{origin}{page}#{token}\n\nThe link works once, for 15 \
+             minutes. If you did not ask for it, ignore this email.\n",
+            name = self.site_name,
+            origin = self.origin,
+            page = mail.page,
+        );
+        (mail.send)(Email {
+            from: mail.from.clone(),
+            to: email,
+            reply_to: None,
+            subject: format!("Your sign-in link for {}", self.site_name),
+            text,
+        })
+        .await
+        .map_err(storage)?;
+        Ok(sent)
+    }
+
+    async fn link_finish(&self, request: Request) -> Result<Response, Problem> {
+        #[derive(Deserialize)]
+        struct Open {
+            token: String,
+        }
+        let open: Open = body(&request)?;
+        let Ceremony::Link {
+            email,
+            handle,
+            add_to,
+        } = self.ceremony(&hash(&open.token)).await?
+        else {
+            return Err(failed());
+        };
+        if let Some(user) = add_to {
+            // Only in the browser that asked: otherwise someone could mail you a link that
+            // ties your address to their account.
+            let me = self
+                .signed_in(&request)
+                .await?
+                .filter(|me| me.user == user)
+                .ok_or_else(|| {
+                    Problem::new(
+                        StatusCode::UNAUTHORIZED,
+                        "Open the link in the browser where you asked for it.",
+                    )
+                })?;
+            if !self
+                .store
+                .add_email(&me.user, &email)
+                .await
+                .map_err(storage)?
+            {
+                return Err(Problem::new(
+                    StatusCode::CONFLICT,
+                    "That address cannot be added to this account.",
+                ));
+            }
+            return Ok(signed(StatusCode::OK, &me.user, &me.handle));
+        }
+        if let Some(user) = self.store.user_by_email(&email).await.map_err(storage)? {
+            return self.sign_in_as(StatusCode::OK, &user, &request).await;
+        }
+        let handle = handle.ok_or_else(|| {
+            Problem::new(
+                StatusCode::NOT_FOUND,
+                "No account uses this address. Register with a name.",
+            )
+        })?;
+        let user = User {
+            id: Uuid::new_v4().to_string(),
+            handle,
+            passkeys: Vec::new(),
+        };
+        if !self
+            .store
+            .create_email_user(&user, &email)
+            .await
+            .map_err(storage)?
+        {
+            return Err(taken());
+        }
+        self.sign_in_as(StatusCode::CREATED, &user, &request).await
+    }
+
     /// Starts a session. The token is always new, never one the browser sent, and a session
     /// the browser already had is ended rather than left live out of reach.
     async fn sign_in_as(
@@ -352,7 +557,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
                 .await
                 .map_err(storage)?;
         }
-        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let token = random_token();
         let label = request
             .headers()
             .get(header::USER_AGENT)
@@ -470,7 +675,11 @@ fn body<T: for<'de> Deserialize<'de>>(request: &Request) -> Result<T, Problem> {
 }
 
 fn handle(request: &Request) -> Result<String, Problem> {
-    let handle = body::<Start>(request)?.handle.trim().to_ascii_lowercase();
+    valid_handle(&body::<Start>(request)?.handle)
+}
+
+fn valid_handle(handle: &str) -> Result<String, Problem> {
+    let handle = handle.trim().to_ascii_lowercase();
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c);
     if (3..=32).contains(&handle.len()) && handle.chars().all(allowed) {
         Ok(handle)
@@ -536,6 +745,11 @@ fn copied(stored: u64, answered: u32) -> bool {
 /// The database key of a passkey: its credential id, as JSON.
 fn credential_id(passkey: &Passkey) -> Result<String, Problem> {
     to_json(passkey.cred_id())
+}
+
+/// 244 random bits.
+fn random_token() -> String {
+    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
 
 fn signed(status: StatusCode, user: &str, handle: &str) -> Response {
@@ -616,6 +830,8 @@ pub struct MemoryAccounts {
     users: RefCell<Vec<(User, String)>>,
     /// Token hash, user id, session, expiry.
     sessions: RefCell<Vec<(String, String, Session, u64)>>,
+    /// User id to address.
+    emails: RefCell<HashMap<String, String>>,
 }
 
 impl AccountStore for MemoryAccounts {
@@ -752,6 +968,71 @@ impl AccountStore for MemoryAccounts {
             Ok(())
         })
     }
+
+    fn claim<'a>(
+        &'a self,
+        key: &'a str,
+        now: u64,
+        expires_at: u64,
+    ) -> LocalFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let mut ceremonies = self.ceremonies.borrow_mut();
+            if ceremonies.get(key).is_some_and(|(_, until)| *until >= now) {
+                return Ok(false);
+            }
+            ceremonies.insert(key.to_string(), (String::new(), expires_at));
+            Ok(true)
+        })
+    }
+
+    fn user_by_email<'a>(
+        &'a self,
+        email: &'a str,
+    ) -> LocalFuture<'a, Result<Option<User>, String>> {
+        Box::pin(async move {
+            let emails = self.emails.borrow();
+            let users = self.users.borrow();
+            Ok(users
+                .iter()
+                .find(|(u, _)| emails.get(&u.id).is_some_and(|e| e == email))
+                .map(|(u, _)| u.clone()))
+        })
+    }
+
+    fn create_email_user<'a>(
+        &'a self,
+        user: &'a User,
+        email: &'a str,
+    ) -> LocalFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let mut users = self.users.borrow_mut();
+            let mut emails = self.emails.borrow_mut();
+            if users.iter().any(|(u, _)| u.handle == user.handle)
+                || emails.values().any(|e| e == email)
+            {
+                return Ok(false);
+            }
+            users.push((user.clone(), String::new()));
+            emails.insert(user.id.clone(), email.to_string());
+            Ok(true)
+        })
+    }
+
+    fn add_email<'a>(
+        &'a self,
+        user: &'a str,
+        email: &'a str,
+    ) -> LocalFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let mut emails = self.emails.borrow_mut();
+            let other = emails.iter().any(|(u, e)| u != user && e == email);
+            if other || emails.get(user).is_some_and(|e| e != email) {
+                return Ok(false);
+            }
+            emails.insert(user.to_string(), email.to_string());
+            Ok(true)
+        })
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -774,7 +1055,12 @@ mod d1 {
     #[derive(Deserialize)]
     struct Row {
         id: String,
-        data: String,
+        data: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
     }
 
     fn text(error: worker::Error) -> String {
@@ -832,7 +1118,7 @@ mod d1 {
                 let rows: Vec<Row> = self
                     .statement(
                         "SELECT users.id AS id, passkeys.data AS data FROM users \
-                         JOIN passkeys ON passkeys.user_id = users.id WHERE users.handle = ?1",
+                         LEFT JOIN passkeys ON passkeys.user_id = users.id WHERE users.handle = ?1",
                         &[handle.into()],
                     )?
                     .all()
@@ -842,7 +1128,7 @@ mod d1 {
                 Ok(rows.first().map(|first| User {
                     id: first.id.clone(),
                     handle: handle.to_string(),
-                    passkeys: rows.iter().map(|row| row.data.clone()).collect(),
+                    passkeys: rows.iter().filter_map(|row| row.data.clone()).collect(),
                 }))
             })
         }
@@ -991,6 +1277,99 @@ mod d1 {
                 .await
                 .map_err(text)?;
                 Ok(())
+            })
+        }
+
+        fn claim<'a>(
+            &'a self,
+            key: &'a str,
+            now: u64,
+            expires_at: u64,
+        ) -> LocalFuture<'a, Result<bool, String>> {
+            Box::pin(async move {
+                let taken = self
+                    .statement(
+                        "INSERT INTO ceremonies (id, data, expires_at) VALUES (?1, '', ?3) \
+                         ON CONFLICT (id) DO UPDATE SET expires_at = ?3 \
+                         WHERE ceremonies.expires_at < ?2 RETURNING id",
+                        &[
+                            key.into(),
+                            JsValue::from(now as f64),
+                            JsValue::from(expires_at as f64),
+                        ],
+                    )?
+                    .first::<Id>(None)
+                    .await
+                    .map_err(text)?;
+                Ok(taken.is_some_and(|row| row.id == key))
+            })
+        }
+
+        fn user_by_email<'a>(
+            &'a self,
+            email: &'a str,
+        ) -> LocalFuture<'a, Result<Option<User>, String>> {
+            #[derive(Deserialize)]
+            struct Found {
+                id: String,
+                handle: String,
+            }
+            Box::pin(async move {
+                let found = self
+                    .statement(
+                        "SELECT id, handle FROM users WHERE email = ?1",
+                        &[email.into()],
+                    )?
+                    .first::<Found>(None)
+                    .await
+                    .map_err(text)?;
+                Ok(found.map(|f| User {
+                    id: f.id,
+                    handle: f.handle,
+                    passkeys: Vec::new(),
+                }))
+            })
+        }
+
+        fn create_email_user<'a>(
+            &'a self,
+            user: &'a User,
+            email: &'a str,
+        ) -> LocalFuture<'a, Result<bool, String>> {
+            Box::pin(async move {
+                let insert = self.statement(
+                    "INSERT INTO users (id, handle, created_at, email) VALUES (?1, ?2, ?3, ?4)",
+                    &[
+                        user.id.as_str().into(),
+                        user.handle.as_str().into(),
+                        JsValue::from(now() as f64),
+                        email.into(),
+                    ],
+                )?;
+                match insert.run().await {
+                    Ok(_) => Ok(true),
+                    Err(error) if error.to_string().contains("UNIQUE") => Ok(false),
+                    Err(error) => Err(text(error)),
+                }
+            })
+        }
+
+        fn add_email<'a>(
+            &'a self,
+            user: &'a str,
+            email: &'a str,
+        ) -> LocalFuture<'a, Result<bool, String>> {
+            Box::pin(async move {
+                let update = self.statement(
+                    "UPDATE users SET email = ?2 \
+                     WHERE id = ?1 AND (email IS NULL OR email = ?2) RETURNING id",
+                    &[user.into(), email.into()],
+                )?;
+                match update.first::<Id>(None).await {
+                    Ok(row) => Ok(row.is_some()),
+                    Err(error) if error.to_string().contains("UNIQUE") => Ok(false),
+                    Err(error) => Err(text(error)),
+                }
             })
         }
     }
@@ -1185,6 +1564,122 @@ mod tests {
                 .expect("looked up")
                 .is_none()
         );
+    }
+
+    #[derive(Clone, Default)]
+    struct Inbox(Rc<RefCell<Vec<Email>>>);
+
+    impl Mailer for Inbox {
+        async fn send(&self, email: &Email) -> Result<(), String> {
+            self.0.borrow_mut().push(email.clone());
+            Ok(())
+        }
+    }
+
+    impl Inbox {
+        /// The token of the newest link.
+        fn token(&self) -> String {
+            let mails = self.0.borrow();
+            let text = &mails.last().expect("mailed").text;
+            let (_, after) = text.split_once("/sign-in#").expect("a link");
+            after.split_whitespace().next().expect("token").to_string()
+        }
+    }
+
+    fn with_email() -> (Passkeys<MemoryAccounts>, Inbox) {
+        let inbox = Inbox::default();
+        let passkeys = passkeys().email_links("hello@example.com", "/sign-in", inbox.clone());
+        (passkeys, inbox)
+    }
+
+    fn ask(passkeys: &Passkeys<MemoryAccounts>, email: &str, handle: Option<&str>, cookie: &str) {
+        let request = http::Request::builder()
+            .header("cookie", cookie)
+            .body(
+                serde_json::json!({ "email": email, "handle": handle })
+                    .to_string()
+                    .into_bytes(),
+            )
+            .expect("request");
+        assert_eq!(status(block(passkeys.link_start(request))), 200);
+    }
+
+    fn open(passkeys: &Passkeys<MemoryAccounts>, token: &str, cookie: &str) -> u16 {
+        let request = http::Request::builder()
+            .header("cookie", cookie)
+            .body(
+                serde_json::json!({ "token": token })
+                    .to_string()
+                    .into_bytes(),
+            )
+            .expect("request");
+        status(block(passkeys.link_finish(request)))
+    }
+
+    /// Lets the next test step mail the same address again.
+    fn forget_throttle(passkeys: &Passkeys<MemoryAccounts>, email: &str) {
+        let key = format!("mail:{}", hash(email));
+        let _ = block(passkeys.store.take_ceremony(&key, 0));
+    }
+
+    #[test]
+    fn a_link_works_once_and_in_time() {
+        let (passkeys, inbox) = with_email();
+        ask(&passkeys, " Ann@Example.com ", Some("ann"), "");
+        let token = inbox.token();
+        assert!(
+            inbox.0.borrow()[0]
+                .text
+                .contains("https://example.com/sign-in#")
+        );
+        assert_eq!(open(&passkeys, "guess", ""), 400);
+        assert_eq!(open(&passkeys, &token, ""), 201, "the account is made");
+        assert_eq!(open(&passkeys, &token, ""), 400, "used up");
+        let by_passkey = post(serde_json::json!({"handle": "ann"}));
+        assert_eq!(status(block(passkeys.sign_in_start(by_passkey))), 401);
+
+        // The same address signs the same account in, whatever name is asked for.
+        forget_throttle(&passkeys, "ann@example.com");
+        ask(&passkeys, "ann@example.com", Some("someone-else"), "");
+        assert_eq!(open(&passkeys, &inbox.token(), ""), 200);
+        assert_eq!(passkeys.store.users.borrow().len(), 1);
+
+        let link = Ceremony::Link {
+            email: "ann@example.com".into(),
+            handle: None,
+            add_to: None,
+        };
+        let data = serde_json::to_string(&link).expect("json");
+        block(passkeys.store.put_ceremony(&hash("late"), &data, now() - 1)).expect("stored");
+        assert_eq!(open(&passkeys, "late", ""), 400, "expired");
+    }
+
+    #[test]
+    fn one_address_is_mailed_once_a_minute() {
+        let (passkeys, inbox) = with_email();
+        ask(&passkeys, "ann@example.com", None, "");
+        ask(&passkeys, "ANN@example.com", None, "");
+        assert_eq!(inbox.0.borrow().len(), 1);
+        // Without a name, an unknown address makes no account.
+        assert_eq!(open(&passkeys, &inbox.token(), ""), 404);
+    }
+
+    #[test]
+    fn an_address_is_added_only_by_the_browser_that_asked() {
+        let (passkeys, inbox) = with_email();
+        let (mallory, _) = sign_in(&passkeys, "mallory");
+        // Mallory asks for Ann's address; Ann opens the mail.
+        ask(&passkeys, "ann@example.com", None, &mallory);
+        assert_eq!(open(&passkeys, &inbox.token(), ""), 401);
+        assert!(passkeys.store.emails.borrow().is_empty());
+
+        let (ann, _) = sign_in(&passkeys, "ann");
+        forget_throttle(&passkeys, "ann@example.com");
+        ask(&passkeys, "ann@example.com", None, &ann);
+        assert_eq!(open(&passkeys, &inbox.token(), &ann), 200);
+        // A stolen session cannot move the account to another address.
+        ask(&passkeys, "thief@example.com", None, &ann);
+        assert_eq!(open(&passkeys, &inbox.token(), &ann), 409);
     }
 
     #[test]

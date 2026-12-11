@@ -12,3 +12,7 @@ binding = "DB"
 database_name = "passkeys"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "../../crates/spodeian-site/migrations/accounts"
+
+[[kv_namespaces]]
+binding = "OUTBOX"
+id = "00000000000000000000000000000000"
