@@ -15,8 +15,8 @@ features() {
     for f in "" $(sed -n '/^\[features\]/,/^\[[^f]/s/^\([a-z0-9_-]*\) = .*/\1/p' "crates/spodeian-$c/Cargo.toml"); do
       [ "$f" = default ] && continue
       cargo check -p "spodeian-$c" --no-default-features ${f:+--features "$f"} || status=1
-      case $f in
-        web | server | hydrate | csr) cargo clippy -p "spodeian-$c" --features "$f" \
+      case $c:$f in
+        *:web | *:server | *:hydrate | *:csr | ui:accesskit | ui:site) cargo clippy -p "spodeian-$c" --features "$f" \
           --target wasm32-unknown-unknown -- -D warnings || status=1 ;;
       esac
     done
