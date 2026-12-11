@@ -239,9 +239,19 @@ pub fn Blocks(site: &'static SiteManifest, blocks: &'static [Block]) -> impl Int
         .collect_view()
 }
 
+/// The inline loader. Browsers read CRLF in a script as LF before checking its CSP hash, so a
+/// Windows checkout's line endings must not reach the page.
+fn surface_loader(name: &str) -> String {
+    include_str!("surface.js")
+        .replace("\r\n", "\n")
+        .replace("NAME", name)
+}
+
 /// An egui canvas inside a page: space reserved, the manifest's fallback text over it, and the
 /// surface's own module (crate `egui-<name>`, exporting `start(canvas_id)`) loaded late.
 /// Tab and Escape leave it, and links before and after skip past it without JavaScript.
+/// Escape leaves unless an egui popup or modal is open, so a surface can't use the key for
+/// anything else.
 /// Place each surface at most once on a page.
 // shortcut: the inline loader runs on full page loads only; run it on mount when a
 // client-routed (hydrate or CSR) site first embeds a surface.
@@ -268,7 +278,7 @@ pub fn EguiSurface(site: &'static SiteManifest, name: &'static str) -> impl Into
                 "Back to before the interactive area"
             </a>
         </p>
-        <script type="module" inner_html=include_str!("surface.js").replace("NAME", name)></script>
+        <script type="module" inner_html=surface_loader(name)></script>
     }
 }
 
@@ -431,6 +441,7 @@ mod tests {
             Block::EguiSurface("missing"),
         ];
         let html = render_document(&SITE, "", || view! { <Blocks site=&SITE blocks=BODY /> });
+        assert!(!html.contains('\r'));
         for part in [
             "<h2>Times</h2>",
             "5 &lt; 6 &amp; more",

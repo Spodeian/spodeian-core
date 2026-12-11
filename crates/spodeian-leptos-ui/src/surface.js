@@ -28,6 +28,8 @@
   const keydown = (e) => {
     const active = document.activeElement;
     if (!surface || !host.contains(active)) return;
+    // Shortcuts and input-method composition are not ours.
+    if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229) return;
     const stop = () => {
       e.preventDefault();
       e.stopPropagation();
@@ -41,6 +43,8 @@
       (x) => x.tabIndex >= 0,
     );
     const at = controls.indexOf(active);
+    // eframe's text box, in use after a click into a text field: egui moves on itself.
+    if (at < 0 && active !== canvas) return;
     if (at < 0) {
       // On the canvas: step into the surface from the matching end.
       const first = controls[e.shiftKey ? controls.length - 1 : 0];
@@ -62,7 +66,13 @@
     window.addEventListener("keydown", keydown, true);
     const module = await import("/egui/NAME/NAME.js");
     await module.default();
+    const was = document.activeElement;
     await module.start(canvas.id);
+    // eframe takes focus as it starts; give it back to wherever the visitor was.
+    if (!host.contains(was) && host.contains(document.activeElement)) {
+      document.activeElement.blur();
+      if (was !== document.body) was.focus({ preventScroll: true });
+    }
     surface = module;
     host.querySelector(".sk-surface-fallback").hidden = true;
   }).observe(host);

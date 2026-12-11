@@ -123,6 +123,9 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
   await page.goto("/classes");
   const turn = page.getByRole("button", { name: "Turn the pot" });
   await turn.waitFor({ state: "attached", timeout: 30_000 });
+  // Loading must not pull focus into the surface.
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BODY");
   const before = page.getByRole("link", { name: "Skip the interactive area" });
   const after = page.getByRole("link", { name: "Back to before the interactive area" });
   // egui handles keys a frame at a time.
