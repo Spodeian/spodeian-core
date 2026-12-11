@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added
+
+- Accounts: `EXPORT` (everything held about the signed-in member, as a download) and
+  `DELETE_ACCOUNT` (the member types their own name; their account, passkeys and sessions go
+  in one transaction). `Passkeys::holds` registers a `UserData` for other places that keep a
+  member's data, so export includes it and deletion erases it first. `AccountStore` gains
+  `account` and `delete_user`; an implementation outside core must add them.
+
 ## [4.3.0] - 2026-12-12
 
 `spodeian-ui` is 1.3. Everything below is for the site kit and is new; nothing existing changes.

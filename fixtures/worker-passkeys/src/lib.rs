@@ -3,8 +3,8 @@
 
 use spodeian_site::manifest::{ApiRoute, Auth, Limit, Method, SiteManifest, Trust};
 use spodeian_site::server::{
-    D1Accounts, END_SESSION, KvOutbox, LINK_FINISH, LINK_START, ME, Outbox, Passkeys,
-    PreviewMailer, REGISTER_FINISH, REGISTER_START, Router, SESSIONS, SIGN_IN_FINISH,
+    D1Accounts, DELETE_ACCOUNT, END_SESSION, EXPORT, KvOutbox, LINK_FINISH, LINK_START, ME, Outbox,
+    Passkeys, PreviewMailer, REGISTER_FINISH, REGISTER_START, Router, SESSIONS, SIGN_IN_FINISH,
     SIGN_IN_START, SIGN_OUT, Turnstile, mode, serve,
 };
 use worker::{Context, Env, HttpRequest, HttpResponse, event};
@@ -46,6 +46,8 @@ static SITE: SiteManifest = SiteManifest {
         signed_in(SESSIONS, Method::Get, "/api/v1/me/sessions"),
         signed_in(SIGN_OUT, Method::Post, "/api/v1/me/sign-out"),
         signed_in(END_SESSION, Method::Post, "/api/v1/me/sessions/end"),
+        signed_in(EXPORT, Method::Get, "/api/v1/me/export"),
+        signed_in(DELETE_ACCOUNT, Method::Post, "/api/v1/me/delete"),
     ],
     ..SiteManifest::DEFAULTS
 };
