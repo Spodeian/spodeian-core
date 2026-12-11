@@ -97,6 +97,27 @@ test("the egui app is usable through the accessibility tree", async ({ page }) =
   expect(seen).toEqual([]);
 });
 
+test("the account menu works from the keyboard and asks for the name before deleting", async ({ page }) => {
+  test.skip(!has("egui"), "no egui app");
+  const seen = errors(page);
+  await page.goto("/app/");
+  const menu = page.getByRole("button", { name: "Account: demo" });
+  await menu.focus({ timeout: 30_000 });
+  await page.keyboard.press("Enter");
+  const del = page.getByRole("button", { name: "Delete account" });
+  await del.waitFor({ state: "attached" });
+  // Not offered until the member's own name is typed.
+  await expect(del).toBeDisabled();
+  await page.getByRole("textbox", { name: "Type your name to delete the account" }).focus();
+  await page.keyboard.type("demo");
+  await expect(del).toBeEnabled();
+  await del.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Account says: Delete")).toBeAttached();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeAttached();
+  expect(seen).toEqual([]);
+});
+
 test("an embedded egui surface loads late and follows the page's theme", async ({ page }) => {
   test.skip(!has("surface"), "no embedded surface");
   const seen = errors(page);
