@@ -140,6 +140,14 @@ async fn a_legacy_database_record_moves_across_once_and_unreadable_ones_are_kept
         .unwrap();
     assert_eq!(loaded.unwrap().title, "from web state store");
     // The old database is gone, so a tab still on the old version cannot save into it.
+    // The browser deletes it shortly after being asked, not at once.
+    let pause = js_sys::Promise::new(&mut |resolve, _| {
+        let window = web_sys::window().unwrap();
+        window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 200)
+            .unwrap();
+    });
+    wasm_bindgen_futures::JsFuture::from(pause).await.unwrap();
     assert!(old.put_bytes("session", b"late").await.is_err());
     store.close();
 
