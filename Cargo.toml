@@ -18,7 +18,7 @@ members = [
 [workspace.package]
 # Release version of the workspace as a whole: each release is tagged `v<version>`. Every
 # crate sets its own version in its manifest, bumped by semver for that crate's own changes.
-version = "4.0.0"
+version = "4.1.0"
 authors = ["Liam <spodeian@proton.me>"]
 edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
