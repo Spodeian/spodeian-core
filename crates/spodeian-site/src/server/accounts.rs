@@ -81,6 +81,7 @@ pub const ACCOUNTS_SCHEMA: &str = concat!(
     include_str!("../../migrations/accounts/0002_sessions.sql"),
     include_str!("../../migrations/accounts/0003_email.sql"),
     include_str!("../../migrations/accounts/0004_profiles.sql"),
+    include_str!("../../migrations/accounts/0005_moderation.sql"),
 );
 
 /// Seconds a browser has to answer a challenge.
@@ -876,7 +877,7 @@ fn handle(request: &Request) -> Result<String, Problem> {
     valid_handle(&body::<Start>(request)?.handle)
 }
 
-fn valid_handle(handle: &str) -> Result<String, Problem> {
+pub(super) fn valid_handle(handle: &str) -> Result<String, Problem> {
     let handle = handle.trim().to_ascii_lowercase();
     let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c);
     if (3..=32).contains(&handle.len()) && handle.chars().all(allowed) {

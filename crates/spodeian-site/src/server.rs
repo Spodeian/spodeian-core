@@ -13,6 +13,8 @@ mod abuse;
 mod accounts;
 mod enquiry;
 #[cfg(feature = "accounts")]
+mod moderation;
+#[cfg(feature = "accounts")]
 mod profiles;
 mod publish;
 
@@ -662,6 +664,13 @@ pub use enquiry::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use enquiry::{CloudflareMailer, KvOutbox};
+#[cfg(all(feature = "accounts", target_arch = "wasm32"))]
+pub use moderation::D1Moderation;
+#[cfg(feature = "accounts")]
+pub use moderation::{
+    BLOCK, MUTE, MemoryModeration, Moderation, ModerationStore, Outcome, QUEUE, RELATIONS, REPORT,
+    RESOLVE, Relation, Report, UNBLOCK, UNMUTE,
+};
 #[cfg(all(feature = "accounts", target_arch = "wasm32"))]
 pub use profiles::D1Profiles;
 #[cfg(feature = "accounts")]

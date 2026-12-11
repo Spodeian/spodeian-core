@@ -16,6 +16,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `/data/u/{handle}.json`; it is registered with `Passkeys::holds`, so export includes the
   profile and deleting the account unpublishes both files. Fixture `site-accounts` shows it
   on R2 and D1.
+- Moderation (plan §15.9): `Moderation` with routes `REPORT`, `BLOCK`/`UNBLOCK`, `MUTE`/`UNMUTE`,
+  `RELATIONS` (the member's own lists) and, for staff, `QUEUE` and `RESOLVE`. Taking a profile
+  down (`Profiles::take_down`) deletes its files, keeps bulk republish from bringing it back and
+  stops the member editing it. `ModerationStore` with `D1Moderation` and `MemoryModeration`,
+  migration `0005_moderation.sql`; blocks and mutes are in the member's export and erased with
+  the account, and reports lose their reporter. Blocks are lists the client applies; there is
+  no content to hide yet.
 - `Profiles::republish_all` and the admin route `PROFILES_REPUBLISH`: rebuilds every published
   profile file from D1, identical to the first publish (`ProfileStore::list` pages by account
   id). A project calls it after changing its page template.
