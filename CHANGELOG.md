@@ -8,6 +8,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ### Added
 
 - `Blocks`: the content blocks drawn as a page body, for projects that write no views.
+- Embedded egui surfaces: the `EguiSurface` component and `spodeian_ui::web::run_surface`
+  (feature `surface`). Keyboard focus can't yet leave a surface with Tab or Escape.
 - `spodeian-site` feature `accounts`: passkey register and sign-in (`server::Passkeys`,
   `D1Accounts`, `ACCOUNTS_SCHEMA`). A project using it must patch `webauthn-rs-core`; see
   `vendor/webauthn-rs-core/PATCH.md`.

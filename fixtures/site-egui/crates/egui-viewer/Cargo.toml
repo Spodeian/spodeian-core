@@ -1,0 +1,14 @@
+[package]
+name = "egui-viewer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+shared = { path = "../../shared" }
+spodeian-ui = { path = "../../../../crates/spodeian-ui", features = ["surface"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"

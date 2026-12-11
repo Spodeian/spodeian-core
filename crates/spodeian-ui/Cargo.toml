@@ -25,6 +25,8 @@ egui-focus-recovery = { version = "0.38", optional = true }
 site = ["dep:spodeian-site"]
 # `web::install_accesskit`.
 accesskit = ["dep:egui-focus-recovery", "dep:egui-web-accesskit"]
+# `web::run_surface`, an egui canvas inside a page.
+surface = ["accesskit", "site", "dep:eframe", "dep:wasm-bindgen", "dep:web-sys"]
 
 [lints]
 workspace = true
@@ -37,7 +39,10 @@ module_missing = "warn"
 struct_missing = "warn"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow"], optional = true }
 egui-web-accesskit = { version = "0.38", optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Document", "HtmlCanvasElement", "Window"] }
 spodeian-site = { workspace = true, optional = true, features = ["web"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

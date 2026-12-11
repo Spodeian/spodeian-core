@@ -199,7 +199,7 @@ pub fn SiteShell(
 /// A page body from content blocks, for projects that write no views. The page's `<h1>` stays
 /// the caller's, so [`Block::Heading`] is an `<h2>`.
 ///
-/// An egui surface shows its fallback text, inside the placeholder the build checks for.
+/// An egui surface block is an [`EguiSurface`].
 #[component]
 pub fn Blocks(site: &'static SiteManifest, blocks: &'static [Block]) -> impl IntoView {
     blocks
@@ -234,21 +234,42 @@ pub fn Blocks(site: &'static SiteManifest, blocks: &'static [Block]) -> impl Int
                 </p>
             }
             .into_any(),
-            Block::EguiSurface(name) => {
-                let fallback = site
-                    .egui
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.fallback);
-                view! {
-                    <div data-spodeian-surface=name>
-                        <p>{fallback}</p>
-                    </div>
-                }
-                .into_any()
-            }
+            Block::EguiSurface(name) => view! { <EguiSurface site=site name=name /> }.into_any(),
         })
         .collect_view()
+}
+
+/// Loads a surface's module once it scrolls into view. The fallback stays if that fails.
+fn surface_loader(name: &str) -> String {
+    format!(
+        "(()=>{{const c=document.getElementById('sk-canvas-{name}');\
+         new IntersectionObserver(async(es,o)=>{{\
+         if(!es.some(e=>e.isIntersecting))return;o.disconnect();\
+         const m=await import('/egui/{name}/{name}.js');await m.default();\
+         await m.start(c.id);c.parentElement.querySelector('.sk-surface-fallback').hidden=true;\
+         }}).observe(c.parentElement);}})();"
+    )
+}
+
+/// An egui canvas inside a page: space reserved, the manifest's fallback text over it, and the
+/// surface's own module (crate `egui-<name>`, exporting `start(canvas_id)`) loaded late.
+/// Place each surface at most once on a page.
+// shortcut: the inline loader runs on full page loads only; run it on mount when a
+// client-routed (hydrate or CSR) site first embeds a surface.
+#[component]
+pub fn EguiSurface(site: &'static SiteManifest, name: &'static str) -> impl IntoView {
+    let fallback = site
+        .egui
+        .iter()
+        .find(|s| s.name == name)
+        .map(|s| s.fallback);
+    view! {
+        <div class="sk-surface" data-spodeian-surface=name>
+            <canvas id=format!("sk-canvas-{name}")></canvas>
+            <p class="sk-surface-fallback">{fallback}</p>
+        </div>
+        <script type="module" inner_html=surface_loader(name)></script>
+    }
 }
 
 /// The absolute address of a path on the site.
@@ -418,6 +439,7 @@ mod tests {
             "<summary>Bring?</summary>",
             "href=\"/book\"",
             "data-spodeian-surface=\"missing\"",
+            "import('/egui/missing/missing.js')",
         ] {
             assert!(html.contains(part), "{part} in {html}");
         }

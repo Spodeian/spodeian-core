@@ -46,11 +46,18 @@ pub static SITE: SiteManifest = SiteManifest {
         kind: NoticeKind::Info,
         text: "Classes are for adults.",
     }],
-    egui: &[EguiSurface {
-        name: "app",
-        mount: Mount::Page("/app/"),
-        fallback: "The glaze planner needs JavaScript and WebAssembly.",
-    }],
+    egui: &[
+        EguiSurface {
+            name: "app",
+            mount: Mount::Page("/app/"),
+            fallback: "The glaze planner needs JavaScript and WebAssembly.",
+        },
+        EguiSurface {
+            name: "viewer",
+            mount: Mount::Embedded,
+            fallback: "The pot viewer needs JavaScript and WebAssembly.",
+        },
+    ],
     ..SiteManifest::DEFAULTS
 };
 const _: () = SITE.validate();

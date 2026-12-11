@@ -97,6 +97,26 @@ test("the egui app is usable through the accessibility tree", async ({ page }) =
   expect(seen).toEqual([]);
 });
 
+test("an embedded egui surface loads late and follows the page's theme", async ({ page }) => {
+  test.skip(!has("surface"), "no embedded surface");
+  const seen = errors(page);
+  await page.goto("/classes");
+  const turn = page.getByRole("button", { name: "Turn the pot" });
+  await turn.focus({ timeout: 30_000 });
+  await expect(page.locator(".sk-surface-fallback")).toBeHidden();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Turns: 1")).toBeAttached();
+  const theme = page.getByText("Viewer theme:");
+  const before = await theme.textContent();
+  // Buttons cycle dark, light, then the high contrast pair: at most two clicks flip dark.
+  for (let i = 0; i < 2 && (await theme.textContent()) === before; i++) {
+    await page.locator("[data-sk-pref=theme]").first().click();
+    await page.waitForTimeout(500);
+  }
+  await expect(theme).not.toHaveText(before ?? "");
+  expect(seen).toEqual([]);
+});
+
 test("an unknown path says there is nothing there", async ({ page, request }) => {
   // A client-side app is served its shell for any path; the app itself says not found.
   if (has("spa")) {

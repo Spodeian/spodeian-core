@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use leptos::prelude::*;
 use shared::SITE;
-use spodeian_leptos_ui::site::{PageMeta, SiteShell, render_document};
+use spodeian_leptos_ui::site::{EguiSurface, PageMeta, SiteShell, render_document};
 use spodeian_site::build::pipeline::Error;
 use spodeian_site::build::xtask::{XtaskConfig, main_with};
 use spodeian_site::manifest::PageDef;
@@ -22,6 +22,8 @@ fn render(page: &PageDef) -> Result<String, Error> {
                     <PageMeta site=&SITE page=page />
                     <h1>{page.title}</h1>
                     <p>{page.description}</p>
+                    {(page.id == "classes")
+                        .then(|| view! { <EguiSurface site=&SITE name="viewer" /> })}
                 </SiteShell>
             }
         })
