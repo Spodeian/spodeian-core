@@ -3733,6 +3733,7 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "spodeian-site",
  "spodeian-tokens",
  "spodeian-web-utils",

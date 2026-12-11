@@ -34,6 +34,7 @@ accounts = [
     "server",
     "dep:getrandom03",
     "dep:getrandom04",
+    "dep:sha2",
     "dep:uuid",
     "dep:webauthn-rs",
     "dep:webauthn-rs-core",
@@ -54,6 +55,7 @@ http = { version = "1", optional = true }
 webauthn-rs = { version = "=0.6.2", features = ["danger-allow-state-serialisation"], optional = true }
 webauthn-rs-core = { version = "=0.6.2", optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
+sha2 = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 futures-util = { version = "0.3", optional = true }

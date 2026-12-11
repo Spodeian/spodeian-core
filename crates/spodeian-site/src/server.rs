@@ -148,6 +148,31 @@ fn respond(status: StatusCode, content_type: &'static str, body: &serde_json::Va
     response
 }
 
+/// Who a [`Auth::Session`] request comes from. Handlers read it from the request's
+/// extensions.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    /// The account's id.
+    pub user: String,
+    /// The account's handle.
+    pub handle: String,
+    /// The public id of this session, not its secret.
+    pub session: String,
+}
+
+/// Recognises signed-in visitors.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+pub trait Sessions {
+    /// The account behind this request's cookie, if it has a live session.
+    fn signed_in<'a>(
+        &'a self,
+        request: &'a Request,
+    ) -> LocalFuture<'a, Result<Option<SignedIn>, Problem>>;
+}
+
 type AdminCheck = Box<dyn Fn(&Request) -> bool>;
 type Handler = Box<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Result<Response, Problem>>>>>;
 
@@ -161,6 +186,7 @@ pub struct Router {
     admin: Option<AdminCheck>,
     limiter: Option<Box<dyn RateLimit>>,
     replays: Option<Box<dyn Replays>>,
+    sessions: Option<Box<dyn Sessions>>,
 }
 
 impl Router {
@@ -174,6 +200,7 @@ impl Router {
             admin: None,
             limiter: None,
             replays: None,
+            sessions: None,
         }
     }
 
@@ -213,6 +240,13 @@ impl Router {
         self
     }
 
+    /// How [`Auth::Session`] routes recognise visitors. Without it they refuse everyone.
+    #[must_use]
+    pub fn sessions(mut self, sessions: impl Sessions + 'static) -> Self {
+        self.sessions = Some(Box::new(sessions));
+        self
+    }
+
     /// Answers one request.
     pub async fn handle(&self, request: Request) -> Response {
         // A plain `<form>` post (no wasm) asks for a page, so errors must be readable (§15.5).
@@ -230,7 +264,7 @@ impl Router {
         })
     }
 
-    async fn dispatch(&self, request: Request) -> Result<Response, Problem> {
+    async fn dispatch(&self, mut request: Request) -> Result<Response, Problem> {
         let path = request.uri().path();
         if path == HEALTH_PATH && request.method() == http::Method::GET {
             return Ok(self.health());
@@ -252,9 +286,10 @@ impl Router {
                 Problem::new(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed here.")
             })?;
 
-        // Webhooks verify the sender's signature instead (§15.6).
+        // Webhooks verify the sender's signature instead (§15.6). A cookie is sent by the
+        // browser itself, so a session route is checked whatever else it says.
         if route.method != Method::Get
-            && !route.why.contains(&Trust::Inbound)
+            && (route.auth == Auth::Session || !route.why.contains(&Trust::Inbound))
             && !same_origin(&request)
         {
             return Err(Problem::new(
@@ -263,11 +298,8 @@ impl Router {
             ));
         }
         match route.auth {
-            Auth::Public => {}
-            // shortcut: no accounts yet, so session routes refuse everyone; P12c adds sessions.
-            Auth::Session => {
-                return Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."));
-            }
+            // Sessions are looked up after the rate limit: it costs a database read.
+            Auth::Public | Auth::Session => {}
             Auth::Admin => {
                 if !self.admin.as_ref().is_some_and(|check| check(&request)) {
                     return Err(Problem::new(StatusCode::FORBIDDEN, "Staff only."));
@@ -300,6 +332,20 @@ impl Router {
             None => {}
         }
 
+        let mut who = String::new();
+        if route.auth == Auth::Session {
+            let signed_in = match &self.sessions {
+                Some(sessions) => sessions.signed_in(&request).await?,
+                None => None,
+            };
+            let signed_in = signed_in
+                .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
+            who.clone_from(&signed_in.user);
+            request.extensions_mut().insert(signed_in);
+        }
+        // Borrowed again: the request has just been changed.
+        let ip = client_ip(&request).unwrap_or("unknown");
+
         let (_, handler) = self
             .handlers
             .iter()
@@ -320,7 +366,7 @@ impl Router {
                     })?;
                 self.replays
                     .as_ref()
-                    .map(|store| (store, format!("idem:{}|{ip}|{key}", route.id)))
+                    .map(|store| (store, format!("idem:{}|{ip}|{who}|{key}", route.id)))
             }
             _ => None,
         };
@@ -523,8 +569,8 @@ pub use abuse::{CloudflareRateLimit, CloudflareTurnstile, KvReplays};
 pub use accounts::D1Accounts;
 #[cfg(feature = "accounts")]
 pub use accounts::{
-    ACCOUNTS_SCHEMA, AccountStore, MemoryAccounts, Passkeys, REGISTER_FINISH, REGISTER_START,
-    SIGN_IN_FINISH, SIGN_IN_START, User,
+    ACCOUNTS_SCHEMA, AccountStore, END_SESSION, ME, MemoryAccounts, Passkeys, REGISTER_FINISH,
+    REGISTER_START, SESSIONS, SIGN_IN_FINISH, SIGN_IN_START, SIGN_OUT, Session, User,
 };
 pub use enquiry::{
     ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, OUTBOX_ROUTE, Outbox,

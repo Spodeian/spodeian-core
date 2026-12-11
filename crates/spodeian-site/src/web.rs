@@ -184,3 +184,18 @@ pub mod prefs {
 }
 
 pub use prefs::{apply_for_site, apply_to_document, load_web, save_web, system_preferences};
+
+/// Accounts in the browser.
+///
+/// **Stability: Experimental** · **Contexts: browser**
+#[cfg(target_arch = "wasm32")]
+pub mod accounts {
+    use wasm_bindgen::prelude::wasm_bindgen;
+
+    #[wasm_bindgen(module = "/src/forget.js")]
+    extern "C" {
+        /// Call after signing out, so a shared computer keeps nothing of the account's.
+        #[wasm_bindgen(catch, js_name = forgetAccount)]
+        pub async fn forget_account(site: &str, user: &str) -> Result<(), wasm_bindgen::JsValue>;
+    }
+}
