@@ -133,6 +133,18 @@ html:not([data-theme]) .sk-prefs {
   flex-wrap: wrap;
   gap: 2rem;
 }
+.sk-surface {
+  position: relative;
+  height: 24rem;
+}
+.sk-surface canvas {
+  width: 100%;
+  height: 100%;
+}
+.sk-surface-fallback {
+  position: absolute;
+  inset: 0 0 auto;
+}
 .sk-main img {
   max-width: 100%;
   height: auto;

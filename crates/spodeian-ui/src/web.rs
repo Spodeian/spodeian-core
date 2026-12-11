@@ -15,6 +15,73 @@ pub fn install_accesskit(ctx: &egui::Context, canvas_id: &str) {
     ctx.add_plugin(egui_focus_recovery::FocusRecoveryPlugin::default());
 }
 
+/// Runs `ui` on the canvas with id `canvas_id`, which an `EguiSurface` placed in a page. It
+/// follows the visitor's preferences, including changes made with the page's own controls.
+///
+/// Call it from the surface crate's exported `start(canvas_id)`.
+#[cfg(all(target_arch = "wasm32", feature = "surface"))]
+pub async fn run_surface(
+    canvas_id: String,
+    site: &'static spodeian_site::manifest::SiteManifest,
+    mut ui: impl FnMut(&mut egui::Ui) + 'static,
+) -> Result<(), wasm_bindgen::JsValue> {
+    use std::{cell::Cell, rc::Rc};
+    use wasm_bindgen::{JsCast as _, closure::Closure};
+
+    struct Surface<F>(F);
+    impl<F: FnMut(&mut egui::Ui)> eframe::App for Surface<F> {
+        fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+            (self.0)(ui);
+        }
+    }
+
+    let window = web_sys::window().ok_or("no window")?;
+    let canvas = window
+        .document()
+        .and_then(|d| d.get_element_by_id(&canvas_id))
+        .ok_or("no canvas")?
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    let host = canvas.parent_element().ok_or("the canvas has no parent")?;
+    eframe::WebRunner::new()
+        .start(
+            canvas,
+            eframe::WebOptions::default(),
+            Box::new(move |cc| {
+                install_accesskit(&cc.egui_ctx, &canvas_id);
+                let changed = Rc::new(Cell::new(true));
+                let ctx = cc.egui_ctx.clone();
+                let flag = changed.clone();
+                let listener = Closure::<dyn FnMut()>::new(move || {
+                    flag.set(true);
+                    // egui draws only when asked.
+                    ctx.request_repaint();
+                });
+                window
+                    .add_event_listener_with_callback(
+                        spodeian_site::prefs::PREFS_EVENT,
+                        listener.as_ref().unchecked_ref(),
+                    )
+                    .map_err(|e| format!("{e:?}"))?;
+                // Lives as long as the page.
+                listener.forget();
+                let mut prefs = spodeian_site::prefs::Preferences::default();
+                Ok(Box::new(Surface(move |root: &mut egui::Ui| {
+                    if changed.take() {
+                        prefs = spodeian_site::web::prefs::load_web(site.id);
+                    }
+                    crate::site::apply_prefs(root.ctx(), site, &prefs);
+                    egui::CentralPanel::default().show(root, |panel| ui(panel));
+                })))
+            }),
+        )
+        .await?;
+    // eframe adds a hidden text box for keyboard input and gives it no name.
+    if let Some(input) = host.query_selector("input")? {
+        input.set_attribute("aria-label", "Text entry")?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

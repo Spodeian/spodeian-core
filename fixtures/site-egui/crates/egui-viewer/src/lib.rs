@@ -1,0 +1,23 @@
+//! A one-button egui surface embedded in the classes page.
+#![cfg(target_arch = "wasm32")]
+
+use wasm_bindgen::prelude::*;
+
+/// Called by the page's loader.
+#[wasm_bindgen]
+pub async fn start(canvas_id: String) -> Result<(), JsValue> {
+    let mut turns = 0;
+    spodeian_ui::web::run_surface(canvas_id, &shared::SITE, move |ui| {
+        if ui.button("Turn the pot").clicked() {
+            turns += 1;
+        }
+        ui.label(format!("Turns: {turns}"));
+        let theme = if ui.visuals().dark_mode {
+            "dark"
+        } else {
+            "light"
+        };
+        ui.label(format!("Viewer theme: {theme}"));
+    })
+    .await
+}
