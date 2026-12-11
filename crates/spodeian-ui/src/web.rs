@@ -15,6 +15,34 @@ pub fn install_accesskit(ctx: &egui::Context, canvas_id: &str) {
     ctx.add_plugin(egui_focus_recovery::FocusRecoveryPlugin::default());
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "surface"))]
+thread_local! {
+    static SURFACE: std::cell::OnceCell<egui::Context> = const { std::cell::OnceCell::new() };
+}
+
+/// Exported by every surface module, for the page's loader: drops egui's keyboard focus so
+/// the page can take it. Answers `false`, and keeps focus, while a popup or modal is open.
+#[cfg(all(target_arch = "wasm32", feature = "surface"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+#[must_use]
+pub fn release_focus() -> bool {
+    SURFACE.with(|surface| {
+        let Some(ctx) = surface.get() else {
+            return true;
+        };
+        if egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return false;
+        }
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        ctx.request_repaint();
+        true
+    })
+}
+
 /// Runs `ui` on the canvas with id `canvas_id`, which an `EguiSurface` placed in a page. It
 /// follows the visitor's preferences, including changes made with the page's own controls.
 ///
@@ -48,6 +76,8 @@ pub async fn run_surface(
             eframe::WebOptions::default(),
             Box::new(move |cc| {
                 install_accesskit(&cc.egui_ctx, &canvas_id);
+                // One surface per module, so this is set once.
+                SURFACE.with(|surface| surface.set(cc.egui_ctx.clone()).ok());
                 let changed = Rc::new(Cell::new(true));
                 let ctx = cc.egui_ctx.clone();
                 let flag = changed.clone();

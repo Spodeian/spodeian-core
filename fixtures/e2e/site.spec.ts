@@ -117,6 +117,49 @@ test("an embedded egui surface loads late and follows the page's theme", async (
   expect(seen).toEqual([]);
 });
 
+test("the keyboard can get through and out of an embedded surface", async ({ page }) => {
+  test.skip(!has("surface"), "no embedded surface");
+  const seen = errors(page);
+  await page.goto("/classes");
+  const turn = page.getByRole("button", { name: "Turn the pot" });
+  await turn.waitFor({ state: "attached", timeout: 30_000 });
+  const before = page.getByRole("link", { name: "Skip the interactive area" });
+  const after = page.getByRole("link", { name: "Back to before the interactive area" });
+  // egui handles keys a frame at a time.
+  const press = async (key: string) => {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(250);
+  };
+
+  await turn.focus();
+  await press("Escape");
+  await expect(after).toBeFocused();
+
+  for (const [key, from, to] of [
+    ["Tab", before, after],
+    ["Shift+Tab", after, before],
+  ] as const) {
+    await from.focus();
+    let presses = 0;
+    let visited = false;
+    while (presses++ < 20 && !(await to.evaluate((el) => el === document.activeElement))) {
+      await press(key);
+      visited ||= await turn.evaluate((el) => el === document.activeElement);
+    }
+    await expect(to, key).toBeFocused();
+    expect(visited, `${key} passes through the surface`).toBe(true);
+  }
+
+  // With a menu open, Escape closes it and stays inside.
+  await page.getByRole("button", { name: "Glaze" }).focus();
+  await press("Enter");
+  await expect(page.getByText("Celadon")).toBeAttached();
+  await press("Escape");
+  await expect(page.getByText("Celadon")).not.toBeAttached();
+  await expect(after).not.toBeFocused();
+  expect(seen).toEqual([]);
+});
+
 test("an unknown path says there is nothing there", async ({ page, request }) => {
   // A client-side app is served its shell for any path; the app itself says not found.
   if (has("spa")) {
