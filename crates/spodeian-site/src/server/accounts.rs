@@ -32,13 +32,14 @@ use webauthn_rs::prelude::{
 
 use super::enquiry::plausible_email;
 use super::{
-    Email, LocalFuture, Mailer, Problem, Request, Response, Router, Sessions, SignedIn, json,
+    Email, LocalFuture, Mailer, Problem, Request, Response, Router, Sessions, SignedIn, Turnstile,
+    client_ip, json,
 };
 
 /// Without the patch the Worker panics at the first ceremony, so it must not build.
 const _: () = webauthn_rs_core::SPODEIAN_WASM_PATCH;
 
-/// Route id: takes `{"handle"}`, answers `{"ceremony","options"}`.
+/// Route id: takes `{"handle","cf-turnstile-response"}`, answers `{"ceremony","options"}`.
 pub const REGISTER_START: &str = "passkey-register-start";
 /// Route id: takes `{"ceremony","credential"}` and creates the account.
 pub const REGISTER_FINISH: &str = "passkey-register-finish";
@@ -55,7 +56,7 @@ pub const SESSIONS: &str = "sessions";
 /// Route id: takes `{"session"}` and ends that one.
 pub const END_SESSION: &str = "end-session";
 
-/// Route id: takes `{"email","handle"?}` and mails a sign-in link.
+/// Route id: takes `{"email","handle"?,"cf-turnstile-response"}` and mails a sign-in link.
 pub const LINK_START: &str = "email-link-start";
 /// Route id: takes `{"token"}` from the link.
 pub const LINK_FINISH: &str = "email-link-finish";
@@ -212,6 +213,13 @@ struct Start {
     handle: String,
 }
 
+/// The token the Turnstile widget adds.
+#[derive(Deserialize)]
+struct Widget {
+    #[serde(default, rename = "cf-turnstile-response")]
+    token: String,
+}
+
 #[derive(Deserialize)]
 struct Finish<C> {
     ceremony: String,
@@ -227,7 +235,10 @@ pub struct Passkeys<S> {
     origin: String,
     site_name: String,
     mail: Option<Mail>,
+    human: Human,
 }
+
+type Human = Box<dyn Fn(String, Option<String>) -> LocalFuture<'static, Result<bool, String>>>;
 
 struct Mail {
     from: String,
@@ -237,11 +248,19 @@ struct Mail {
 
 impl<S: AccountStore + 'static> Passkeys<S> {
     /// For pages served from `origin`, such as `https://example.com`. Passkeys are bound
-    /// to its host name, so changing domains strands them.
+    /// to its host name, so changing domains strands them. `turnstile` guards the two
+    /// routes anyone can use to create accounts or send mail; pick the live or preview one
+    /// with [`ByMode`](super::ByMode).
     ///
     /// # Errors
     /// When `origin` is not a URL with a domain name.
-    pub fn new(origin: &str, site_name: &str, store: S) -> Result<Self, String> {
+    pub fn new<T: Turnstile + 'static>(
+        origin: &str,
+        site_name: &str,
+        store: S,
+        turnstile: T,
+    ) -> Result<Self, String> {
+        let turnstile = Rc::new(turnstile);
         let url = Url::parse(origin).map_err(|e| e.to_string())?;
         let domain = url.domain().ok_or("The origin needs a domain name.")?;
         let webauthn = WebauthnBuilder::new(domain, &url)
@@ -254,6 +273,10 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             origin: url.origin().ascii_serialization(),
             site_name: site_name.to_string(),
             mail: None,
+            human: Box::new(move |token, ip| {
+                let turnstile = turnstile.clone();
+                Box::pin(async move { turnstile.verify(&token, ip.as_deref()).await })
+            }),
         })
     }
 
@@ -299,8 +322,23 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         on!(router, LINK_FINISH, link_finish)
     }
 
+    /// Refuses a request without a good Turnstile token.
+    async fn human(&self, request: &Request) -> Result<(), Problem> {
+        let token = body::<Widget>(request)?.token;
+        let ip = client_ip(request).map(str::to_string);
+        if (self.human)(token, ip).await.map_err(storage)? {
+            return Ok(());
+        }
+        Err(Problem::new(
+            StatusCode::FORBIDDEN,
+            "The human check failed. Please try again.",
+        ))
+    }
+
     async fn register_start(&self, request: Request) -> Result<Response, Problem> {
         let handle = handle(&request)?;
+        // Before the lookup, so names can't be listed by script.
+        self.human(&request).await?;
         // Handles are public (profile pages), so saying one is taken reveals nothing.
         if self.store.user(&handle).await.map_err(storage)?.is_some() {
             return Err(taken());
@@ -438,6 +476,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             ));
         }
         let handle = ask.handle.as_deref().map(valid_handle).transpose()?;
+        self.human(&request).await?;
         // The same answer whether or not the address has an account, and when throttled.
         let sent = json(StatusCode::OK, &serde_json::json!({}));
         let key = format!("mail:{}", hash(&email));
@@ -1409,8 +1448,23 @@ mod tests {
         Request::new(body.to_string().into_bytes())
     }
 
+    /// Passes the token `ok`.
+    struct Token;
+
+    impl Turnstile for Token {
+        async fn verify(&self, token: &str, _: Option<&str>) -> Result<bool, String> {
+            Ok(token == "ok")
+        }
+    }
+
     fn passkeys() -> Passkeys<MemoryAccounts> {
-        Passkeys::new("https://example.com", "Test", MemoryAccounts::default()).expect("builds")
+        Passkeys::new(
+            "https://example.com",
+            "Test",
+            MemoryAccounts::default(),
+            Token,
+        )
+        .expect("builds")
     }
 
     fn status(result: Result<Response, Problem>) -> u16 {
@@ -1420,8 +1474,10 @@ mod tests {
     #[test]
     fn a_challenge_is_answered_once() {
         let passkeys = passkeys();
-        let started = block(passkeys.register_start(post(serde_json::json!({"handle": "Alice"}))))
-            .expect("starts");
+        let started = block(passkeys.register_start(post(
+            serde_json::json!({"handle": "Alice", "cf-turnstile-response": "ok"}),
+        )))
+        .expect("starts");
         let started: serde_json::Value = serde_json::from_slice(started.body()).expect("json");
         let id = started["ceremony"].as_str().expect("id");
         assert!(started["options"]["publicKey"]["challenge"].is_string());
@@ -1610,9 +1666,13 @@ mod tests {
         let request = http::Request::builder()
             .header("cookie", cookie)
             .body(
-                serde_json::json!({ "email": email, "handle": handle })
-                    .to_string()
-                    .into_bytes(),
+                serde_json::json!({
+                    "email": email,
+                    "handle": handle,
+                    "cf-turnstile-response": "ok",
+                })
+                .to_string()
+                .into_bytes(),
             )
             .expect("request");
         assert_eq!(status(block(passkeys.link_start(request))), 200);
@@ -1676,6 +1736,25 @@ mod tests {
         assert_eq!(inbox.0.borrow().len(), 1);
         // Without a name, an unknown address makes no account.
         assert_eq!(open(&passkeys, &inbox.token(), ""), 404);
+    }
+
+    #[test]
+    fn creating_accounts_and_sending_mail_need_a_human() {
+        let (passkeys, inbox) = with_email();
+        for token in [serde_json::json!("bad"), serde_json::Value::Null] {
+            let mut register = serde_json::json!({ "handle": "ann" });
+            let mut link = serde_json::json!({ "email": "ann@example.com" });
+            if !token.is_null() {
+                register["cf-turnstile-response"] = token.clone();
+                link["cf-turnstile-response"] = token.clone();
+            }
+            assert_eq!(status(block(passkeys.register_start(post(register)))), 403);
+            assert_eq!(status(block(passkeys.link_start(post(link)))), 403);
+        }
+        assert!(inbox.0.borrow().is_empty());
+        // Refusals don't use up the address's mail for this minute.
+        ask(&passkeys, "ann@example.com", None, "");
+        assert_eq!(inbox.0.borrow().len(), 1);
     }
 
     #[test]

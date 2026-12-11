@@ -13,6 +13,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - Sessions: a `__Host-` cookie, `me`, session list, ending and sign-out routes, and
   `web::accounts::forget_account`. `Auth::Session` routes now work.
 - Emailed one-time sign-in links (`Passkeys::email_links`), the fallback to passkeys.
+- Accounts: Turnstile on registering and on asking for a link (`Passkeys::new` takes one);
+  signed-in routes are rate-limited per account as well as per address.
 
 ## [4.2.0] - 2026-12-11
 

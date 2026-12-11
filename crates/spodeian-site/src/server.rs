@@ -317,16 +317,7 @@ impl Router {
         match &self.limiter {
             Some(limiter) => {
                 let key = format!("{}|{ip}", route.id);
-                match limiter.allow(&key, route.limit.per_minute).await {
-                    Some(true) => {}
-                    Some(false) => {
-                        return Err(Problem::new(
-                            StatusCode::TOO_MANY_REQUESTS,
-                            "Too many requests. Please wait a minute.",
-                        ));
-                    }
-                    None => return Err(not_configured()),
-                }
+                within(limiter.allow(&key, route.limit.per_minute).await)?;
             }
             None if self.mode == ApiMode::Live => return Err(not_configured()),
             None => {}
@@ -341,6 +332,11 @@ impl Router {
             let signed_in = signed_in
                 .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
             who.clone_from(&signed_in.user);
+            // The same rate again per account, so one account can't spread over addresses.
+            if let Some(limiter) = &self.limiter {
+                let key = format!("{}|account:{who}", route.id);
+                within(limiter.allow(&key, route.limit.per_minute).await)?;
+            }
             request.extensions_mut().insert(signed_in);
         }
         // Borrowed again: the request has just been changed.
@@ -427,6 +423,18 @@ impl Router {
             StatusCode::OK,
             &serde_json::json!({ "mode": self.mode.as_str(), "routes": routes }),
         )
+    }
+}
+
+/// What a rate limiter's answer means for the request.
+fn within(allowed: Option<bool>) -> Result<(), Problem> {
+    match allowed {
+        Some(true) => Ok(()),
+        Some(false) => Err(Problem::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests. Please wait a minute.",
+        )),
+        None => Err(not_configured()),
     }
 }
 
@@ -779,6 +787,55 @@ mod tests {
             status(&router(ApiMode::Live).rate_limit(Quota(1.into()))),
             200
         );
+    }
+
+    /// Everyone is `ann`.
+    struct Ann;
+
+    impl Sessions for Ann {
+        fn signed_in<'a>(
+            &'a self,
+            _: &'a Request,
+        ) -> LocalFuture<'a, Result<Option<SignedIn>, Problem>> {
+            Box::pin(async {
+                Ok(Some(SignedIn {
+                    user: "ann".into(),
+                    handle: "ann".into(),
+                    session: "s".into(),
+                }))
+            })
+        }
+    }
+
+    /// Allows one request per key.
+    #[derive(Default)]
+    struct Once(std::cell::RefCell<std::collections::HashSet<String>>);
+
+    impl RateLimit for Once {
+        fn allow<'a>(&'a self, key: &'a str, _: u32) -> LocalFuture<'a, Option<bool>> {
+            let new = self.0.borrow_mut().insert(key.to_string());
+            Box::pin(async move { Some(new) })
+        }
+    }
+
+    #[test]
+    fn an_account_is_limited_across_addresses() {
+        let router = Router::new(&SITE, ApiMode::Preview)
+            .sessions(Ann)
+            .rate_limit(Once::default())
+            .on("me", |_| async {
+                Ok(json(StatusCode::OK, &serde_json::json!({})))
+            });
+        let from = |ip: &str| {
+            let request = http::Request::get("https://example.test/api/v1/me")
+                .header("origin", "https://example.test")
+                .header("cf-connecting-ip", ip)
+                .body(Vec::new())
+                .unwrap();
+            block(router.handle(request)).status().as_u16()
+        };
+        assert_eq!(from("192.0.2.1"), 200);
+        assert_eq!(from("192.0.2.2"), 429);
     }
 
     #[test]
