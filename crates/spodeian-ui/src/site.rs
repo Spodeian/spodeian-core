@@ -164,6 +164,80 @@ pub fn prefs_menu(ui: &mut Ui, prefs: &mut Preferences) -> bool {
     *prefs != before
 }
 
+/// Who is signed in, as the app last learned from the site's `me` route.
+///
+/// **Stability: Experimental** · **Contexts: browser | native**
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Account {
+    /// Nobody, or not known yet.
+    #[default]
+    SignedOut,
+    /// A member.
+    SignedIn {
+        /// Their name.
+        handle: String,
+    },
+}
+
+/// What the visitor chose in [`account_menu`]. The app makes the call (with
+/// `spodeian_site::client`) and updates its [`Account`].
+///
+/// **Stability: Experimental** · **Contexts: browser | native**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountAction {
+    /// Open the sign-in page or dialog.
+    SignIn,
+    /// End this session.
+    SignOut,
+    /// Download everything held about the member.
+    Export,
+    /// Delete the account. Only returned after the member has typed their own name.
+    Delete,
+}
+
+/// "Sign in" for nobody; for a member a menu with export, sign-out and delete. Deleting asks
+/// for the member's name first. Returns the choice made this frame, if any.
+pub fn account_menu(ui: &mut Ui, account: &Account) -> Option<AccountAction> {
+    let Account::SignedIn { handle } = account else {
+        return ui
+            .button("Sign in")
+            .clicked()
+            .then_some(AccountAction::SignIn);
+    };
+    let typed = egui::Id::unique("sk-delete-name");
+    let mut chosen = None;
+    // Stays open while typing: the default closes on any click inside.
+    let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    MenuButton::new(format!("Account: {handle}"))
+        .config(config)
+        .ui(ui, |ui| {
+            if ui.button("Export my data").clicked() {
+                chosen = Some(AccountAction::Export);
+            }
+            if ui.button("Sign out").clicked() {
+                chosen = Some(AccountAction::SignOut);
+            }
+            ui.separator();
+            let mut name = ui.data(|d| d.get_temp::<String>(typed)).unwrap_or_default();
+            let label = ui.label("Type your name to delete the account");
+            let field = ui.text_edit_singleline(&mut name);
+            field.labelled_by(label.id);
+            let matches = name.trim().eq_ignore_ascii_case(handle);
+            if ui
+                .add_enabled(matches, egui::Button::new("Delete account"))
+                .clicked()
+            {
+                chosen = Some(AccountAction::Delete);
+            }
+            ui.data_mut(|d| d.insert_temp(typed, name));
+            if chosen.is_some() {
+                ui.data_mut(|d| d.remove_temp::<String>(typed));
+                ui.close();
+            }
+        });
+    chosen
+}
+
 fn href(site: &SiteManifest, path: &str) -> String {
     if cfg!(target_arch = "wasm32") || !path.starts_with('/') {
         path.to_owned()

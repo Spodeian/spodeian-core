@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian_ui::site::account_menu`, with `Account` and `AccountAction`: sign in, or export,
+  sign out and delete (after typing the name), for the egui adapter.
 - Accounts: `EXPORT` (everything held about the signed-in member, as a download) and
   `DELETE_ACCOUNT` (the member types their own name; their account, passkeys and sessions go
   in one transaction). `Passkeys::holds` registers a `UserData` for other places that keep a
