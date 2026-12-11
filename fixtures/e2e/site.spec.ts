@@ -82,7 +82,7 @@ test("the API answers its own pages and nobody else", async ({ page, request }) 
   expect((await request.post("/api/v1/places")).status()).toBe(403);
   await page.goto("/", { waitUntil: "networkidle" });
   await page.locator("[data-test=places]").click();
-  await expect(page.locator("[data-test=answer]")).toContainText('"left":4');
+  await expect(page.locator("[data-test=answer]")).toHaveText("Places left: 4");
 });
 
 test("the egui app is usable through the accessibility tree", async ({ page }) => {

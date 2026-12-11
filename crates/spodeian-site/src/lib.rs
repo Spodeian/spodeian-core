@@ -8,6 +8,8 @@
 
 #[cfg(feature = "build")]
 pub mod build;
+#[cfg(feature = "client")]
+pub mod client;
 pub mod guard;
 pub mod icons;
 pub mod manifest;

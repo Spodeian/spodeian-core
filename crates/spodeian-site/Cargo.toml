@@ -14,11 +14,12 @@ workspace = true
 [features]
 # The build pipeline, for a project's `xtask`. Never enable it in browser or Worker crates.
 build = ["dep:serde", "dep:serde_json", "dep:spodeian-web-utils", "dep:toml"]
+# The typed API client's shared part: endpoints, errors, request and response handling.
+client = ["dep:serde", "dep:serde_json"]
 # Browser APIs and runtime.
 web = [
+    "client",
     "dep:js-sys",
-    "dep:serde",
-    "dep:serde_json",
     "dep:wasm-bindgen",
     "dep:wasm-bindgen-futures",
     "dep:web-sys",
@@ -74,7 +75,7 @@ getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"], 
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"], optional = true }
 uuid = { version = "1", features = ["js"], optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["CssStyleDeclaration", "CustomEvent", "CustomEventInit", "MediaQueryList"] }
+web-sys = { workspace = true, optional = true, features = ["CssStyleDeclaration", "CustomEvent", "CustomEventInit", "MediaQueryList", "Crypto", "RequestInit"] }
 worker = { version = "0.9", features = ["http"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

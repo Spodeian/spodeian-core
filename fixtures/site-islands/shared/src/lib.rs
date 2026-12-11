@@ -1,3 +1,5 @@
+use serde::Deserialize;
+use spodeian_site::client::Endpoint;
 use spodeian_site::manifest::{
     ApiRoute, Auth, Brand, Limit, Link, LinkGroup, Method, Nav, Notice, NoticeKind, PageDef,
     SiteManifest, Trust, page,
@@ -12,6 +14,15 @@ const API: &[ApiRoute] = &[ApiRoute {
     effects: &[],
     limit: Limit::per_minute(10),
 }];
+
+/// What the Worker answers to `places`.
+#[derive(Deserialize)]
+pub struct Places {
+    pub left: u32,
+}
+
+/// The places route, typed.
+pub const PLACES: Endpoint<(), Places> = Endpoint::new(&API[0]);
 
 const PAGES: &[PageDef] = &[
     page(
