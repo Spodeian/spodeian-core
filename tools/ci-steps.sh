@@ -64,10 +64,12 @@ fi
 fresh "licences and advisories" cargo deny --all-features check licenses advisories bans
 
 if command -v cargo-semver-checks >/dev/null; then
+  # The target folder is outside the checkout because the deep paths in it pass Windows' 260
+  # characters in a worktree; sharing it also keeps the build of main between worktrees.
   semver() {
     local status=0 c
     for c in cache export telemetry tokens ui web-utils; do
-      cargo semver-checks check-release -p "spodeian-$c" --baseline-rev origin/main || status=1
+      CARGO_TARGET_DIR="$HOME/.cache/local-ci/semver" cargo semver-checks check-release -p "spodeian-$c" --baseline-rev origin/main || status=1
     done
     return $status
   }
