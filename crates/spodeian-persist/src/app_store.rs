@@ -100,6 +100,9 @@ impl OpenOptions {
 
     /// Also migrates the record `key` of an earlier IndexedDB database (as written by
     /// `WebStateStore`), ahead of any `localStorage` key. Browser only.
+    ///
+    /// The database is deleted once it holds nothing else. If the record cannot be read,
+    /// opening fails and it is left alone; open without this option to start fresh.
     pub fn with_legacy_database(mut self, db_name: &str, key: &str) -> Self {
         // Carried in `legacy_keys`: a new public field would be a breaking change.
         self.legacy_keys
@@ -233,16 +236,15 @@ impl<T: StoreState> AppStore<T> {
             let migrated = decode_snapshot_str::<T>(&content)?;
             let json = StateMigrator::serialize_versioned(&migrated, T::SCHEMA, unix_secs())?;
             store.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await?;
-            old.delete(key).await?;
-            old.close();
-            remove_legacy_local_storage(&options.legacy_keys);
+            retire_legacy_database(old, name, key).await;
+            remove_legacy_local_storage::<T>(&options.legacy_keys);
             return Ok((store, Some(migrated)));
         }
 
         if let Some(migrated) = load_legacy_local_storage::<T>(&options.legacy_keys) {
             let json = StateMigrator::serialize_versioned(&migrated, T::SCHEMA, unix_secs())?;
             store.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await?;
-            remove_legacy_local_storage(&options.legacy_keys);
+            remove_legacy_local_storage::<T>(&options.legacy_keys);
             return Ok((store, Some(migrated)));
         }
 
@@ -283,7 +285,7 @@ impl<T: StoreState> AppStore<T> {
 
         if let Some(migrated) = load_legacy_files::<T>(dir, legacy_keys)? {
             save_state_atomic_file(&store.primary_path, &migrated, T::SCHEMA, unix_secs())?;
-            remove_legacy_files(dir, legacy_keys);
+            remove_legacy_files::<T>(dir, legacy_keys);
             return Ok((store, Some(migrated)));
         }
 
@@ -399,6 +401,13 @@ fn parse_and_migrate<T: StoreState>(val: serde_json::Value) -> Result<T, Storage
     if let Ok(snapshot) =
         serde_json::from_value::<VersionedSnapshot<serde_json::Value>>(val.clone())
     {
+        if snapshot.schema_version > T::SCHEMA {
+            // Loading it would drop the new fields at the next save.
+            return Err(StorageError::DeserializationFailed(format!(
+                "saved by a newer version (schema {})",
+                snapshot.schema_version
+            )));
+        }
         return T::migrate(snapshot.schema_version, snapshot.payload);
     }
     T::migrate(0, val)
@@ -407,6 +416,21 @@ fn parse_and_migrate<T: StoreState>(val: serde_json::Value) -> Result<T, Storage
 #[cfg(target_arch = "wasm32")]
 fn legacy_database(legacy_key: &str) -> Option<(&str, &str)> {
     legacy_key.strip_prefix(LEGACY_DB_PREFIX)?.split_once('/')
+}
+
+/// The copy is already safe, so a failure here is logged rather than returned.
+#[cfg(target_arch = "wasm32")]
+async fn retire_legacy_database(old: IndexedDbStore, name: &str, key: &str) {
+    if let Err(e) = old.delete(key).await {
+        tracing::warn!("Could not clear the old record in {name}: {e}");
+    }
+    let empty = old.keys().await.is_ok_and(|keys| keys.is_empty());
+    old.close();
+    // Deleting the database also stops a tab still on the old version from saving into it,
+    // where nothing would ever read the changes: its saves fail and it says so.
+    if empty && let Some(Ok(Some(factory))) = web_sys::window().map(|w| w.indexed_db()) {
+        let _ = factory.delete_database(name);
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -423,12 +447,17 @@ fn load_legacy_local_storage<T: StoreState>(legacy_keys: &[String]) -> Option<T>
 }
 
 #[cfg(target_arch = "wasm32")]
-fn remove_legacy_local_storage(legacy_keys: &[String]) {
+fn remove_legacy_local_storage<T: StoreState>(legacy_keys: &[String]) {
     let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
         return;
     };
+    // Only what can be read: an unread key (say RON) may be the newer copy.
     for key in legacy_keys {
-        let _ = storage.remove_item(key);
+        if let Ok(Some(content)) = storage.get_item(key)
+            && decode_snapshot_str::<T>(&content).is_ok()
+        {
+            let _ = storage.remove_item(key);
+        }
     }
 }
 
@@ -442,11 +471,20 @@ fn remove_if_exists(path: &Path) -> Result<(), StorageError> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn is_newer<T: StoreState>(content: &str) -> bool {
+    serde_json::from_str::<VersionedSnapshot<serde_json::Value>>(content)
+        .is_ok_and(|snapshot| snapshot.schema_version > T::SCHEMA)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn load_migrated_atomic<T: StoreState>(path: &Path) -> Result<Option<T>, StorageError> {
     let bak = crate::companion_path(path, ".bak");
     let mut unreadable = None;
     for candidate in [path, bak.as_path()] {
         let read = match std::fs::read_to_string(candidate) {
+            Ok(content) if is_newer::<T>(&content) => {
+                return decode_snapshot_str(&content).map(Some);
+            }
             Ok(content) => decode_snapshot_str::<T>(&content),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => Err(StorageError::Io(e)),
@@ -492,10 +530,14 @@ fn load_legacy_files<T: StoreState>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn remove_legacy_files(dir: &Path, legacy_keys: &[&str]) {
+fn remove_legacy_files<T: StoreState>(dir: &Path, legacy_keys: &[&str]) {
     for &key in legacy_keys {
         for path in legacy_candidates(dir, key) {
-            let _ = std::fs::remove_file(path);
+            if std::fs::read_to_string(&path)
+                .is_ok_and(|content| decode_snapshot_str::<T>(&content).is_ok())
+            {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 }

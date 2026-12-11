@@ -99,7 +99,8 @@ impl<T: StoreState + 'static> StoreHandle<T> {
         self.shared.borrow_mut().outcome.take()
     }
 
-    /// Queues `state` to be written; a newer call replaces one still waiting.
+    /// Queues `state` to be written; a newer call replaces one still waiting. A failed
+    /// write is reported, not retried: queue the state again.
     pub fn queue_save(&self, state: T) {
         {
             let mut shared = self.shared.borrow_mut();
@@ -183,7 +184,19 @@ mod tests {
         let again = open(dir.path().to_path_buf());
         assert_eq!(again.take_loaded().unwrap().unwrap(), Some(Doc { n: 7 }));
 
+        // A save from a newer version is refused, even with an older backup beside it.
+        again.queue_save(Doc { n: 8 });
         let file = dir.path().join("handle.state.json");
+        let newer = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("\"schema_version\": 1", "\"schema_version\": 2")
+            .replace("\"schema_version\":1", "\"schema_version\":2");
+        std::fs::write(&file, &newer).unwrap();
+        assert!(matches!(
+            open(dir.path().to_path_buf()).take_loaded(),
+            Some(Err(_))
+        ));
+
         std::fs::write(&file, "{corrupt").unwrap();
         let _ = std::fs::remove_file(dir.path().join("handle.state.json.bak"));
         let broken = open(dir.path().to_path_buf());

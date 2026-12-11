@@ -139,9 +139,12 @@ async fn a_legacy_database_record_moves_across_once_and_unreadable_ones_are_kept
         .await
         .unwrap();
     assert_eq!(loaded.unwrap().title, "from web state store");
-    assert!(old.get_bytes("session").await.unwrap().is_none());
+    // The old database is gone, so a tab still on the old version cannot save into it.
+    assert!(old.put_bytes("session", b"late").await.is_err());
     store.close();
 
+    let old = IndexedDbStore::open(&old_name, "state").await.unwrap();
+    assert!(old.get_bytes("session").await.unwrap().is_none());
     old.put_bytes("session", b"not json").await.unwrap();
     let opened = AppStore::<BrowserDocV2>::open_with(options(&unique("new"))).await;
     assert!(opened.is_err());

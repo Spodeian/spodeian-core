@@ -11,6 +11,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `OpenOptions::with_legacy_database` to move a `WebStateStore` record into `AppStore`.
 - `spodeian-persist`: **fix** — natively, a save file that exists but cannot be read is now an
   error from `AppStore::open`, not an empty store that the next save would overwrite.
+- `spodeian-persist`: **fix** — state saved with a newer `SCHEMA` is refused, and legacy
+  migration removes only the copies it could read.
 - `xtask deploy` refuses a Worker over `worker-budget-kb` (default 2048 KiB, compressed), before uploading it.
 - `tools/fixtures.sh`, which `local-ci` runs when the fixtures' packages are installed.
 - `fixtures/`: static, hydrate, islands (with a Worker), CSR and egui-web sites with a shared Playwright suite (plan §14.1).
