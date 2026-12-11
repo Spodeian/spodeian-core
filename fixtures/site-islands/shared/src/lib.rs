@@ -1,8 +1,8 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use spodeian_site::client::Endpoint;
 use spodeian_site::manifest::{
-    ApiRoute, Auth, Brand, Limit, Link, LinkGroup, Method, Nav, Notice, NoticeKind, PageDef,
-    SiteManifest, Trust, page,
+    ApiRoute, Auth, Brand, EguiSurface, Limit, Link, LinkGroup, Method, Mount, Nav, Notice,
+    NoticeKind, PageDef, SiteManifest, Trust, page,
 };
 
 const API: &[ApiRoute] = &[ApiRoute {
@@ -62,6 +62,23 @@ pub static SITE: SiteManifest = SiteManifest {
         text: "Classes are for adults.",
     }],
     api: API,
+    egui: &[EguiSurface {
+        name: "viewer",
+        mount: Mount::Embedded,
+        fallback: "The pot viewer needs JavaScript and WebAssembly.",
+    }],
     ..SiteManifest::DEFAULTS
 };
 const _: () = SITE.validate();
+
+/// What the page tells the viewer.
+#[derive(Serialize, Deserialize)]
+pub enum ToViewer {
+    Rename(String),
+}
+
+/// What the viewer tells the page.
+#[derive(Serialize, Deserialize)]
+pub enum FromViewer {
+    Renamed(String),
+}

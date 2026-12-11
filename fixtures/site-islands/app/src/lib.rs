@@ -2,7 +2,7 @@
 
 use leptos::prelude::*;
 use shared::SITE;
-use spodeian_leptos_ui::site::{PageMeta, SiteShell};
+use spodeian_leptos_ui::site::{EguiSurface, PageMeta, SiteShell};
 
 /// Counts clicks, with no server involved.
 #[island]
@@ -49,6 +49,8 @@ pub fn App(path: String) -> impl IntoView {
                 <p>{page.description}</p>
                 <Counter />
                 <Places />
+                {(page.id == "classes")
+                    .then(|| view! { <EguiSurface site=&SITE name="viewer" /> })}
             </SiteShell>
         }
     })
