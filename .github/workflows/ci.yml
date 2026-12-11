@@ -124,7 +124,7 @@ jobs:
       - name: Install Playwright, axe and wrangler
         run: |
           npm ci --prefix fixtures
-          cd fixtures && npx playwright install --with-deps chromium
+          cd fixtures && npx playwright install --with-deps chromium firefox
 
       - name: Build and test every fixture site
         run: bash tools/fixtures.sh
