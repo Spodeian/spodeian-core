@@ -387,7 +387,8 @@ impl Router {
         let keep = result
             .as_ref()
             .ok()
-            .filter(|r| r.status().is_success())
+            // A stored answer has no cookie, so replaying a sign-in would not sign in.
+            .filter(|r| r.status().is_success() && !r.headers().contains_key(header::SET_COOKIE))
             .map(|r| Stored {
                 status: r.status().as_u16(),
                 content_type: r

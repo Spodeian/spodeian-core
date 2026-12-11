@@ -1,5 +1,7 @@
 // Removes what this site keeps in the browser for one account: everything named
 // `{site}.u.{user}` or under it, in localStorage, IndexedDB and Cache Storage (plan §15.8).
+// shortcut: another open tab of the site can write the account's data again; P12j's sign-in
+// controls must tell other tabs to stop saving before this runs.
 export async function forgetAccount(site, user) {
   const own = `${site}.u.${user}`;
   const mine = (name) => name === own || name.startsWith(`${own}.`);

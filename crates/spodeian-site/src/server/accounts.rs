@@ -338,13 +338,20 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         self.sign_in_as(StatusCode::OK, &user, &request).await
     }
 
-    /// Starts a session. The token is always new, never one the browser sent.
+    /// Starts a session. The token is always new, never one the browser sent, and a session
+    /// the browser already had is ended rather than left live out of reach.
     async fn sign_in_as(
         &self,
         status: StatusCode,
         user: &User,
         request: &Request,
     ) -> Result<Response, Problem> {
+        if let Some(old) = self.signed_in(request).await? {
+            self.store
+                .end_session(&old.user, &old.session)
+                .await
+                .map_err(storage)?;
+        }
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let label = request
             .headers()
@@ -368,12 +375,23 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         Ok(response)
     }
 
+    async fn signed_in(&self, request: &Request) -> Result<Option<SignedIn>, Problem> {
+        let Some(token) = token(request) else {
+            return Ok(None);
+        };
+        self.store
+            .session(&hash(token), now())
+            .await
+            .map_err(storage)
+    }
+
     async fn me(&self, request: Request) -> Result<Response, Problem> {
         let me = who(&request)?;
         Ok(signed(StatusCode::OK, &me.user, &me.handle))
     }
 
     async fn sign_out(&self, request: Request) -> Result<Response, Problem> {
+        posted(&request)?;
         let me = who(&request)?;
         self.store
             .end_session(&me.user, &me.session)
@@ -402,6 +420,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         struct End {
             session: String,
         }
+        posted(&request)?;
         let me = who(&request)?;
         let end: End = body(&request)?;
         self.store
@@ -556,6 +575,19 @@ fn hash(token: &str) -> String {
         })
 }
 
+/// The router checks `Origin` on everything but `GET`, so a route declared as `GET` by
+/// mistake must not change anything.
+fn posted(request: &Request) -> Result<(), Problem> {
+    if request.method() == http::Method::POST {
+        Ok(())
+    } else {
+        Err(Problem::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "Method not allowed here.",
+        ))
+    }
+}
+
 fn who(request: &Request) -> Result<&SignedIn, Problem> {
     request
         .extensions()
@@ -566,21 +598,12 @@ fn who(request: &Request) -> Result<&SignedIn, Problem> {
 /// The router's view of [`Passkeys`].
 struct Lookup<S>(Rc<Passkeys<S>>);
 
-impl<S: AccountStore> Sessions for Lookup<S> {
+impl<S: AccountStore + 'static> Sessions for Lookup<S> {
     fn signed_in<'a>(
         &'a self,
         request: &'a Request,
     ) -> LocalFuture<'a, Result<Option<SignedIn>, Problem>> {
-        Box::pin(async move {
-            let Some(token) = token(request) else {
-                return Ok(None);
-            };
-            self.0
-                .store
-                .session(&hash(token), now())
-                .await
-                .map_err(storage)
-        })
+        Box::pin(self.0.signed_in(request))
     }
 }
 
@@ -1140,6 +1163,28 @@ mod tests {
         // A link or image on another site is a GET, and no GET changes anything.
         assert_eq!(call(&router, "GET", "/sign-out", &alice, None, ""), 405);
         assert_eq!(call(&router, "GET", "/me", &alice, None, ""), 200);
+    }
+
+    #[test]
+    fn signing_in_again_ends_the_old_session() {
+        let passkeys = passkeys();
+        let (old, _) = sign_in(&passkeys, "alice");
+        let again = http::Request::builder()
+            .header("cookie", &old)
+            .body(Vec::new())
+            .expect("request");
+        let bob = User {
+            id: "id-bob".into(),
+            handle: "bob".into(),
+            passkeys: Vec::new(),
+        };
+        block(passkeys.store.create_user(&bob, "bob")).expect("stored");
+        block(passkeys.sign_in_as(StatusCode::OK, &bob, &again)).expect("signs in");
+        assert!(
+            block(passkeys.signed_in(&again))
+                .expect("looked up")
+                .is_none()
+        );
     }
 
     #[test]
