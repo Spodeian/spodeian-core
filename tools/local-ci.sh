@@ -14,6 +14,9 @@ set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 # Every repo's dev profile says the same, so checks and everyday builds share their output.
 export CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only
+# sccache saved no time here when measured (its cached builds took as long), and it breaks the C
+# builds of crates such as mimalloc on Windows.
+export RUSTC_WRAPPER=""
 _quick=0
 case ${1:-} in
   '') ;;

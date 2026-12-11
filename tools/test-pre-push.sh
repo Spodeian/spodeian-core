@@ -10,7 +10,7 @@ git init -q .
 git config core.autocrlf false
 git config user.name test && git config user.email test@users.noreply.github.com
 mkdir -p tools .githooks
-cp "$here/tools/local-ci.sh" "$here/tools/release.sh" tools/
+cp "$here/tools/local-ci.sh" tools/
 cp "$here/.githooks/pre-push" .githooks/
 git config status.showUntrackedFiles no # the runner must not rely on this
 echo 'step "outcome" test ! -f broken' >tools/ci-steps.sh
@@ -85,7 +85,10 @@ git checkout -qf "$unchecked"
 expect 1 "main may not be deleted" push 0000000000000000000000000000000000000000 main
 echo "pre-push: all cases pass"
 
-# tools/release.sh, with a local origin and a stand-in gh that records what it was asked to do.
+# tools/release.sh, where there is one (a repo without a dev branch has none), with a local origin
+# and a stand-in gh that records what it was asked to do.
+[ -f "$here/tools/release.sh" ] || exit 0
+cp "$here/tools/release.sh" tools/
 mkdir bin
 printf '#!/bin/sh\necho "$*" >>"%s-gh"\n' "$tmp" >bin/gh
 chmod +x bin/gh
@@ -117,7 +120,8 @@ git merge -q -m back main && git push -q origin dev
 expect 0 "until dev takes them" release
 echo "release: all cases pass"
 
-# The hook that projects get (crates/spodeian-site/templates/pre-push), with a stand-in cargo.
+# Only in spodeian-core: the hook that projects get, with a stand-in cargo.
+[ -f "$here/crates/spodeian-site/templates/pre-push" ] || exit 0
 mkdir -p bin target/ci
 printf '#!/bin/sh\necho "pass e2e" >"target/ci/$(git rev-parse HEAD)"\n' >bin/cargo
 chmod +x bin/cargo
