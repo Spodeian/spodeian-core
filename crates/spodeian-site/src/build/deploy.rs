@@ -524,10 +524,13 @@ pub(crate) fn serve(project: &Project<'_>) -> Result<String, Error> {
     if project.env == Env::Production {
         return Err(Error("serve never uses production bindings".into()));
     }
+    // `E2E_PORT` keeps two runs on one machine apart; tools/local-ci.sh sets it.
+    let port = std::env::var("E2E_PORT").unwrap_or_else(|_| "8787".into());
+    let environment = wrangler_env(&shape, project.env);
     call(
         project.root,
         node_tool(project.root, "wrangler"),
-        &["dev", "--env", &wrangler_env(&shape, project.env)],
+        &["dev", "--env", &environment, "--port", &port],
     )?;
     Ok("server stopped".into())
 }

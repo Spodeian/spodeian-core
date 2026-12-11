@@ -144,7 +144,8 @@ strip = true
 
 [profile.dev]
 opt-level = 0
-debug = true
+# Enough for line numbers in backtraces. tools/local-ci.sh uses the same setting.
+debug = "line-tables-only"
 
 # The Worker panics without it; see vendor/webauthn-rs-core/PATCH.md.
 [patch.crates-io]

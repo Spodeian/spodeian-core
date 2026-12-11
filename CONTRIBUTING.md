@@ -13,7 +13,9 @@ Checks run on your machine; GitHub Actions repeats them on `main` only.
 
 ```bash
 git config core.hooksPath .githooks   # once per clone: blocks a push of unchecked commits to main
-bash tools/local-ci.sh                # runs the checks and records the result for HEAD
+bash tools/local-ci.sh --quick        # before merging into dev: leaves out the slow checks
+bash tools/local-ci.sh                # everything; records the result that lets HEAD reach main
+bash tools/release.sh                 # merges dev into main once everything passes
 ```
 
 ## Contributor License Agreement (CLA)

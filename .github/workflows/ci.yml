@@ -1,12 +1,19 @@
 name: CI
 
-# A second check on `main` only; `dev` is checked locally with tools/local-ci.sh (plan §11.4).
+# A second check on `main` and release tags only; `dev` is checked locally with
+# tools/local-ci.sh (plan §11.4). Projects use the tags, so those get the browser, Android and
+# iOS checks that a local run may have left out.
 on:
   push:
     branches: [main]
+    tags: ["v[0-9]*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -38,15 +45,20 @@ jobs:
       - name: Run Test Suite with Nextest
         run: cargo nextest run --workspace --all-targets --profile ci
 
+      - name: Run Documentation Tests
+        run: cargo test --doc --workspace
+
       - name: Check WebAssembly Compilation
         run: cargo check --workspace --target wasm32-unknown-unknown
 
-      - name: Install wasm-bindgen Test Runner (version from Cargo.lock)
-        run: |
-          WB_VERSION=$(cargo pkgid --quiet wasm-bindgen | sed 's/.*[@#]//')
-          if [ "$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')" != "$WB_VERSION" ]; then
-            cargo install wasm-bindgen-cli --version "$WB_VERSION" --locked --force
-          fi
+      - name: Find wasm-bindgen Version in Cargo.lock
+        id: wasm-bindgen
+        run: echo "version=$(cargo pkgid --quiet wasm-bindgen | sed 's/.*[@#]//')" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen Test Runner
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
 
       - name: Run WebAssembly Browser Tests (headless Chrome)
         env:
@@ -54,7 +66,7 @@ jobs:
           WASM_BINDGEN_TEST_TIMEOUT: "120"
         run: |
           export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
-          cargo test --target wasm32-unknown-unknown --lib --tests -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui
+          cargo test --target wasm32-unknown-unknown --lib --tests -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui -p spodeian-site --features spodeian-site/web
 
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
@@ -107,15 +119,12 @@ jobs:
       - name: Install Trunk and cargo-leptos
         uses: taiki-e/install-action@v2
         with:
-          tool: trunk,cargo-leptos
-
-      - name: Install worker-build
-        run: cargo install worker-build --version 0.9.0 --locked
+          tool: trunk,cargo-leptos,worker-build@0.9.0
 
       - name: Install Playwright, axe and wrangler
         run: |
           npm ci --prefix fixtures
-          cd fixtures && npx playwright install --with-deps chromium
+          cd fixtures && npx playwright install --with-deps chromium firefox
 
       - name: Build and test every fixture site
         run: bash tools/fixtures.sh
