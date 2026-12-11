@@ -28,6 +28,18 @@ const fn signed_in(id: &'static str, method: Method, path: &'static str) -> ApiR
     }
 }
 
+const fn staff(id: &'static str, method: Method, path: &'static str) -> ApiRoute {
+    ApiRoute {
+        id,
+        method,
+        path,
+        why: &[Trust::Private],
+        auth: Auth::Admin,
+        effects: &[],
+        limit: Limit::per_minute(6),
+    }
+}
+
 const PAGES: &[PageDef] = &[
     page(
         "home",
@@ -66,6 +78,11 @@ pub static SITE: SiteManifest = SiteManifest {
         signed_in("export", Method::Get, "/api/v1/me/export"),
         signed_in("delete-account", Method::Post, "/api/v1/me/delete"),
         signed_in("profile-edit", Method::Post, "/api/v1/me/profile"),
+        staff(
+            "profiles-republish",
+            Method::Post,
+            "/api/v1/admin/republish",
+        ),
     ],
     ..SiteManifest::DEFAULTS
 };
