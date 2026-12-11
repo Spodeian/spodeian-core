@@ -17,4 +17,4 @@ cd e2e && npx playwright test   # serves with `xtask serve`; BASE_URL=… tests 
 | `site-islands` | two islands and one Worker route (needs `worker-build`) |
 | `site-csr` | client-side app (needs Trunk) |
 | `site-egui` | static pages around an egui app at `/app/` (needs Trunk) |
-| `site-accounts` | static pages with `SignIn` and `AccountMenu` against a Worker with passkeys and a local D1 (Chromium only: a virtual authenticator stands in for a passkey) |
+| `site-accounts` | static pages with `SignIn` and `AccountMenu` against a Worker with passkeys, profiles, moderation and image uploads on local D1, R2 and KV (Chromium only: a virtual authenticator stands in for a passkey). It is the community fixture of plan P12l and runs locally; it is never deployed |
