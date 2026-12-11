@@ -12,6 +12,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "accesskit_consumer"
+version = "0.39.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3c24cf7f7bebc256ccf27aa3a1e41a3bac8c3ceb8f6a6a61ec987f9f0fca43d"
+dependencies = [
+ "accesskit",
+ "hashbrown",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -596,6 +606,28 @@ dependencies = [
  "profiling",
  "smallvec",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "egui-focus-recovery"
+version = "0.38.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "752255ee7a77826378a83ba29d7a4cf49af8b072070124fde4bdedb318ee25b9"
+dependencies = [
+ "egui",
+]
+
+[[package]]
+name = "egui-web-accesskit"
+version = "0.38.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8de0501467576393ab2a4911476a71a32de718e4ae6bec7ed1c7b165f298f75f"
+dependencies = [
+ "accesskit_consumer",
+ "egui",
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -2546,9 +2578,12 @@ name = "spodeian-ui"
 version = "1.1.0"
 dependencies = [
  "egui",
+ "egui-focus-recovery",
+ "egui-web-accesskit",
  "serde",
  "serde_json",
  "spodeian-persist",
+ "spodeian-site",
  "spodeian-telemetry",
  "spodeian-tokens",
  "spodeian-web-utils",

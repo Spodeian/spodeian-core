@@ -17,6 +17,14 @@ spodeian-telemetry = { workspace = true }
 spodeian-web-utils = { workspace = true }
 spodeian-persist = { workspace = true }
 web-time = { workspace = true }
+spodeian-site = { workspace = true, optional = true }
+egui-focus-recovery = { version = "0.38", optional = true }
+
+[features]
+# The site kit's egui adapter.
+site = ["dep:spodeian-site"]
+# `web::install_accesskit`.
+accesskit = ["dep:egui-focus-recovery", "dep:egui-web-accesskit"]
 
 [lints]
 workspace = true
@@ -27,6 +35,10 @@ workspace = true
 # another crate as removed, so these two lints only warn for this crate.
 module_missing = "warn"
 struct_missing = "warn"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+egui-web-accesskit = { version = "0.38", optional = true }
+spodeian-site = { workspace = true, optional = true, features = ["web"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

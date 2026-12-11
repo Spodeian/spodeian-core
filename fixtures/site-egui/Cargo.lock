@@ -935,8 +935,8 @@ name = "egui-app"
 version = "0.1.0"
 dependencies = [
  "eframe",
- "egui-focus-recovery",
- "egui-web-accesskit",
+ "shared",
+ "spodeian-ui",
  "wasm-bindgen-futures",
  "web-sys",
 ]
@@ -3458,12 +3458,16 @@ dependencies = [
 name = "spodeian-site"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "serde",
  "serde_json",
  "spodeian-tokens",
  "spodeian-web-utils",
  "tokio",
  "toml 0.8.23",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
 ]
 
@@ -3488,6 +3492,23 @@ version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "spodeian-ui"
+version = "1.1.0"
+dependencies = [
+ "egui",
+ "egui-focus-recovery",
+ "egui-web-accesskit",
+ "serde",
+ "serde_json",
+ "spodeian-persist",
+ "spodeian-site",
+ "spodeian-telemetry",
+ "spodeian-tokens",
+ "spodeian-web-utils",
+ "web-time",
 ]
 
 [[package]]

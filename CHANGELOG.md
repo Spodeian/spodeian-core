@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added
+
+- `spodeian-ui`: the `site` feature (`site_top_bar`, `prefs_menu`, `about_window`,
+  `apply_prefs`, `draft`, `storage_panel`) and the `accesskit` feature
+  (`web::install_accesskit`).
+
 ### Changed
 
 - **egui 0.38** (from 0.36). Apps must move `egui` and `eframe` together with this release.
