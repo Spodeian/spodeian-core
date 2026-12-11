@@ -3,8 +3,8 @@
 
 use spodeian_site::manifest::{ApiRoute, Auth, Limit, Method, SiteManifest, Trust};
 use spodeian_site::server::{
-    D1Accounts, Passkeys, REGISTER_FINISH, REGISTER_START, Router, SIGN_IN_FINISH, SIGN_IN_START,
-    mode, serve,
+    D1Accounts, END_SESSION, ME, Passkeys, REGISTER_FINISH, REGISTER_START, Router, SESSIONS,
+    SIGN_IN_FINISH, SIGN_IN_START, SIGN_OUT, mode, serve,
 };
 use worker::{Context, Env, HttpRequest, HttpResponse, event};
 
@@ -20,6 +20,18 @@ const fn post(id: &'static str, path: &'static str) -> ApiRoute {
     }
 }
 
+const fn signed_in(id: &'static str, method: Method, path: &'static str) -> ApiRoute {
+    ApiRoute {
+        id,
+        method,
+        path,
+        why: &[Trust::Private],
+        auth: Auth::Session,
+        effects: &[],
+        limit: Limit::per_minute(60),
+    }
+}
+
 static SITE: SiteManifest = SiteManifest {
     id: "passkeys",
     api: &[
@@ -27,6 +39,10 @@ static SITE: SiteManifest = SiteManifest {
         post(REGISTER_FINISH, "/api/v1/passkey/register/finish"),
         post(SIGN_IN_START, "/api/v1/passkey/sign-in/start"),
         post(SIGN_IN_FINISH, "/api/v1/passkey/sign-in/finish"),
+        signed_in(ME, Method::Get, "/api/v1/me"),
+        signed_in(SESSIONS, Method::Get, "/api/v1/me/sessions"),
+        signed_in(SIGN_OUT, Method::Post, "/api/v1/me/sign-out"),
+        signed_in(END_SESSION, Method::Post, "/api/v1/me/sessions/end"),
     ],
     ..SiteManifest::DEFAULTS
 };

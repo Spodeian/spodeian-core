@@ -1,11 +1,14 @@
 //! Passkey sign-in (plan §15.8). No passwords, so none to store, leak or reset.
 //!
-//! A project declares four public `POST` routes in `SITE.api` with the ids
-//! [`REGISTER_START`], [`REGISTER_FINISH`], [`SIGN_IN_START`] and [`SIGN_IN_FINISH`],
-//! applies [`ACCOUNTS_SCHEMA`] as a D1 migration, patches `webauthn-rs-core` (see
+//! A project declares in `SITE.api` four public `POST` routes with the ids
+//! [`REGISTER_START`], [`REGISTER_FINISH`], [`SIGN_IN_START`] and [`SIGN_IN_FINISH`], and
+//! four `Auth::Session` routes: [`ME`] and [`SESSIONS`] (`GET`), [`SIGN_OUT`] and
+//! [`END_SESSION`] (`POST`). It applies the D1 migrations in `migrations/accounts`, patches `webauthn-rs-core` (see
 //! `vendor/webauthn-rs-core/PATCH.md`) and calls [`Passkeys::mount`].
 //!
-//! shortcut: a successful sign-in names the account but starts no session; P12c adds them.
+//! A session is a random token in a `__Host-` cookie; only its SHA-256 is stored. Another
+//! site cannot use it: the cookie is `SameSite=Lax` and the router checks `Origin`.
+//! shortcut: sessions end 30 days after sign-in, however recently they were used.
 //!
 //! **Stability: Experimental**
 //!
@@ -13,15 +16,16 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use http::StatusCode;
+use http::{HeaderValue, StatusCode, header};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use web_time::{SystemTime, UNIX_EPOCH};
 use webauthn_rs::prelude::{
     Passkey, PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential,
     RegisterPublicKeyCredential, Url, Uuid, Webauthn, WebauthnBuilder,
 };
 
-use super::{LocalFuture, Problem, Request, Response, Router, json};
+use super::{LocalFuture, Problem, Request, Response, Router, Sessions, SignedIn, json};
 
 /// Without the patch the Worker panics at the first ceremony, so it must not build.
 const _: () = webauthn_rs_core::SPODEIAN_WASM_PATCH;
@@ -34,9 +38,25 @@ pub const REGISTER_FINISH: &str = "passkey-register-finish";
 pub const SIGN_IN_START: &str = "passkey-sign-in-start";
 /// Route id: takes `{"ceremony","credential"}` and verifies it.
 pub const SIGN_IN_FINISH: &str = "passkey-sign-in-finish";
+/// Route id: who is signed in.
+pub const ME: &str = "me";
+/// Route id: ends this session.
+pub const SIGN_OUT: &str = "sign-out";
+/// Route id: the account's sessions.
+pub const SESSIONS: &str = "sessions";
+/// Route id: takes `{"session"}` and ends that one.
+pub const END_SESSION: &str = "end-session";
+
+const COOKIE: &str = "__Host-session";
+const SESSION_SECONDS: u64 = 30 * 24 * 60 * 60;
+/// Longest device label kept.
+const LABEL_MAX: usize = 200;
 
 /// The D1 tables passkey sign-in needs.
-pub const ACCOUNTS_SCHEMA: &str = include_str!("../../migrations/accounts/0001_accounts.sql");
+pub const ACCOUNTS_SCHEMA: &str = concat!(
+    include_str!("../../migrations/accounts/0001_accounts.sql"),
+    include_str!("../../migrations/accounts/0002_sessions.sql"),
+);
 
 /// Seconds a browser has to answer a challenge.
 const CEREMONY_SECONDS: u64 = 300;
@@ -54,7 +74,20 @@ pub struct User {
     pub passkeys: Vec<String>,
 }
 
-/// Where accounts and open challenges live.
+/// One signed-in device.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    /// Public id, used to end it.
+    pub id: String,
+    /// What the browser called itself.
+    pub label: String,
+    /// Unix seconds.
+    pub created_at: u64,
+}
+
+/// Where accounts, open challenges and sessions live.
 ///
 /// **Stability: Experimental** · **Contexts: build | worker | native**
 pub trait AccountStore {
@@ -87,6 +120,29 @@ pub trait AccountStore {
         credential_id: &'a str,
         passkey: &'a str,
     ) -> LocalFuture<'a, Result<(), String>>;
+    /// Starts a session for `user`, known only by the hash of its token.
+    fn create_session<'a>(
+        &'a self,
+        token_hash: &'a str,
+        user: &'a str,
+        session: &'a Session,
+        expires_at: u64,
+    ) -> LocalFuture<'a, Result<(), String>>;
+    /// Whose unexpired session has this token hash.
+    fn session<'a>(
+        &'a self,
+        token_hash: &'a str,
+        now: u64,
+    ) -> LocalFuture<'a, Result<Option<SignedIn>, String>>;
+    /// The unexpired sessions of `user`.
+    fn sessions<'a>(
+        &'a self,
+        user: &'a str,
+        now: u64,
+    ) -> LocalFuture<'a, Result<Vec<Session>, String>>;
+    /// Ends the session with this public id, only if it is `user`'s.
+    fn end_session<'a>(&'a self, user: &'a str, id: &'a str)
+    -> LocalFuture<'a, Result<(), String>>;
 }
 
 /// An open challenge. The browser only ever holds its id.
@@ -115,7 +171,7 @@ struct Finish<C> {
     credential: C,
 }
 
-/// The four passkey handlers over a store.
+/// Passkey and session handlers over a store.
 ///
 /// **Stability: Experimental** · **Contexts: build | worker | native**
 pub struct Passkeys<S> {
@@ -139,28 +195,28 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         Ok(Self { webauthn, store })
     }
 
-    /// Sets the handlers of the four routes.
+    /// Sets the handlers of the eight routes, and the router's [`Sessions`].
     #[must_use]
     pub fn mount(self, router: Router) -> Router {
         let this = Rc::new(self);
-        let (a, b, c, d) = (this.clone(), this.clone(), this.clone(), this);
-        router
-            .on(REGISTER_START, move |request| {
-                let this = a.clone();
-                async move { this.register_start(request).await }
-            })
-            .on(REGISTER_FINISH, move |request| {
-                let this = b.clone();
-                async move { this.register_finish(request).await }
-            })
-            .on(SIGN_IN_START, move |request| {
-                let this = c.clone();
-                async move { this.sign_in_start(request).await }
-            })
-            .on(SIGN_IN_FINISH, move |request| {
-                let this = d.clone();
-                async move { this.sign_in_finish(request).await }
-            })
+        macro_rules! on {
+            ($router:expr, $id:expr, $method:ident) => {{
+                let this = this.clone();
+                $router.on($id, move |request| {
+                    let this = this.clone();
+                    async move { this.$method(request).await }
+                })
+            }};
+        }
+        let router = router.sessions(Lookup(this.clone()));
+        let router = on!(router, REGISTER_START, register_start);
+        let router = on!(router, REGISTER_FINISH, register_finish);
+        let router = on!(router, SIGN_IN_START, sign_in_start);
+        let router = on!(router, SIGN_IN_FINISH, sign_in_finish);
+        let router = on!(router, ME, me);
+        let router = on!(router, SIGN_OUT, sign_out);
+        let router = on!(router, SESSIONS, list_sessions);
+        on!(router, END_SESSION, end_session)
     }
 
     async fn register_start(&self, request: Request) -> Result<Response, Problem> {
@@ -213,7 +269,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         {
             return Err(taken());
         }
-        Ok(signed(StatusCode::CREATED, &user))
+        self.sign_in_as(StatusCode::CREATED, &user, &request).await
     }
 
     async fn sign_in_start(&self, request: Request) -> Result<Response, Problem> {
@@ -279,7 +335,99 @@ impl<S: AccountStore + 'static> Passkeys<S> {
                     .map_err(storage)?;
             }
         }
-        Ok(signed(StatusCode::OK, &user))
+        self.sign_in_as(StatusCode::OK, &user, &request).await
+    }
+
+    /// Starts a session. The token is always new, never one the browser sent, and a session
+    /// the browser already had is ended rather than left live out of reach.
+    async fn sign_in_as(
+        &self,
+        status: StatusCode,
+        user: &User,
+        request: &Request,
+    ) -> Result<Response, Problem> {
+        if let Some(old) = self.signed_in(request).await? {
+            self.store
+                .end_session(&old.user, &old.session)
+                .await
+                .map_err(storage)?;
+        }
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let label = request
+            .headers()
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .chars()
+            .take(LABEL_MAX)
+            .collect();
+        let session = Session {
+            id: Uuid::new_v4().simple().to_string(),
+            label,
+            created_at: now(),
+        };
+        self.store
+            .create_session(&hash(&token), &user.id, &session, now() + SESSION_SECONDS)
+            .await
+            .map_err(storage)?;
+        let mut response = signed(status, &user.id, &user.handle);
+        set_cookie(&mut response, &token, SESSION_SECONDS)?;
+        Ok(response)
+    }
+
+    async fn signed_in(&self, request: &Request) -> Result<Option<SignedIn>, Problem> {
+        let Some(token) = token(request) else {
+            return Ok(None);
+        };
+        self.store
+            .session(&hash(token), now())
+            .await
+            .map_err(storage)
+    }
+
+    async fn me(&self, request: Request) -> Result<Response, Problem> {
+        let me = who(&request)?;
+        Ok(signed(StatusCode::OK, &me.user, &me.handle))
+    }
+
+    async fn sign_out(&self, request: Request) -> Result<Response, Problem> {
+        posted(&request)?;
+        let me = who(&request)?;
+        self.store
+            .end_session(&me.user, &me.session)
+            .await
+            .map_err(storage)?;
+        // The browser still has to forget the account's own data:
+        // `web::accounts::forget_account`.
+        let mut response = signed(StatusCode::OK, &me.user, &me.handle);
+        set_cookie(&mut response, "", 0)?;
+        Ok(response)
+    }
+
+    async fn list_sessions(&self, request: Request) -> Result<Response, Problem> {
+        let me = who(&request)?;
+        let sessions = self
+            .store
+            .sessions(&me.user, now())
+            .await
+            .map_err(storage)?;
+        let answer = serde_json::json!({ "current": me.session, "sessions": sessions });
+        Ok(json(StatusCode::OK, &answer))
+    }
+
+    async fn end_session(&self, request: Request) -> Result<Response, Problem> {
+        #[derive(Deserialize)]
+        struct End {
+            session: String,
+        }
+        posted(&request)?;
+        let me = who(&request)?;
+        let end: End = body(&request)?;
+        self.store
+            .end_session(&me.user, &end.session)
+            .await
+            .map_err(storage)?;
+        Ok(json(StatusCode::OK, &serde_json::json!({})))
     }
 
     async fn challenge(
@@ -390,11 +538,73 @@ fn credential_id(passkey: &Passkey) -> Result<String, Problem> {
     to_json(passkey.cred_id())
 }
 
-fn signed(status: StatusCode, user: &User) -> Response {
+fn signed(status: StatusCode, user: &str, handle: &str) -> Response {
     json(
         status,
-        &serde_json::json!({ "user": user.id, "handle": user.handle }),
+        &serde_json::json!({ "user": user, "handle": handle }),
     )
+}
+
+fn set_cookie(response: &mut Response, token: &str, seconds: u64) -> Result<(), Problem> {
+    let cookie =
+        format!("{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; Secure; SameSite=Lax");
+    let value = HeaderValue::from_str(&cookie).map_err(|_| failed())?;
+    response.headers_mut().insert(header::SET_COOKIE, value);
+    Ok(())
+}
+
+/// The session token the browser sent.
+fn token(request: &Request) -> Option<&str> {
+    request
+        .headers()
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+        .filter(|token| !token.is_empty())
+}
+
+fn hash(token: &str) -> String {
+    use std::fmt::Write as _;
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .fold(String::new(), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+}
+
+/// The router checks `Origin` on everything but `GET`, so a route declared as `GET` by
+/// mistake must not change anything.
+fn posted(request: &Request) -> Result<(), Problem> {
+    if request.method() == http::Method::POST {
+        Ok(())
+    } else {
+        Err(Problem::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "Method not allowed here.",
+        ))
+    }
+}
+
+fn who(request: &Request) -> Result<&SignedIn, Problem> {
+    request
+        .extensions()
+        .get()
+        .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))
+}
+
+/// The router's view of [`Passkeys`].
+struct Lookup<S>(Rc<Passkeys<S>>);
+
+impl<S: AccountStore + 'static> Sessions for Lookup<S> {
+    fn signed_in<'a>(
+        &'a self,
+        request: &'a Request,
+    ) -> LocalFuture<'a, Result<Option<SignedIn>, Problem>> {
+        Box::pin(self.0.signed_in(request))
+    }
 }
 
 /// [`AccountStore`] in memory, for tests and native tools.
@@ -404,6 +614,8 @@ fn signed(status: StatusCode, user: &User) -> Response {
 pub struct MemoryAccounts {
     ceremonies: RefCell<HashMap<String, (String, u64)>>,
     users: RefCell<Vec<(User, String)>>,
+    /// Token hash, user id, session, expiry.
+    sessions: RefCell<Vec<(String, String, Session, u64)>>,
 }
 
 impl AccountStore for MemoryAccounts {
@@ -472,6 +684,74 @@ impl AccountStore for MemoryAccounts {
             Ok(())
         })
     }
+
+    fn create_session<'a>(
+        &'a self,
+        token_hash: &'a str,
+        user: &'a str,
+        session: &'a Session,
+        expires_at: u64,
+    ) -> LocalFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.sessions.borrow_mut().push((
+                token_hash.to_string(),
+                user.to_string(),
+                session.clone(),
+                expires_at,
+            ));
+            Ok(())
+        })
+    }
+
+    fn session<'a>(
+        &'a self,
+        token_hash: &'a str,
+        now: u64,
+    ) -> LocalFuture<'a, Result<Option<SignedIn>, String>> {
+        Box::pin(async move {
+            let sessions = self.sessions.borrow();
+            let users = self.users.borrow();
+            let found = sessions
+                .iter()
+                .find(|(h, _, _, until)| h == token_hash && *until >= now);
+            Ok(found.and_then(|(_, user, session, _)| {
+                let (owner, _) = users.iter().find(|(u, _)| &u.id == user)?;
+                Some(SignedIn {
+                    user: owner.id.clone(),
+                    handle: owner.handle.clone(),
+                    session: session.id.clone(),
+                })
+            }))
+        })
+    }
+
+    fn sessions<'a>(
+        &'a self,
+        user: &'a str,
+        now: u64,
+    ) -> LocalFuture<'a, Result<Vec<Session>, String>> {
+        Box::pin(async move {
+            let sessions = self.sessions.borrow();
+            Ok(sessions
+                .iter()
+                .filter(|(_, u, _, until)| u == user && *until >= now)
+                .map(|(_, _, session, _)| session.clone())
+                .collect())
+        })
+    }
+
+    fn end_session<'a>(
+        &'a self,
+        user: &'a str,
+        id: &'a str,
+    ) -> LocalFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.sessions
+                .borrow_mut()
+                .retain(|(_, u, session, _)| u != user || session.id != id);
+            Ok(())
+        })
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -479,7 +759,7 @@ mod d1 {
     use serde::Deserialize;
     use worker::{D1Database, D1PreparedStatement, wasm_bindgen::JsValue};
 
-    use super::{AccountStore, LocalFuture, User, now};
+    use super::{AccountStore, LocalFuture, Session, SignedIn, User, now};
 
     /// [`AccountStore`] in D1, with the tables of [`super::ACCOUNTS_SCHEMA`].
     ///
@@ -619,6 +899,100 @@ mod d1 {
                 Ok(())
             })
         }
+
+        fn create_session<'a>(
+            &'a self,
+            token_hash: &'a str,
+            user: &'a str,
+            session: &'a Session,
+            expires_at: u64,
+        ) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                let sweep = self.statement(
+                    "DELETE FROM sessions WHERE expires_at < ?1",
+                    &[JsValue::from(now() as f64)],
+                )?;
+                let insert = self.statement(
+                    "INSERT INTO sessions (token_hash, id, user_id, label, created_at, expires_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    &[
+                        token_hash.into(),
+                        session.id.as_str().into(),
+                        user.into(),
+                        session.label.as_str().into(),
+                        JsValue::from(session.created_at as f64),
+                        JsValue::from(expires_at as f64),
+                    ],
+                )?;
+                self.0.batch(vec![sweep, insert]).await.map_err(text)?;
+                Ok(())
+            })
+        }
+
+        fn session<'a>(
+            &'a self,
+            token_hash: &'a str,
+            now: u64,
+        ) -> LocalFuture<'a, Result<Option<SignedIn>, String>> {
+            #[derive(Deserialize)]
+            struct Found {
+                user: String,
+                handle: String,
+                session: String,
+            }
+            Box::pin(async move {
+                let found = self
+                    .statement(
+                        "SELECT users.id AS user, users.handle AS handle, sessions.id AS session \
+                         FROM sessions JOIN users ON users.id = sessions.user_id \
+                         WHERE sessions.token_hash = ?1 AND sessions.expires_at >= ?2",
+                        &[token_hash.into(), JsValue::from(now as f64)],
+                    )?
+                    .first::<Found>(None)
+                    .await
+                    .map_err(text)?;
+                Ok(found.map(|f| SignedIn {
+                    user: f.user,
+                    handle: f.handle,
+                    session: f.session,
+                }))
+            })
+        }
+
+        fn sessions<'a>(
+            &'a self,
+            user: &'a str,
+            now: u64,
+        ) -> LocalFuture<'a, Result<Vec<Session>, String>> {
+            Box::pin(async move {
+                self.statement(
+                    "SELECT id, label, created_at FROM sessions \
+                     WHERE user_id = ?1 AND expires_at >= ?2 ORDER BY created_at",
+                    &[user.into(), JsValue::from(now as f64)],
+                )?
+                .all()
+                .await
+                .and_then(|result| result.results())
+                .map_err(text)
+            })
+        }
+
+        fn end_session<'a>(
+            &'a self,
+            user: &'a str,
+            id: &'a str,
+        ) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                self.statement(
+                    "DELETE FROM sessions WHERE user_id = ?1 AND id = ?2",
+                    &[user.into(), id.into()],
+                )?
+                .run()
+                .await
+                .map_err(text)?;
+                Ok(())
+            })
+        }
     }
 }
 #[cfg(target_arch = "wasm32")]
@@ -628,6 +1002,8 @@ pub use d1::D1Accounts;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manifest::{ApiRoute, Auth, Limit, Method, SiteManifest, Trust};
+    use crate::server::ApiMode;
 
     fn block<T>(future: impl Future<Output = T>) -> T {
         tokio::runtime::Builder::new_current_thread()
@@ -662,6 +1038,152 @@ mod tests {
         assert_eq!(
             block(passkeys.ceremony(id)).err().map(|p| p.status),
             Some(StatusCode::BAD_REQUEST)
+        );
+    }
+
+    const fn route(id: &'static str, method: Method, path: &'static str) -> ApiRoute {
+        ApiRoute {
+            id,
+            method,
+            path,
+            why: &[Trust::Private],
+            auth: Auth::Session,
+            effects: &[],
+            limit: Limit::per_minute(60),
+        }
+    }
+
+    static SITE: SiteManifest = SiteManifest {
+        api: &[
+            route(ME, Method::Get, "/me"),
+            route(SESSIONS, Method::Get, "/sessions"),
+            route(SIGN_OUT, Method::Post, "/sign-out"),
+            route(END_SESSION, Method::Post, "/end"),
+        ],
+        ..SiteManifest::DEFAULTS
+    };
+
+    /// Signs `handle` in and returns the cookie and the session's public id.
+    fn sign_in(passkeys: &Passkeys<MemoryAccounts>, handle: &str) -> (String, String) {
+        let user = User {
+            id: format!("id-{handle}"),
+            handle: handle.to_string(),
+            passkeys: Vec::new(),
+        };
+        block(passkeys.store.create_user(&user, handle)).expect("stored");
+        let answer = block(passkeys.sign_in_as(StatusCode::OK, &user, &Request::new(Vec::new())))
+            .expect("signs in");
+        let set = answer.headers()[header::SET_COOKIE].to_str().expect("text");
+        for flag in [
+            "__Host-session=",
+            "HttpOnly",
+            "Secure",
+            "SameSite=Lax",
+            "Path=/",
+        ] {
+            assert!(set.contains(flag), "{set}");
+        }
+        assert!(!set.contains("Domain"), "{set}");
+        let cookie = set.split(';').next().expect("pair").to_string();
+        let token = cookie.split_once('=').expect("value").1.to_string();
+        assert!(!String::from_utf8_lossy(answer.body()).contains(&token));
+        let sessions = passkeys.store.sessions.borrow();
+        let (stored, _, session, _) = sessions.last().expect("stored");
+        assert_ne!(stored, &token, "only the hash is kept");
+        (cookie, session.id.clone())
+    }
+
+    fn call(
+        router: &Router,
+        method: &str,
+        path: &str,
+        cookie: &str,
+        origin: Option<&str>,
+        body: &str,
+    ) -> u16 {
+        let mut request = http::Request::builder()
+            .method(method)
+            .uri(format!("https://example.com{path}"))
+            .header("host", "example.com")
+            .header("cookie", cookie);
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        let request = request.body(body.as_bytes().to_vec()).expect("request");
+        block(router.handle(request)).status().as_u16()
+    }
+
+    const HERE: Option<&str> = Some("https://example.com");
+
+    #[test]
+    fn only_the_live_token_of_a_session_signs_in() {
+        let passkeys = passkeys();
+        let (alice, alice_id) = sign_in(&passkeys, "alice");
+        let (mallory, _) = sign_in(&passkeys, "mallory");
+        // What a thief of the database holds, and a session that has run out.
+        let leaked = format!("{COOKIE}={}", passkeys.store.sessions.borrow()[0].0);
+        let old = Session {
+            id: "old".into(),
+            label: String::new(),
+            created_at: 0,
+        };
+        block(
+            passkeys
+                .store
+                .create_session(&hash("old"), "id-alice", &old, 1),
+        )
+        .expect("stored");
+        let expired = format!("{COOKIE}=old");
+        let router = passkeys.mount(Router::new(&SITE, ApiMode::Preview));
+        let me = |cookie: &str| call(&router, "GET", "/me", cookie, None, "");
+
+        assert_eq!(me(&alice), 200);
+        for bad in ["", "__Host-session=", "session=guess", &leaked, &expired] {
+            assert_eq!(me(bad), 401, "{bad}");
+        }
+        // Another account cannot end Alice's session.
+        let end = serde_json::json!({ "session": alice_id }).to_string();
+        assert_eq!(call(&router, "POST", "/end", &mallory, HERE, &end), 200);
+        assert_eq!(me(&alice), 200);
+        // After signing out the same cookie is worthless.
+        assert_eq!(call(&router, "POST", "/sign-out", &alice, HERE, ""), 200);
+        assert_eq!(me(&alice), 401);
+        assert_eq!(me(&mallory), 200);
+    }
+
+    #[test]
+    fn another_site_cannot_act_with_the_cookie() {
+        let passkeys = passkeys();
+        let (alice, _) = sign_in(&passkeys, "alice");
+        let router = passkeys.mount(Router::new(&SITE, ApiMode::Preview));
+        for origin in [Some("https://evil.example"), Some("null"), None] {
+            let status = call(&router, "POST", "/sign-out", &alice, origin, "");
+            assert_eq!(status, 403, "{origin:?}");
+        }
+        // A link or image on another site is a GET, and no GET changes anything.
+        assert_eq!(call(&router, "GET", "/sign-out", &alice, None, ""), 405);
+        assert_eq!(call(&router, "GET", "/me", &alice, None, ""), 200);
+    }
+
+    #[test]
+    fn signing_in_again_ends_the_old_session() {
+        let passkeys = passkeys();
+        let (old, _) = sign_in(&passkeys, "alice");
+        let again = http::Request::builder()
+            .header("cookie", &old)
+            .body(Vec::new())
+            .expect("request");
+        let bob = User {
+            id: "id-bob".into(),
+            handle: "bob".into(),
+            passkeys: Vec::new(),
+        };
+        block(passkeys.store.create_user(&bob, "bob")).expect("stored");
+        block(passkeys.sign_in_as(StatusCode::OK, &bob, &again)).expect("signs in");
+        assert!(
+            block(passkeys.signed_in(&again))
+                .expect("looked up")
+                .is_none()
         );
     }
 

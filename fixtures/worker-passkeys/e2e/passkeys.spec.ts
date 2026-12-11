@@ -1,6 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { expect, test, type Page } from "@playwright/test";
 
-test("register, sign in, and refuse replays", async ({ page }) => {
+async function virtualPasskey(page: Page) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -13,6 +15,10 @@ test("register, sign in, and refuse replays", async ({ page }) => {
       automaticPresenceSimulation: true,
     },
   });
+}
+
+test("register, sign in, and refuse replays", async ({ page }) => {
+  await virtualPasskey(page);
   await page.goto("/");
 
   const result = await page.evaluate(async (handle) => {
@@ -88,4 +94,71 @@ test("register, sign in, and refuse replays", async ({ page }) => {
   expect(result.signedIn.body.user).toBe(result.registered.body.user);
   expect(result.replayed).toBe(401);
   expect(result.secondSignIn).toBe(200);
+});
+
+test("the session cookie signs in until sign-out clears the account's data", async ({ page }) => {
+  await virtualPasskey(page);
+  await page.goto("/");
+  const forget = readFileSync(
+    path.resolve(__dirname, "../../../crates/spodeian-site/src/forget.js"),
+    "utf8",
+  );
+  await page.addScriptTag({
+    type: "module",
+    content: `${forget}\nwindow.forgetAccount = forgetAccount;`,
+  });
+
+  const result = await page.evaluate(async (handle) => {
+    const me = async () => (await fetch("/api/v1/me")).status;
+    const post = async (url: string, body: unknown) =>
+      (await fetch(url, { method: "POST", body: JSON.stringify(body) })).json();
+
+    const before = await me();
+    const start = await post("/api/v1/passkey/register/start", { handle });
+    const made = (await navigator.credentials.create({
+      publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(start.options.publicKey),
+    })) as PublicKeyCredential;
+    const { user } = await post("/api/v1/passkey/register/finish", {
+      ceremony: start.ceremony,
+      credential: made.toJSON(),
+    });
+    const signedIn = await me();
+    const visible = document.cookie;
+    const listed = (await (await fetch("/api/v1/me/sessions")).json()).sessions.length;
+
+    localStorage.setItem(`passkeys.u.${user}.draft`, "mine");
+    localStorage.setItem("passkeys.prefs", "everyone's");
+    await caches.open(`passkeys.u.${user}`);
+    await new Promise((done) => {
+      const open = indexedDB.open(`passkeys.u.${user}.cache`);
+      open.onsuccess = () => {
+        open.result.close();
+        done(null);
+      };
+    });
+
+    await post("/api/v1/me/sign-out", {});
+    await (window as any).forgetAccount("passkeys", user);
+    return {
+      before,
+      signedIn,
+      visible,
+      listed,
+      after: await me(),
+      keys: Object.keys(localStorage),
+      caches: await caches.keys(),
+      databases: (await indexedDB.databases()).map((d) => d.name),
+    };
+  }, `s${Date.now()}`);
+
+  expect(result).toEqual({
+    before: 401,
+    signedIn: 200,
+    visible: "",
+    listed: 1,
+    after: 401,
+    keys: ["passkeys.prefs"],
+    caches: [],
+    databases: [],
+  });
 });

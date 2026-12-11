@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `spodeian-site` feature `accounts`: passkey register and sign-in (`server::Passkeys`,
   `D1Accounts`, `ACCOUNTS_SCHEMA`). A project using it must patch `webauthn-rs-core`; see
   `vendor/webauthn-rs-core/PATCH.md`.
+- Sessions: a `__Host-` cookie, `me`, session list, ending and sign-out routes, and
+  `web::accounts::forget_account`. `Auth::Session` routes now work.
 
 ## [4.2.0] - 2026-12-11
 
