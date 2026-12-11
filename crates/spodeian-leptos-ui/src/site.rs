@@ -8,7 +8,7 @@
 
 use leptos::prelude::*;
 use leptos_meta::{Link, Meta, Script, Title};
-use spodeian_site::manifest::{LinkGroup, Nav, NoticeKind, PageDef, SiteKind, SiteManifest};
+use spodeian_site::manifest::{Block, LinkGroup, Nav, NoticeKind, PageDef, SiteKind, SiteManifest};
 
 const DRAWER: &str = "sk-drawer";
 const MAIN: &str = "main-content";
@@ -196,6 +196,61 @@ pub fn SiteShell(
     }
 }
 
+/// A page body from content blocks, for projects that write no views. The page's `<h1>` stays
+/// the caller's, so [`Block::Heading`] is an `<h2>`.
+///
+/// An egui surface shows its fallback text, inside the placeholder the build checks for.
+#[component]
+pub fn Blocks(site: &'static SiteManifest, blocks: &'static [Block]) -> impl IntoView {
+    blocks
+        .iter()
+        .map(|block| match *block {
+            Block::Heading(text) => view! { <h2>{text}</h2> }.into_any(),
+            Block::Para(text) => view! { <p>{text}</p> }.into_any(),
+            Block::List(items) => view! {
+                <ul>{items.iter().map(|item| view! { <li>{*item}</li> }).collect_view()}</ul>
+            }
+            .into_any(),
+            Block::Image { src, alt } => {
+                view! { <img src=src alt=alt loading="lazy" decoding="async" /> }.into_any()
+            }
+            Block::Faq(questions) => questions
+                .iter()
+                .map(|&(question, answer)| {
+                    view! {
+                        <details>
+                            <summary>{question}</summary>
+                            <p>{answer}</p>
+                        </details>
+                    }
+                })
+                .collect_view()
+                .into_any(),
+            Block::Cta(link) => view! {
+                <p>
+                    <a class="sk-cta" href=link.href>
+                        {link.label}
+                    </a>
+                </p>
+            }
+            .into_any(),
+            Block::EguiSurface(name) => {
+                let fallback = site
+                    .egui
+                    .iter()
+                    .find(|s| s.name == name)
+                    .map(|s| s.fallback);
+                view! {
+                    <div data-spodeian-surface=name>
+                        <p>{fallback}</p>
+                    </div>
+                }
+                .into_any()
+            }
+        })
+        .collect_view()
+}
+
 /// The absolute address of a path on the site.
 fn canonical(site: &SiteManifest, path: &str) -> String {
     format!("{}{path}", site.base_url.trim_end_matches('/'))
@@ -336,6 +391,37 @@ mod tests {
         }],
         ..SiteManifest::DEFAULTS
     };
+
+    #[test]
+    fn renders_every_block_and_escapes_its_text() {
+        const BODY: &[Block] = &[
+            Block::Heading("Times"),
+            Block::Para("5 < 6 & more"),
+            Block::List(&["Monday"]),
+            Block::Image {
+                src: "/wheel.svg",
+                alt: "A wheel",
+            },
+            Block::Faq(&[("Bring?", "An apron.")]),
+            Block::Cta(FooterLink {
+                label: "Book",
+                href: "/book",
+            }),
+            Block::EguiSurface("missing"),
+        ];
+        let html = render_document(&SITE, "", || view! { <Blocks site=&SITE blocks=BODY /> });
+        for part in [
+            "<h2>Times</h2>",
+            "5 &lt; 6 &amp; more",
+            "<li>Monday</li>",
+            "alt=\"A wheel\"",
+            "<summary>Bring?</summary>",
+            "href=\"/book\"",
+            "data-spodeian-surface=\"missing\"",
+        ] {
+            assert!(html.contains(part), "{part} in {html}");
+        }
+    }
 
     #[test]
     fn renders_a_whole_page() {
