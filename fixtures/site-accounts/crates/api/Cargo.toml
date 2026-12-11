@@ -1,0 +1,13 @@
+[package]
+name = "api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+shared = { path = "../../shared" }
+spodeian-site = { path = "../../../../crates/spodeian-site", features = ["accounts"] }
+worker = { version = "0.9", features = ["d1", "http"] }

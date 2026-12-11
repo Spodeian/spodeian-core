@@ -1,0 +1,39 @@
+# Local only: this fixture is never deployed, so the ids are placeholders.
+name = "spodeian-fixture-accounts"
+main = "dist/worker/index.js"
+compatibility_date = "2026-11-23"
+
+[assets]
+directory = "dist/public"
+run_worker_first = ["/api/*", "/last-mail"]
+
+[vars]
+API_MODE = "live"
+ORIGIN = "http://localhost:8788"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "club"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "../../crates/spodeian-site/migrations/accounts"
+
+[[kv_namespaces]]
+binding = "OUTBOX"
+id = "00000000000000000000000000000001"
+
+[env.preview]
+name = "spodeian-fixture-accounts-preview"
+
+[env.preview.vars]
+API_MODE = "preview"
+ORIGIN = "http://localhost:8788"
+
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "club-preview"
+database_id = "00000000-0000-0000-0000-000000000002"
+migrations_dir = "../../crates/spodeian-site/migrations/accounts"
+
+[[env.preview.kv_namespaces]]
+binding = "OUTBOX"
+id = "00000000000000000000000000000002"
