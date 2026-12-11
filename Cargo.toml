@@ -61,7 +61,7 @@ tracing-web = "0.1"
 console_error_panic_hook = "0.1.7"
 
 # UI
-egui = { version = "0.36", default-features = false, features = ["default_fonts"] }
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
 web-time = "1.1"
 
 # WASM Web Bindings

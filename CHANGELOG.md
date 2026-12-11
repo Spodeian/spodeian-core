@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Changed
+
+- **egui 0.38** (from 0.36). Apps must move `egui` and `eframe` together with this release.
+  eframe 0.38 also saves web apps when the tab closes.
+
 ## [4.1.0] - 2026-12-11
 
 `spodeian-persist` is 0.2: a dependent that asks for `^0.1` must ask for `^0.2`.
