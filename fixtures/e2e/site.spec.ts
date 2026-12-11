@@ -163,6 +163,21 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
   expect(seen).toEqual([]);
 });
 
+test("a surface and a Leptos island share a page, and the surface calls the Worker", async ({ page }) => {
+  test.skip(!has("surface") || !has("wasm") || !has("worker"), "needs a surface, a Leptos client and a Worker");
+  const seen = errors(page);
+  await page.goto("/classes", { waitUntil: "networkidle" });
+  const ask = page.getByRole("button", { name: "Ask the Worker" });
+  await ask.focus({ timeout: 30_000 });
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Places left: 4")).toBeAttached();
+  // The page's own wasm still runs beside the surface's.
+  const counter = page.locator("[data-test=counter]");
+  await counter.click();
+  await expect(counter).toHaveText("Count: 1");
+  expect(seen).toEqual([]);
+});
+
 test("a page and an embedded surface exchange messages", async ({ page }) => {
   test.skip(!has("surface"), "no embedded surface");
   const seen = errors(page);
