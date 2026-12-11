@@ -21,7 +21,7 @@
 | [`spodeian-web-utils`](crates/spodeian-web-utils) | `1.2.0` | Cross-target runtime detection (`RuntimeTarget`, `is_tauri_desktop`, `is_wasm_browser`, `has_webgpu_support`, `hardware_concurrency`), async Tauri IPC (`invoke_tauri_command`), confirmed clipboard writes (`write_clipboard_text`), downloads, and `pwa` SSG post-processing (`inline_script_hashes`, `populate_service_worker`, `generate_sitemap_xml`, `generate_robots_txt`). |
 | [`spodeian-leptos-ui`](crates/spodeian-leptos-ui) | `0.1.0` | Leptos & web DOM bridges (`normalize_theme`, `prepaint_theme_and_dyslexia_script`), `trap_tab_within_element` focus trap, `ErrorBoundaryRecovery`, `TelemetrySummary`, Schema.org `generate_json_ld_webapp`, and `detect_shortcut_conflicts`. |
 | [`spodeian-site`](crates/spodeian-site) | `0.1.0` | The site kit (Experimental): one `const SiteManifest` describing pages, egui surfaces, API routes, notices and wording rules. |
-| [`spodeian-ui`](crates/spodeian-ui) | `1.0.0` | Reusable `egui 0.36` shell primitives: `CommandPaletteWidget` + conflict detection, `UndoStack<T>`, `ThemePickerWidget`, `PerformanceMetricCard`, `LogConsoleWidget`, `ReactiveFramePacer`, `ScreenConstraints`, and `TelemetryDashboardModal`. |
+| [`spodeian-ui`](crates/spodeian-ui) | `1.2.0` | Reusable `egui 0.38` shell primitives: `CommandPaletteWidget` + conflict detection, `UndoStack<T>`, `ThemePickerWidget`, `PerformanceMetricCard`, `LogConsoleWidget`, `ReactiveFramePacer`, `ScreenConstraints`, and `TelemetryDashboardModal`. |
 | [`spodeian-provenance`](crates/spodeian-provenance) | `0.1.0` | Whole-token license verification, media provenance ledgers, and `ATTRIBUTIONS.txt` synthesis. |
 | [`spodeian-stats`](crates/spodeian-stats) | `0.1.0` | Probability distributions, quantiles, OLS/WLS/Ridge/Huber/HAC regressions, stationarity tests, Hurst exponent, and cointegration primitives. |
 | [`spodeian-forecast`](crates/spodeian-forecast) | `0.1.0` | Holt-Winters ETS, 1D Kalman state-space filter, GARCH(1,1) volatility, split-conformal prediction intervals, pinball loss, and Gaussian CRPS. |
@@ -40,7 +40,7 @@ The official Spodeian application templates (egui, and Leptos in desktop or edge
 
 | Technology | `efficient-egui-template` | `efficient-leptos-template` (desktop mode) | `efficient-leptos-template` (edge mode, `include_desktop=false`) | `spodeian-core` Enabler |
 |---|---|---|---|---|
-| **UI Framework** | `egui 0.36` / `eframe 0.36` (`spodeian-ui`) | `Leptos 0.8` (`ssr` + `hydrate` + `csr`) | `Leptos 0.8` (`ssr` + `hydrate` only) | `spodeian-ui`, `spodeian-leptos-ui`, `spodeian-tokens` |
+| **UI Framework** | `egui 0.38` / `eframe 0.38` (`spodeian-ui`) | `Leptos 0.8` (`ssr` + `hydrate` + `csr`) | `Leptos 0.8` (`ssr` + `hydrate` only) | `spodeian-ui`, `spodeian-leptos-ui`, `spodeian-tokens` |
 | **Desktop / Native** | Native Winit binary (`crates/desktop` + `mimalloc`) | Tauri v2 shell (`crates/desktop` + IPC commands) | *Excluded by design* (Zero desktop deps) | `spodeian-persist`, `spodeian-web-utils::invoke_tauri_command` |
 | **Web / Edge** | Trunk CSR WASM SPA + PWA (`sw.js`, `_headers`) | `cargo-leptos` + `ssg` static HTML + WASM hydration | `cargo-leptos` + `ssg` + JSON-LD + `sitemap.xml` | `spodeian-web-utils::pwa`, `spodeian-leptos-ui` |
 | **Parallelism (`rayon`)** | Native Rayon pool / automatic WASM sequential fallback | Native SSR & Tauri Rayon pool / WASM fallback | Build-time SSR Rayon sweeps / WASM SIMD128 client | `spodeian-parallel` (`par_iter`, `join`, `current_num_threads`) |

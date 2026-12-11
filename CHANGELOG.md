@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-11
+
+`spodeian-ui` is 1.2.
+
 ### Added
 
 - `spodeian-ui`: the `site` feature (`site_top_bar`, `prefs_menu`, `about_window`,
