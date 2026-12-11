@@ -68,6 +68,9 @@ test("create, export, sign out, sign in and delete, all from the keyboard", asyn
   await toggle.click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(toggle).toBeHidden();
+  // The result is announced and focus lands on the sign-in link, not on nothing.
+  await expect(page.locator("[data-sk-note]")).toHaveText("You are signed out.");
+  await expect(page.locator("a[data-sk-out]")).toBeFocused();
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(status).toHaveText(`Welcome back, ${name}. You are signed in.`);
   await expect(toggle).toBeVisible();
@@ -120,4 +123,40 @@ test("signing out in one tab shows in another", async ({ page, context }) => {
   await page.getByRole("button", { name: `Account: ${name}` }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(toggle).toBeHidden();
+});
+
+test("sign-out removes this member's data from the browser, and only theirs", async ({ page }) => {
+  await virtualPasskey(page);
+  const name = `f${Date.now()}`;
+  await page.goto("/sign-in");
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Create an account with a passkey" }).click();
+  const toggle = page.getByRole("button", { name: `Account: ${name}` });
+  await expect(toggle).toBeVisible();
+  const user = (await (await page.request.get("/api/v1/me")).json()).user;
+  await page.evaluate(async (user) => {
+    localStorage.setItem(`club.u.${user}.draft`, "x");
+    localStorage.setItem("club.prefs", "keep");
+    await new Promise((resolve, reject) => {
+      const open = indexedDB.open(`club.u.${user}`);
+      open.onsuccess = () => (open.result.close(), resolve(null));
+      open.onerror = () => reject(open.error);
+    });
+  }, user);
+  await toggle.click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.locator("[data-sk-note]")).toHaveText("You are signed out.");
+  const left = await page.evaluate(async (user) => ({
+    draft: localStorage.getItem(`club.u.${user}.draft`),
+    prefs: localStorage.getItem("club.prefs"),
+    databases: (await indexedDB.databases()).map((d) => d.name).filter((n) => n?.startsWith(`club.u.${user}`)),
+  }), user);
+  expect(left).toEqual({ draft: null, prefs: "keep", databases: [] });
+});
+
+test("an ordinary page anchor is not a sign-in link", async ({ page }) => {
+  await page.goto("/sign-in#main-content");
+  await expect(page.getByRole("button", { name: "Finish signing in" })).toBeHidden();
+  await page.goto("/sign-in#" + "a".repeat(43));
+  await expect(page.getByRole("button", { name: "Finish signing in" })).toBeVisible();
 });

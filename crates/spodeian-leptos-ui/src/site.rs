@@ -273,12 +273,22 @@ fn account_script() -> String {
 /// and a script, which the component adds. `children` go inside the form, before the buttons:
 /// put the Turnstile widget there (its `cf-turnstile-response` field is sent with the
 /// requests that need it). When a visitor opens an emailed link, the page shows a "Finish
-/// signing in" button. After signing in the document gets an `sk-account-changed` event.
+/// signing in" button (only for a token-shaped fragment). After signing in the document gets
+/// an `sk-account-changed` event. Without an `email-link-start` route the emailed-link part is
+/// left out.
+///
+/// For pages that are server-rendered or pre-rendered: the script wires up what is on the page
+/// when it loads, so components added later by client-side navigation are not wired. Its ids
+/// are fixed, so use it once per page. The site's `_headers` must allow Cloudflare Turnstile
+/// (`challenges.cloudflare.com` in `script-src` and `frame-src`) if the widget goes in
+/// `children`; a widget's token is single use, so after a failed attempt the visitor may have
+/// to reload.
 #[component]
 pub fn SignIn(
     site: &'static SiteManifest,
     #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
+    let mail = site.api.iter().any(|r| r.id == "email-link-start");
     view! {
         <form
             class="sk-signin"
@@ -309,18 +319,23 @@ pub fn SignIn(
                     "Sign in with a passkey"
                 </button>
             </p>
-            <details>
-                <summary>"Email me a link instead"</summary>
-                <p>
-                    <label for="sk-email">"Email address"</label>
-                    <input id="sk-email" name="email" type="email" autocomplete="email" />
-                </p>
-                <p>
-                    <button type="button" data-action="link">
-                        "Email me a link"
-                    </button>
-                </p>
-            </details>
+            {mail
+                .then(|| {
+                    view! {
+                        <details>
+                            <summary>"Email me a link instead"</summary>
+                            <p>
+                                <label for="sk-email">"Email address"</label>
+                                <input id="sk-email" name="email" type="email" autocomplete="email" />
+                            </p>
+                            <p>
+                                <button type="button" data-action="link">
+                                    "Email me a link"
+                                </button>
+                            </p>
+                        </details>
+                    }
+                })}
             <div data-sk-finish hidden>
                 <p>"You opened a sign-in link."</p>
                 <button type="button">"Finish signing in"</button>
@@ -335,7 +350,10 @@ pub fn SignIn(
 /// export, sign-out and delete (the member types their own name first). It asks `me` itself,
 /// so the page stays static; it follows `sk-account-changed`, including from other tabs.
 /// Before an account's local data is removed the document gets `sk-account-ending`: stop
-/// saving then.
+/// saving then, and start again on the next `sk-account-changed` if the same member is still
+/// signed in (a sign-out can fail). Use it once per page and only on server-rendered or
+/// pre-rendered pages (see [`SignIn`]); the status line announces the result, and focus moves
+/// to the sign-in link after a sign-out or delete.
 #[component]
 pub fn AccountMenu(site: &'static SiteManifest, sign_in_href: &'static str) -> impl IntoView {
     view! {
@@ -368,8 +386,8 @@ pub fn AccountMenu(site: &'static SiteManifest, sign_in_href: &'static str) -> i
                         "Delete account"
                     </button>
                 </p>
-                <p role="status"></p>
             </div>
+            <p role="status" data-sk-note></p>
             <script type="module" inner_html=account_script()></script>
         </div>
     }

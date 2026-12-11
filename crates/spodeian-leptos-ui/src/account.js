@@ -15,16 +15,35 @@
   const problem = (r, fallback) => (r.body && r.body.detail) || fallback;
   const paths = (el) => JSON.parse(el.closest("[data-sk-paths]").dataset.skPaths);
   const site = (el) => el.closest("[data-sk-paths]").dataset.skSite;
-  const channel = (el) => ("BroadcastChannel" in window ? new BroadcastChannel(`sk-account-${site(el)}`) : null);
+  // One channel for the page: it posts to the site's other tabs and hears them. A channel
+  // never hears its own posts, so each event fires once here.
+  let shared = null;
+  const channel = (el) => {
+    if (!shared && "BroadcastChannel" in window) {
+      shared = new BroadcastChannel(`sk-account-${site(el)}`);
+      shared.onmessage = (event) => document.dispatchEvent(new CustomEvent(`sk-account-${event.data}`));
+    }
+    return shared;
+  };
 
   // Tells this page and the site's other tabs that who is signed in changed. `ending` comes
-  // first, so a tab can stop saving before the account's local data is removed.
+  // first, so a tab can stop saving before the account's local data is removed; a tab that
+  // stopped saving starts again on `changed` if the same member is still signed in.
   const announce = (el, kind) => {
     document.dispatchEvent(new CustomEvent(`sk-account-${kind}`));
     const c = channel(el);
-    if (c) {
-      c.postMessage(kind);
-      c.close();
+    if (c) c.postMessage(kind);
+  };
+
+  // Runs `work` with `button` marked busy, so a second press cannot start a second request.
+  // aria-disabled, not disabled: a disabled button can drop the keyboard focus.
+  const busy = async (button, work) => {
+    if (button.getAttribute("aria-busy") === "true") return;
+    button.setAttribute("aria-busy", "true");
+    try {
+      await work();
+    } finally {
+      button.removeAttribute("aria-busy");
     }
   };
 
@@ -103,42 +122,47 @@
   for (const form of document.querySelectorAll("form[data-sk-signin]")) {
     form.addEventListener("submit", (event) => event.preventDefault());
     for (const button of form.querySelectorAll("button[data-action]")) {
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", () => busy(button, async () => {
         const need = button.dataset.action === "link" ? "email" : "handle";
         if (!form.elements[need].value.trim()) {
           say(form, need === "email" ? "Enter your email address." : "Enter a name.");
           form.elements[need].focus();
           return;
         }
-        button.disabled = true;
         say(form, "Working…");
         try {
           say(form, await actions[button.dataset.action](form));
         } catch {
           say(form, "Something went wrong. Please try again.");
         }
-        button.disabled = false;
-      });
+      }));
     }
     // A link opens `{page}#{token}`: finishing is the visitor's own press, so a mail scanner
     // that opens the link uses nothing up.
     const finish = form.querySelector("[data-sk-finish]");
     if (finish) {
-      const show = () => (finish.hidden = location.hash.length <= 1);
+      // Only a token-shaped fragment counts: the skip link's `#main-content` must not.
+      const token = () => (/^#[A-Za-z0-9_-]{32,}$/.test(location.hash) ? location.hash.slice(1) : "");
+      const show = () => (finish.hidden = !token());
       show();
       window.addEventListener("hashchange", show);
-      finish.querySelector("button").addEventListener("click", async () => {
-        const token = location.hash.slice(1);
-        const done = await call(paths(form)["email-link-finish"], "POST", { token });
+      const button = finish.querySelector("button");
+      button.addEventListener("click", () => busy(button, async () => {
+        const used = token();
         history.replaceState(null, "", location.pathname + location.search);
-        if (done.status === 200 || done.status === 201) {
-          finish.hidden = true;
-          announce(form, "changed");
-          say(form, `You are signed in as ${done.body.handle}.`);
-        } else {
-          say(form, problem(done, "That link has run out or was already used."));
+        show();
+        try {
+          const done = await call(paths(form)["email-link-finish"], "POST", { token: used });
+          if (done.status === 200 || done.status === 201) {
+            announce(form, "changed");
+            say(form, `You are signed in as ${done.body.handle}.`);
+          } else {
+            say(form, problem(done, "That link has run out or was already used."));
+          }
+        } catch {
+          say(form, "Something went wrong. Please ask for a new link.");
         }
-      });
+      }));
     }
   }
 
@@ -147,6 +171,7 @@
     const q = (name) => root.querySelector(`[data-sk-${name}]`);
     const [toggle, panel, name, del, out] = ["toggle", "panel", "name", "delete", "out"].map(q);
     let me = null;
+    let latest = 0;
 
     const close = (focus) => {
       panel.hidden = true;
@@ -158,7 +183,10 @@
     };
 
     async function refresh() {
+      const turn = ++latest;
       const r = await call(paths(root).me, "GET").catch(() => ({ status: 0 }));
+      // An older answer arriving after a newer one must not undo it.
+      if (turn !== latest) return;
       me = r.status === 200 ? r.body : null;
       q("handle").textContent = me ? me.handle : "";
       toggle.hidden = !me;
@@ -181,40 +209,61 @@
       del.disabled = !me || name.value.trim().toLowerCase() !== me.handle;
     });
 
-    const end = async (request) => {
+    // The announcement sits outside the panel, which closes with the sign-out.
+    const note = root.querySelector("[data-sk-note]");
+    const end = async (request, done) => {
       const user = me.user;
       announce(root, "ending");
       await new Promise((resolve) => setTimeout(resolve, 100));
-      const r = await request();
-      if (r.status !== 200) {
-        say(root, problem(r, "That did not work. Please try again."));
-        announce(root, "changed");
+      let message = done;
+      try {
+        const r = await request();
+        if (r.status !== 200) {
+          note.textContent = problem(r, "That did not work. Please try again.");
+          return;
+        }
+        try {
+          await forgetAccount(site(root), user);
+        } catch {
+          message += " This browser's saved data for the account could not be cleared.";
+        }
+      } catch {
+        note.textContent = "That did not work. Please check your connection and try again.";
         return;
+      } finally {
+        announce(root, "changed");
       }
-      await forgetAccount(site(root), user);
-      say(root, "");
-      announce(root, "changed");
       close(false);
+      await refresh();
+      note.textContent = message;
+      // Where the panel's buttons were, there is now the sign-in link.
+      if (out) out.focus();
     };
-    q("sign-out").addEventListener("click", () => end(() => call(paths(root)["sign-out"], "POST")));
-    del.addEventListener("click", () => end(() => call(paths(root)["delete-account"], "POST", { handle: name.value.trim() })));
-    q("export").addEventListener("click", async () => {
-      const response = await fetch(paths(root).export);
-      if (!response.ok) return say(root, "Could not export your data.");
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(await response.blob());
-      link.download = "my-data.json";
-      link.click();
-      URL.revokeObjectURL(link.href);
+    const press = (button, work) => button.addEventListener("click", () => busy(button, work));
+    press(q("sign-out"), () => end(() => call(paths(root)["sign-out"], "POST"), "You are signed out."));
+    press(del, () =>
+      end(() => call(paths(root)["delete-account"], "POST", { handle: name.value.trim() }), "Your account is deleted."),
+    );
+    press(q("export"), async () => {
+      try {
+        const response = await fetch(paths(root).export);
+        if (!response.ok) {
+          note.textContent = "Could not export your data.";
+          return;
+        }
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = "my-data.json";
+        link.click();
+        // Revoked later: some browsers start the download after the click returns.
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      } catch {
+        note.textContent = "Could not export your data. Please try again.";
+      }
     });
 
     document.addEventListener("sk-account-changed", refresh);
-    const c = channel(root);
-    if (c) {
-      c.onmessage = (event) => {
-        document.dispatchEvent(new CustomEvent(`sk-account-${event.data}`));
-      };
-    }
+    channel(root);
     refresh();
   }
 })();
