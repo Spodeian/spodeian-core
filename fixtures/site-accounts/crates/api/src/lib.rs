@@ -5,8 +5,8 @@ use shared::SITE;
 use std::rc::Rc;
 
 use spodeian_site::server::{
-    D1Accounts, D1Moderation, D1Profiles, KvOutbox, Moderation, Outbox, Passkeys, PreviewMailer,
-    Profiles, R2Published, Router, Turnstile, mode, serve,
+    D1Accounts, D1Moderation, D1Profiles, KvOutbox, Limits, Moderation, Outbox, Passkeys,
+    PreviewMailer, Profiles, R2Published, Router, Turnstile, Uploads, mode, serve,
 };
 use worker::{Context, Env, HttpRequest, HttpResponse, event};
 
@@ -55,10 +55,16 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
     let router = Router::new(&SITE, mode(&env))
         .admin(|request| request.headers().contains_key("x-test-staff"))
         .serve("/u/", files.clone())
-        .serve("/data/", files);
+        .serve("/data/", files.clone())
+        .serve("/uploads/", files.clone());
     let (router, profiles) = profiles.mount(router);
     let (router, moderation) =
         Moderation::new(D1Moderation(env.d1("DB")?), profiles.clone()).mount(router);
-    let router = passkeys.holds(profiles).holds(moderation).mount(router);
+    let (router, uploads) = Uploads::new(files, Limits::DEFAULT).mount(router);
+    let router = passkeys
+        .holds(profiles)
+        .holds(moderation)
+        .holds(uploads)
+        .mount(router);
     serve(&router, request).await
 }

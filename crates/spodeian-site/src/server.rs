@@ -17,6 +17,8 @@ mod moderation;
 #[cfg(feature = "accounts")]
 mod profiles;
 mod publish;
+#[cfg(feature = "accounts")]
+mod uploads;
 
 use std::{future::Future, pin::Pin};
 
@@ -680,6 +682,10 @@ pub use profiles::{
 #[cfg(target_arch = "wasm32")]
 pub use publish::R2Published;
 pub use publish::{MemoryPublished, PageFields, PublishStore, Published, fill, safe_path};
+#[cfg(feature = "accounts")]
+pub use uploads::{
+    Image, Kind, Limits, UPLOAD, Uploads, check as check_image, sniff as sniff_image,
+};
 
 #[cfg(test)]
 mod tests {
