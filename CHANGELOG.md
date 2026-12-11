@@ -29,6 +29,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   migration `0005_moderation.sql`; blocks and mutes are in the member's export and erased with
   the account, and reports lose their reporter. Blocks are lists the client applies; there is
   no content to hide yet.
+- `xtask republish --env preview|production [--url https://…]`: calls the site's
+  `profiles-republish` route with the Cloudflare Access service token in `CF_ACCESS_CLIENT_ID`
+  and `CF_ACCESS_CLIENT_SECRET` (given to `curl` on stdin, never on a command line).
 - `Profiles::republish_all` and the admin route `PROFILES_REPUBLISH`: rebuilds every published
   profile file from D1, identical to the first publish (`ProfileStore::list` pages by account
   id). A project calls it after changing its page template.
