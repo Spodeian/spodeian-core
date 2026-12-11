@@ -488,7 +488,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             email,
             handle,
             add_to,
-        } = self.ceremony(&hash(&open.token)).await?
+        } = self.ceremony(&open.token).await?
         else {
             return Err(failed());
         };
@@ -518,7 +518,19 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             }
             return Ok(signed(StatusCode::OK, &me.user, &me.handle));
         }
-        if let Some(user) = self.store.user_by_email(&email).await.map_err(storage)? {
+        let account = self.store.user_by_email(&email).await.map_err(storage)?;
+        // A link someone else sent must not swap a signed-in visitor into their account.
+        // shortcut: a signed-out visitor can still be sent one; P12j's page has to show
+        // which address the link is for before its button posts.
+        if let Some(me) = self.signed_in(&request).await?
+            && account.as_ref().is_none_or(|user| user.id != me.user)
+        {
+            return Err(Problem::new(
+                StatusCode::CONFLICT,
+                "You are signed in to another account. Sign out first.",
+            ));
+        }
+        if let Some(user) = account {
             return self.sign_in_as(StatusCode::OK, &user, &request).await;
         }
         let handle = handle.ok_or_else(|| {
@@ -643,17 +655,19 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         let options = options.map_err(|_| failed())?;
         let id = Uuid::new_v4().simple().to_string();
         self.store
-            .put_ceremony(&id, &to_json(ceremony)?, now() + CEREMONY_SECONDS)
+            .put_ceremony(&hash(&id), &to_json(ceremony)?, now() + CEREMONY_SECONDS)
             .await
             .map_err(storage)?;
         let answer = serde_json::json!({ "ceremony": id, "options": options });
         Ok(json(StatusCode::OK, &answer))
     }
 
+    /// Takes the challenge a client names. Stored under the name's hash, so no name a
+    /// client sends can reach the other rows kept beside them (the mail throttle).
     async fn ceremony(&self, id: &str) -> Result<Ceremony, Problem> {
         let data = self
             .store
-            .take_ceremony(id, now())
+            .take_ceremony(&hash(id), now())
             .await
             .map_err(storage)?
             .ok_or_else(|| {
@@ -1662,6 +1676,27 @@ mod tests {
         assert_eq!(inbox.0.borrow().len(), 1);
         // Without a name, an unknown address makes no account.
         assert_eq!(open(&passkeys, &inbox.token(), ""), 404);
+    }
+
+    #[test]
+    fn the_mail_limit_cannot_be_cleared() {
+        let (passkeys, inbox) = with_email();
+        ask(&passkeys, "ann@example.com", None, "");
+        let throttle = format!("mail:{}", hash("ann@example.com"));
+        assert!(block(passkeys.ceremony(&throttle)).is_err());
+        ask(&passkeys, "ann@example.com", None, "");
+        assert_eq!(inbox.0.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_sent_link_cannot_switch_accounts() {
+        let (passkeys, inbox) = with_email();
+        ask(&passkeys, "mallory@example.com", Some("mallory"), "");
+        assert_eq!(open(&passkeys, &inbox.token(), ""), 201);
+        let (ann, _) = sign_in(&passkeys, "ann");
+        forget_throttle(&passkeys, "mallory@example.com");
+        ask(&passkeys, "mallory@example.com", None, "");
+        assert_eq!(open(&passkeys, &inbox.token(), &ann), 409);
     }
 
     #[test]
