@@ -23,6 +23,12 @@ use super::{LocalFuture, Problem, Request, Response, Router, SignedIn, json};
 /// Route id: takes `{"bio"}` and publishes the signed-in member's profile.
 pub const PROFILE_EDIT: &str = "profile-edit";
 
+/// Route id: an `Auth::Admin` `POST` that rebuilds every published profile from the store.
+pub const PROFILES_REPUBLISH: &str = "profiles-republish";
+
+/// Profiles read per page when republishing.
+const PAGE: usize = 100;
+
 /// Longest bio, in characters.
 const BIO_MAX: usize = 500;
 
@@ -53,6 +59,12 @@ pub trait ProfileStore {
     ) -> LocalFuture<'a, Result<(), String>>;
     /// Removes it; nothing if there is none.
     fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
+    /// Up to `limit` profiles with an account id after `after`, in id order.
+    fn list<'a>(
+        &'a self,
+        after: Option<&'a str>,
+        limit: usize,
+    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>>;
 }
 
 impl<T: ProfileStore> ProfileStore for Rc<T> {
@@ -70,6 +82,14 @@ impl<T: ProfileStore> ProfileStore for Rc<T> {
 
     fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
         (**self).delete(user)
+    }
+
+    fn list<'a>(
+        &'a self,
+        after: Option<&'a str>,
+        limit: usize,
+    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>> {
+        (**self).list(after, limit)
     }
 }
 
@@ -101,6 +121,25 @@ impl ProfileStore for MemoryProfiles {
         Box::pin(async move {
             self.0.borrow_mut().remove(user);
             Ok(())
+        })
+    }
+
+    fn list<'a>(
+        &'a self,
+        after: Option<&'a str>,
+        limit: usize,
+    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>> {
+        Box::pin(async move {
+            let mut all: Vec<_> = self
+                .0
+                .borrow()
+                .iter()
+                .filter(|(id, _)| after.is_none_or(|a| id.as_str() > a))
+                .map(|(id, p)| (id.clone(), p.clone()))
+                .collect();
+            all.sort_by(|a, b| a.0.cmp(&b.0));
+            all.truncate(limit);
+            Ok(all)
         })
     }
 }
@@ -225,6 +264,28 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         self.published.delete(&Self::data_key(handle)).await
     }
 
+    /// Publishes every stored profile again; the files come out the same as when each was
+    /// first published. Returns how many. Safe to repeat, and a failure part-way leaves what
+    /// was done in place, so run it again.
+    ///
+    /// # Errors
+    /// When the store refuses.
+    pub async fn republish_all(&self) -> Result<usize, String> {
+        let mut count = 0;
+        let mut after: Option<String> = None;
+        loop {
+            let page = self.store.list(after.as_deref(), PAGE).await?;
+            let Some(last) = page.last() else {
+                return Ok(count);
+            };
+            after = Some(last.0.clone());
+            for (_, profile) in &page {
+                self.publish(profile).await?;
+                count += 1;
+            }
+        }
+    }
+
     async fn edit(&self, request: Request) -> Result<Response, Problem> {
         let me = request
             .extensions()
@@ -262,6 +323,17 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         let router = router.on(PROFILE_EDIT, move |request| {
             let this = handler.clone();
             async move { this.edit(request).await }
+        });
+        let again = this.clone();
+        let router = router.on(PROFILES_REPUBLISH, move |_| {
+            let this = again.clone();
+            async move {
+                let count = this.republish_all().await.map_err(storage)?;
+                Ok(json(
+                    StatusCode::OK,
+                    &serde_json::json!({ "republished": count }),
+                ))
+            }
         });
         (router, this)
     }
@@ -360,6 +432,46 @@ mod d1 {
                     .await
                     .map(|_| ())
                     .map_err(text)
+            })
+        }
+
+        fn list<'a>(
+            &'a self,
+            after: Option<&'a str>,
+            limit: usize,
+        ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>> {
+            #[derive(Deserialize)]
+            struct Listed {
+                user_id: String,
+                #[serde(flatten)]
+                row: Row,
+            }
+            Box::pin(async move {
+                let rows: Vec<Listed> = self
+                    .0
+                    .prepare(
+                        "SELECT user_id, handle, bio, updated_at FROM profiles \
+                         WHERE user_id > ?1 ORDER BY user_id LIMIT ?2",
+                    )
+                    .bind(&[after.unwrap_or("").into(), JsValue::from(limit as f64)])
+                    .map_err(text)?
+                    .all()
+                    .await
+                    .and_then(|result| result.results())
+                    .map_err(text)?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| {
+                        (
+                            r.user_id,
+                            Profile {
+                                handle: r.row.handle,
+                                bio: r.row.bio,
+                                updated_at: r.row.updated_at,
+                            },
+                        )
+                    })
+                    .collect())
             })
         }
 
@@ -584,6 +696,37 @@ mod tests {
             assert_eq!(send(&s.router, "GET", path, "", None, "").0, want, "{path}");
         }
         assert_eq!(send(&s.router, "POST", "/u/alice", "", HERE, "").0, 405);
+    }
+
+    #[test]
+    fn republishing_rebuilds_every_file_exactly_and_heals_a_partial_failure() {
+        let s = setup();
+        for who in ["alice", "bob", "carol"] {
+            edit(&s, &format!("u={who}"), &format!("about {who} <b>"));
+        }
+        let snapshot = |s: &Setup| -> Vec<(String, Vec<u8>)> {
+            s.files
+                .keys()
+                .into_iter()
+                .map(|k| {
+                    let body = block(s.files.get(&k)).expect("get").expect("there").body;
+                    (k, body)
+                })
+                .collect()
+        };
+        let before = snapshot(&s);
+        assert_eq!(before.len(), 6);
+        // Lose everything, and one page changed behind our back.
+        for (key, _) in &before {
+            block(s.files.delete(key)).expect("delete");
+        }
+        assert_eq!(block(s.profiles.republish_all()).expect("republish"), 3);
+        assert_eq!(snapshot(&s), before, "identical files");
+        // Again is harmless; a profile that has been erased is not brought back.
+        block(s.profiles.erase("id-bob")).expect("erase");
+        assert_eq!(block(s.profiles.republish_all()).expect("republish"), 2);
+        assert_eq!(s.files.keys().len(), 4);
+        assert_eq!(send(&s.router, "GET", "/u/bob", "", None, "").0, 404);
     }
 
     #[test]

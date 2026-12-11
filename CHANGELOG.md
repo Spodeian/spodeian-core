@@ -16,6 +16,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `/data/u/{handle}.json`; it is registered with `Passkeys::holds`, so export includes the
   profile and deleting the account unpublishes both files. Fixture `site-accounts` shows it
   on R2 and D1.
+- `Profiles::republish_all` and the admin route `PROFILES_REPUBLISH`: rebuilds every published
+  profile file from D1, identical to the first publish (`ProfileStore::list` pages by account
+  id). A project calls it after changing its page template.
 - `spodeian_leptos_ui::site::SignIn` and `AccountMenu`: passkey sign-in with an emailed-link
   fallback, and export, sign-out and delete, as plain markup plus one inline script (no wasm).
   Events `sk-account-changed` and `sk-account-ending` tell the app and other tabs.

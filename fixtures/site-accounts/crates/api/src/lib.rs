@@ -51,7 +51,9 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
         "/sign-in",
         PreviewMailer(KvOutbox(env.kv("OUTBOX")?)),
     );
+    // The test Worker has no Cloudflare Access in front; a real site checks its Access JWT.
     let router = Router::new(&SITE, mode(&env))
+        .admin(|request| request.headers().contains_key("x-test-staff"))
         .serve("/u/", files.clone())
         .serve("/data/", files);
     let (router, profiles) = profiles.mount(router);

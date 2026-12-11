@@ -199,3 +199,24 @@ test("a profile edit publishes a page and data, and deleting the account unpubli
   expect((await anonymous.request.get(`/data/u/${name}.json`)).status()).toBe(404);
   await anonymous.close();
 });
+
+test("republishing rebuilds the published files from D1, for staff only", async ({ page }) => {
+  await virtualPasskey(page);
+  const name = `r${Date.now()}`;
+  await page.goto("/sign-in");
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Create an account with a passkey" }).click();
+  await expect(page.getByRole("button", { name: `Account: ${name}` })).toBeVisible();
+  await page.evaluate(() => fetch("/api/v1/me/profile", { method: "POST", body: JSON.stringify({ bio: "kept in D1" }) }));
+  const read = async () => (await page.request.get(`/data/u/${name}.json`)).text();
+  const before = await read();
+
+  const origin = new URL(page.url()).origin;
+  const asks = (headers: Record<string, string>) =>
+    page.request.post("/api/v1/admin/republish", { headers: { origin, ...headers } });
+  expect((await asks({})).status()).toBe(403);
+  const done = await asks({ "x-test-staff": "1" });
+  expect(done.status()).toBe(200);
+  expect((await done.json()).republished).toBeGreaterThanOrEqual(1);
+  expect(await read()).toBe(before);
+});
