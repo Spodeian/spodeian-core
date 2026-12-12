@@ -111,7 +111,7 @@ fn test_pwa_inline_script_hashes_and_finalise_static_site() {
     let sw_out = std::fs::read_to_string(root.join("sw.js")).unwrap();
     assert!(sw_out.contains(&format!("'{build_id}'")));
     assert!(sw_out.contains("'/'"));
-    assert!(sw_out.contains("'/about'"));
+    assert!(sw_out.contains("'/about/'"));
     assert!(sw_out.contains("'/pkg.js'"));
     assert!(!sw_out.contains("notes.txt"));
 }
