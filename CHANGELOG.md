@@ -9,6 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 - `xtask build --env production` no longer fails on `{{` or `{%` found in compiled wasm
   (closure names and format strings), which stopped every egui app's production build.
+- The service worker precaches `dir/index.html` as `/dir/`, so an app served from a folder
+  (egui at `/app/`) opens offline.
 
 ### Added
 
