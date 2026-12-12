@@ -5331,7 +5331,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-leptos-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "any_spawner",
  "futures",
@@ -5389,7 +5389,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-site"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "form_urlencoded",
  "futures-util",
@@ -5445,7 +5445,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-ui"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "eframe",
  "egui",
@@ -5466,7 +5466,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-web-utils"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "base64 0.22.1",
  "js-sys",
