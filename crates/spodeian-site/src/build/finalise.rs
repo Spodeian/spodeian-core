@@ -384,7 +384,11 @@ fn run_finalise(
             }
             "wasm" => {
                 let bytes = fs::read(file)?;
-                let text = extract_wasm_strings(&bytes);
+                // Compiled Rust names closures `{{closure}}`, so template syntax means
+                // nothing in a binary; the copy checks still apply.
+                let text = extract_wasm_strings(&bytes)
+                    .replace("{{", "  ")
+                    .replace("{%", "  ");
                 scan_guard_text(&text, &rel, site, strict_copy, &mut output.findings);
             }
             _ if name == "_headers" => {
@@ -882,6 +886,12 @@ mod tests {
                 .iter()
                 .any(|f| f.location == "app.wasm" && f.problem.contains("lorem"))
         );
+        fs::write(wasm_dir.join("app.wasm"), b"\0app::{{closure}} {% x\0").unwrap();
+        let csr = FinaliseOptions {
+            client: Client::Csr,
+            ..opts(Env::Production, false)
+        };
+        finalise(&wasm_dir, &GUARDED, &csr).unwrap();
 
         // 3. Broken internal link fails even in Preview.
         let link_dir = temp_dir("scan-links");
