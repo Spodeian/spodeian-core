@@ -11,34 +11,26 @@ pub fn install_accesskit(ctx: &egui::Context, canvas_id: &str) {
     #[cfg(target_arch = "wasm32")]
     {
         ctx.add_plugin(egui_web_accesskit::WebAccessKitPlugin::new(canvas_id));
-        name_text_box(canvas_id.to_owned());
+        name_text_box(canvas_id);
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = canvas_id;
     ctx.add_plugin(egui_focus_recovery::FocusRecoveryPlugin::default());
 }
 
-/// eframe adds a hidden text box after the canvas for keyboard input and gives it no name. It
-/// appears once the app has been created, so it is named on the next turn of the event loop.
+/// eframe adds a hidden text box after the canvas for keyboard input, before it creates the
+/// app, and gives it no name.
 #[cfg(target_arch = "wasm32")]
-fn name_text_box(canvas_id: String) {
-    use wasm_bindgen::{JsCast as _, closure::Closure};
-
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let later = Closure::once_into_js(move || {
-        let input = web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.get_element_by_id(&canvas_id))
-            .and_then(|canvas| canvas.next_element_sibling())
-            .filter(|next| next.tag_name() == "INPUT");
-        if let Some(input) = input {
-            // Failing to label must not stop the app.
-            let _ = input.set_attribute("aria-label", "Text entry");
-        }
-    });
-    let _ = window.set_timeout_with_callback(later.unchecked_ref());
+fn name_text_box(canvas_id: &str) {
+    let input = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(canvas_id))
+        .and_then(|canvas| canvas.next_element_sibling())
+        .filter(|next| next.tag_name() == "INPUT");
+    if let Some(input) = input {
+        // Failing to label must not stop the app.
+        let _ = input.set_attribute("aria-label", "Text entry");
+    }
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "surface"))]

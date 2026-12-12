@@ -15,8 +15,10 @@ and what went wrong on the way. Use core v4.4.0 or later.
    `cargo xtask` alias in `.cargo/config.toml`, and `[workspace.metadata.spodeian]`.
    Generate the stylesheet once: `cargo xtask css --out public/kit.css`.
 4. **Trunk.** `public_url = "/app/"`, output `dist/trunk`, and absolute links in
-   `index.html`. Wrap the canvas in `<main>` with a visually hidden `<h1>`.
-5. **App.** Call `spodeian_ui::web::install_accesskit` once, hold a `SiteUiState`, apply it
+   `index.html`. Wrap the canvas in `<main>` with a visually hidden `<h1>` holding the app's
+   name. (`xtask` passes Trunk its own output directory.)
+5. **App.** Enable the `spodeian-ui` features `site` and `accesskit`, and eframe's
+   `accesskit`. Call `spodeian_ui::web::install_accesskit` once, hold a `SiteUiState`, apply it
    with `spodeian_ui::site::apply_prefs`, save with `spodeian_site::web::save_web`, and show
    `spodeian_ui::site::prefs_menu` where the theme controls were. Remove the app's own theme,
    dyslexia, motion and text size state.
@@ -25,7 +27,10 @@ and what went wrong on the way. Use core v4.4.0 or later.
    single page fallback.
 7. **Tests.** Point the browser tests at `/app/` and copy the template's
    `e2e/tests/egui.spec.ts`, changing the four values at its top. It checks time to first
-   frame, the accessibility tree and focus recovery.
+   frame, the accessibility tree and focus recovery. The button that disappears must take its
+   egui id with it (the last row of a list, or a row keyed with `push_id`): egui numbers
+   widgets by position, so otherwise the next one inherits the focus and the test passes
+   without recovery.
 8. **Deploy.** CI and scripts run `cargo xtask build|deploy --env preview|production`.
 
 ## Check by hand what the move can break
