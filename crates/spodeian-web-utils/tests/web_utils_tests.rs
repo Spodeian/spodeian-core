@@ -95,7 +95,7 @@ fn test_pwa_inline_script_hashes_and_finalise_static_site() {
     .unwrap();
 
     assert_eq!(precache_url(root, &index_path), Some("/".to_string()));
-    assert_eq!(precache_url(root, &about_path), Some("/about".to_string()));
+    assert_eq!(precache_url(root, &about_path), Some("/about/".to_string()));
     assert_eq!(precache_url(root, &root.join("notes.txt")), None);
     assert_eq!(precache_url(root, &root.join("sw.js")), None);
 
