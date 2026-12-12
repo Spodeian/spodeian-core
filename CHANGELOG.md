@@ -5,12 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [4.4.0] - 2026-12-12
+
+`spodeian-site` and `spodeian-leptos-ui` are 0.2, `spodeian-ui` 1.4 and `spodeian-web-utils`
+1.3.1. An implementation of `AccountStore` or `PublishStore` outside core needs the new methods.
+
 ### Fixed
 
 - `xtask build --env production` no longer fails on `{{` or `{%` found in compiled wasm
   (closure names and format strings), which stopped every egui app's production build.
 - The service worker precaches `dir/index.html` as `/dir/`, so an app served from a folder
   (egui at `/app/`) opens offline.
+- `ReactiveFramePacer` no longer treats a focused window as input, so a focused egui app drops
+  to its idle repaint rate instead of redrawing continuously.
+- `install_accesskit` names eframe's hidden text box, so full-page egui apps no longer expose an
+  unlabelled field to screen readers (only embedded surfaces were covered).
 
 ### Added
 

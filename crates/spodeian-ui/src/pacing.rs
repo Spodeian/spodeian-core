@@ -68,12 +68,10 @@ impl ReactiveFramePacer {
     /// Inspects the context input and schedules the appropriate next repaint.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
     pub fn pace_frame(&mut self, ctx: &Context, is_animating: bool) {
-        let has_input = ctx.input(|i| {
-            !i.raw.events.is_empty()
-                || i.pointer.is_moving()
-                || i.pointer.any_down()
-                || i.raw.focused
-        });
+        // A focused window is not input: counting it kept a focused app redrawing for ever.
+        // Gaining focus arrives as an event.
+        let has_input = ctx
+            .input(|i| !i.raw.events.is_empty() || i.pointer.is_moving() || i.pointer.any_down());
 
         if has_input || is_animating {
             self.notify_activity();
@@ -100,5 +98,27 @@ impl ReactiveFramePacer {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
     pub fn is_idle(&self) -> bool {
         self.last_activity.elapsed() >= self.active_linger
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_focused_window_with_no_input_goes_idle() {
+        let ctx = Context::default();
+        let mut pacer = ReactiveFramePacer::new(Duration::ZERO, Duration::from_secs(1));
+        let focused = egui::RawInput {
+            focused: true,
+            ..Default::default()
+        };
+        let mut before = pacer.last_activity;
+        let mut output = ctx.run_ui(focused, |ui| {
+            before = pacer.last_activity;
+            pacer.pace_frame(ui.ctx(), false);
+        });
+        output.textures_delta.clear();
+        assert_eq!(pacer.last_activity, before);
     }
 }
