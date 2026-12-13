@@ -577,9 +577,14 @@ fn same_origin(request: &Request) -> bool {
         .headers()
         .get(header::ORIGIN)
         .and_then(|o| o.to_str().ok())
-        .and_then(|o| o.split_once("://"))
-        .map(|(_, authority)| authority);
-    matches!((host, origin), (Some(host), Some(origin)) if host.eq_ignore_ascii_case(origin))
+        .and_then(|o| o.split_once("://"));
+    // A plain-HTTP page must not write to the HTTPS site of the same name.
+    let https = request.uri().scheme_str() == Some("https");
+    matches!(
+        (host, origin),
+        (Some(host), Some((scheme, origin)))
+            if host.eq_ignore_ascii_case(origin) && (!https || scheme.eq_ignore_ascii_case("https"))
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -812,6 +817,8 @@ mod tests {
         for origin in [
             "https://evil.test",
             "https://example.test.evil.test",
+            // The same host over plain HTTP.
+            "http://example.test",
             "null",
         ] {
             assert_eq!(
