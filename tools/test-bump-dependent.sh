@@ -78,7 +78,8 @@ pushed v2.0.0 Cargo.toml | grep -q 'tag = "v2.0.0", version = "^0.2.0", features
   fail "the tag and the version requirement move together"
 pushed v2.0.0 Cargo.toml | grep -q '^version = "9.9.9"' || fail "other versions are left alone"
 pushed v2.0.0 Cargo.lock | grep -q 'tag=v2.0.0' || fail "the lock file moves to the new tag"
-[ "$(wc -l <"$tmp/prs")" -eq 1 ] || fail "one PR is opened"
+[ "$(grep -c 'pr create' "$tmp/prs")" -eq 1 ] || fail "one PR is opened"
+grep -q '## Review needed' "$tmp/prs" || fail "the bump PR fills in the template merge.sh asks for"
 if pushed v2.0.0 tools/release.sh >/dev/null; then fail "a repo with no release script is not given one"; fi
 pushed v2.0.0 tools/local-ci.sh | grep -q 'echo shared' || fail "the shared files come with the bump"
 pushed v2.0.0 tools/shared.sums | grep -q 'tools/local-ci.sh' || fail "their checksums come too"
@@ -95,5 +96,5 @@ if pushed v1.1.0 tools/shared.sums >/dev/null; then fail "an older tag brings no
 if bump v3.0.0; then fail "a bump that does not resolve must fail"; fi
 grep -q 'does not resolve with spodeian-core v3.0.0' "$tmp/out" || fail "the failure says why"
 [ -z "$(pushed v3.0.0 Cargo.toml)" ] || fail "a bump that does not resolve is not pushed"
-[ "$(wc -l <"$tmp/prs")" -eq 3 ] || fail "a bump that does not resolve opens no PR"
+[ "$(grep -c 'pr create' "$tmp/prs")" -eq 3 ] || fail "a bump that does not resolve opens no PR"
 echo "bump-dependent.sh: all checks passed"
