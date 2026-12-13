@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Fixed
+- `tools/local-ci.sh`: runs fewer build jobs when free memory is low, so a good commit no longer
+  fails for lack of it.
 - `spodeian-persist`: `OpenOptions::with_legacy_keys` no longer drops a database set by
   `with_legacy_database`.
 - `spodeian-site` server: a request from a plain-`http` page on the same host no longer passes the
