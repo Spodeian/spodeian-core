@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added
+- The files every repo shares live in `shared/`. The bump PR brings them with their checksums, and
+  `local-ci.sh` fails a repo that edited one in place.
+
 ### Fixed
 - `spodeian-site`: on sites sharing a cookie domain, the shared preferences cookie now wins over a
   site's own `localStorage`, so a change made on one app is not undone by another.
@@ -14,6 +18,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `with_legacy_database`.
 - `spodeian-site` server: a request from a plain-`http` page on the same host no longer passes the
   `Origin` check of an HTTPS site.
+- `scripts/bump-dependent.sh`: moves the version requirements along with the tag, and fails without
+  opening a PR when the dependencies do not resolve. The v4.4.0 bump broke three dependents this way.
 
 ## [4.4.0] - 2026-12-12
 

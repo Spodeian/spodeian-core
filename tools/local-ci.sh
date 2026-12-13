@@ -148,6 +148,17 @@ _unchanged() { [ $_was_clean = 1 ] && _clean && [ "$(git rev-parse HEAD)" = "$_s
 # What a step's result depends on. Cargo.lock by itself, for a repo that does not commit it.
 _inputs=$(git rev-parse 'HEAD^{tree}'; rustc -vV 2>/dev/null; [ ! -f Cargo.lock ] || git hash-object Cargo.lock)
 
+# Shared files (core's shared/ folder) are changed there, not here.
+shared_unchanged() {
+  local sum file status=0
+  while read -r sum file; do
+    [ "$(tr -d '\r' <"$file" | git hash-object --stdin)" = "$sum" ] ||
+      { echo "$file was edited here; change it in spodeian-core's shared/ folder"; status=1; }
+  done < <(tr -d '\r' <tools/shared.sums)
+  return $status
+}
+[ ! -f tools/shared.sums ] || step "shared files" shared_unchanged
+
 . tools/ci-steps.sh
 
 if [ $_failed = 0 ]; then _result=pass _state=success; else _result=fail _state=failure; fi
