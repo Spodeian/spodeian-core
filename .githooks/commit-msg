@@ -4,9 +4,10 @@
 set -u
 die() { echo "commit-msg: $1 (plan §18.3)" >&2; exit 1; }
 # Without git's comment lines, and without the diff that `commit -v` appends.
-message=$(sed '/^# -* >8 -*$/,$d' "$1" | grep -v '^#' | tr -d '\r')
+message=$(sed '/^# -* >8 -*$/,$d' "$1" | grep -v '^#' | tr -d '\r' |
+  sed '/[^[:space:]]/,$!d') # git has not yet dropped leading blank lines when this runs
 subject=$(printf '%s\n' "$message" | head -1)
-case $subject in "Merge "* | "Revert "* | "fixup! "* | "squash! "* | "") exit 0 ;; esac
+case $subject in "Merge "* | "Revert "* | "fixup! "* | "squash! "* | "amend! "* | "") exit 0 ;; esac
 [[ $subject =~ ^(feat|fix|perf|refactor|test|docs|ci|build|chore|revert)(\([^\)]*\))?(!?):\ .+ ]] ||
   die "the subject must be 'type(scope): subject'"
 breaking=${BASH_REMATCH[3]} type=${BASH_REMATCH[1]}
