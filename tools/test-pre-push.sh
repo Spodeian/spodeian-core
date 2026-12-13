@@ -83,6 +83,11 @@ git worktree remove --force "$tmp-wt"
 
 git checkout -qf "$unchecked"
 expect 1 "main may not be deleted" push 0000000000000000000000000000000000000000 main
+# Little free memory means fewer build jobs: 4 GB fits two.
+printf 'MemFree: 4194304 kB\nSwapFree: 0 kB\n' >"$tmp-slots/meminfo"
+echo 'step "jobs" bash -c "[ \$CARGO_BUILD_JOBS -le 2 ]"' >tools/ci-steps.sh
+expect 0 "build jobs follow free memory" env LOCAL_CI_MEMINFO="$tmp-slots/meminfo" bash tools/local-ci.sh --quick
+rm "$tmp-slots/meminfo"
 echo "pre-push: all cases pass"
 
 # tools/release.sh, where there is one (a repo without a dev branch has none), with a local origin
