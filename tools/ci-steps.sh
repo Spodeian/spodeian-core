@@ -8,6 +8,7 @@ step "tests" cargo nextest run --workspace --all-targets --profile ci
 step "doc tests" cargo test --doc --workspace
 step "wasm32 check" cargo check --workspace --target wasm32-unknown-unknown
 step "bump script" bash tools/test-bump-dependent.sh
+step "shared copies" bash tools/shared.sh check
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
 # `cargo check` leaves dev-dependencies out, so no feature is switched on by a test.

@@ -31,6 +31,15 @@ expect 1 "a failing commit may not reach main" push "$bad" main
 expect 0 "dev is never held up" push "$bad" dev
 expect 0 "the passing record still counts" push "$good" main
 rm broken
+mkdir shared-check && echo one >tool.txt
+echo "$(git hash-object tool.txt) tool.txt" >tools/shared.sums
+printf 'one\r\n' >tool.txt # line endings do not count
+commit shared >/dev/null
+expect 0 "an unchanged shared file passes" bash tools/local-ci.sh >/dev/null
+echo two >tool.txt
+commit edited >/dev/null
+expect 1 "an edited shared file fails the checks" bash tools/local-ci.sh >/dev/null
+rm -r tools/shared.sums tool.txt shared-check
 unchecked=$(commit fixed)
 git checkout -q "$good"
 expect 1 "an unchecked commit that is not checked out is refused" push "$unchecked" main

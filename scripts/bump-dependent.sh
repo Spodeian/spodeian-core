@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bump-dependent.sh <owner/repo> <branch> <new-tag>
 # Opens (or updates) a PR in <owner/repo> that moves every spodeian-core git tag to <new-tag>,
-# with the version requirements to match. Opens none if the dependencies would not resolve.
+# with the version requirements to match, and brings core's shared files with it. Opens none if
+# the dependencies would not resolve.
 # Self-check: bash tools/test-bump-dependent.sh
 # Needs GH_TOKEN (contents + pull requests on that repo) and git, cargo, gh.
 # Replaced by `xtask bump-core` once P3d lands (plan §11.3).
@@ -14,27 +15,33 @@ gh auth setup-git   # lets plain `git push` use GH_TOKEN
 gh repo clone "$repo" "$work" -- --branch "$base" --depth 1 -q
 cd "$work"
 
-# Only lines that point at spodeian-core's git URL carry the tag.
-files=$(grep -rl --include=Cargo.toml 'Spodeian/spodeian-core' . | grep -v '/target/' || true)
-if [ -z "$files" ]; then echo "$repo: no spodeian-core dependency"; exit 0; fi
-# shellcheck disable=SC2086
-sed -i -E "/Spodeian\/spodeian-core/ s/tag = \"v[0-9]+\.[0-9]+\.[0-9]+[^\"]*\"/tag = \"$tag\"/" $files
-# A requirement such as `^0.1.0` would not accept a crate that is 0.2.0 at the new tag.
 git clone -q --depth 1 --branch "$tag" https://github.com/Spodeian/spodeian-core "$core"
-# shellcheck disable=SC2086
-crates=$(sed -nE 's/^\s*([A-Za-z0-9_-]+)\s*=.*Spodeian\/spodeian-core.*tag = .*/\1/p' $files | sort -u)
-for c in $crates; do
-  v=$(sed -nE '/^version = "/{s/.*"(.*)".*/\1/p;q}' "$core/crates/$c/Cargo.toml")
-  # shellcheck disable=SC2086
-  sed -i -E "/^\s*$c\s*=.*Spodeian\/spodeian-core/ s/version = \"[^\"]*\"/version = \"^$v\"/" $files
-done
-if git diff --quiet; then echo "$repo: already on $tag"; exit 0; fi
 
-# Refreshes only what the edits changed in the lock file, and proves the result resolves.
-for f in $files; do
-  cargo update --workspace --manifest-path "$f" ||
-    { echo "::error::$repo: $f does not resolve with spodeian-core $tag; no PR opened"; exit 1; }
-done
+# Only lines that point at spodeian-core's git URL carry the tag. A repo listed only for the
+# shared files has none.
+files=$(grep -rl --include=Cargo.toml 'Spodeian/spodeian-core' . | grep -v '/target/' || true)
+if [ -n "$files" ]; then
+  # shellcheck disable=SC2086
+  sed -i -E "/Spodeian\/spodeian-core/ s/tag = \"v[0-9]+\.[0-9]+\.[0-9]+[^\"]*\"/tag = \"$tag\"/" $files
+  # A requirement such as `^0.1.0` would not accept a crate that is 0.2.0 at the new tag.
+  # shellcheck disable=SC2086
+  crates=$(sed -nE 's/^\s*([A-Za-z0-9_-]+)\s*=.*Spodeian\/spodeian-core.*tag = .*/\1/p' $files | sort -u)
+  for c in $crates; do
+    v=$(sed -nE '/^version = "/{s/.*"(.*)".*/\1/p;q}' "$core/crates/$c/Cargo.toml")
+    # shellcheck disable=SC2086
+    sed -i -E "/^\s*$c\s*=.*Spodeian\/spodeian-core/ s/version = \"[^\"]*\"/version = \"^$v\"/" $files
+  done
+  if ! git diff --quiet; then
+    # Refreshes only what the edits changed in the lock file, and proves the result resolves.
+    for f in $files; do
+      cargo update --workspace --manifest-path "$f" ||
+        { echo "::error::$repo: $f does not resolve with spodeian-core $tag; no PR opened"; exit 1; }
+    done
+  fi
+fi
+# The tag's own shared files (plan §18.8). Older tags have none.
+[ ! -f "$core/tools/shared.sh" ] || bash "$core/tools/shared.sh" copy .
+if [ -z "$(git status --porcelain)" ]; then echo "$repo: already on $tag"; exit 0; fi
 
 git switch -q -c "$bump"
 git add -A

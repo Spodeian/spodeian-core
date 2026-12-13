@@ -1,0 +1,4 @@
+006fbf8132598eb08fb09a125d23de130cd5494a .githooks/pre-push
+f5e68b48e7838109de13c43b79b55e562cb3747e tools/local-ci.sh
+c262439c9849c0459dc6d45caa80e35e70e27c14 tools/release.sh
+1d7a9ce02670a1b44fdd626896488d7ebfea557f tools/test-pre-push.sh
