@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Self-check of scripts/bump-dependent.sh with throwaway repositories, a stand-in for `gh` and
+# no network: bash tools/test-bump-dependent.sh
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAILED: $1"; cat "$tmp/out"; exit 1; }
+# Windows programs such as cargo need a drive path.
+root=$(cygpath -m "$tmp" 2>/dev/null || echo "$tmp")
+export TMPDIR="$tmp" CARGO_HOME="$root/cargo" CARGO_NET_GIT_FETCH_WITH_CLI=true
+export GIT_CONFIG_GLOBAL="$root/gitconfig"
+git config --global user.name test
+git config --global user.email test@users.noreply.github.com
+git config --global core.autocrlf false
+git config --global init.defaultBranch dev
+git config --global advice.detachedHead false
+git config --global "url.file://$root/core.insteadOf" https://github.com/Spodeian/spodeian-core
+
+# Core: v2.0.0 moves the crate to 0.2.0, v3.0.0 drops a feature the dependent uses.
+git init -q "$tmp/core"
+mkdir -p "$tmp/core/crates/spodeian-demo/src"
+touch "$tmp/core/crates/spodeian-demo/src/lib.rs"
+printf '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' >"$tmp/core/Cargo.toml"
+release() { # tag, crate version, features
+  printf '[package]\nname = "spodeian-demo"\nversion = "%s"\nedition = "2024"\n\n[features]\n%s\n' \
+    "$2" "$3" >"$tmp/core/crates/spodeian-demo/Cargo.toml"
+  git -C "$tmp/core" add -A
+  git -C "$tmp/core" commit -qm "$1"
+  git -C "$tmp/core" tag "$1"
+}
+release v1.0.0 0.1.0 'extra = []'
+release v2.0.0 0.2.0 'extra = []'
+release v3.0.0 0.3.0 ''
+
+# A dependent on v1.0.0.
+git init -q "$tmp/seed"
+mkdir "$tmp/seed/src"
+touch "$tmp/seed/src/lib.rs"
+cat >"$tmp/seed/Cargo.toml" <<'TOML'
+[package]
+name = "dependent"
+version = "9.9.9"
+edition = "2024"
+
+[dependencies]
+spodeian-demo = { git = "https://github.com/Spodeian/spodeian-core", tag = "v1.0.0", version = "^0.1.0", features = ["extra"] }
+TOML
+(cd "$tmp/seed" && cargo generate-lockfile -q && git add -A && git commit -qm seed)
+git clone -q --bare "$tmp/seed" "$tmp/dependent.git"
+
+mkdir "$tmp/bin"
+cat >"$tmp/bin/gh" <<STUB
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  "repo clone") git clone "\${@:6}" "file://$root/dependent.git" "\$4" ;;
+  "pr view") exit 1 ;;
+  "pr create") echo "\$*" >>"$tmp/prs" ;;
+esac
+STUB
+chmod +x "$tmp/bin/gh"
+touch "$tmp/prs"
+bump() { PATH="$tmp/bin:$PATH" bash "$here/scripts/bump-dependent.sh" Spodeian/dependent dev "$1" >"$tmp/out" 2>&1; }
+pushed() { git -C "$tmp/dependent.git" show "bump/spodeian-core-$1:$2" 2>/dev/null; }
+
+bump v2.0.0 || fail "a crate's 0.1 to 0.2 move can be bumped"
+pushed v2.0.0 Cargo.toml | grep -q 'tag = "v2.0.0", version = "^0.2.0", features = \["extra"\]' ||
+  fail "the tag and the version requirement move together"
+pushed v2.0.0 Cargo.toml | grep -q '^version = "9.9.9"' || fail "other versions are left alone"
+pushed v2.0.0 Cargo.lock | grep -q 'tag=v2.0.0' || fail "the lock file moves to the new tag"
+[ "$(wc -l <"$tmp/prs")" -eq 1 ] || fail "one PR is opened"
+
+if bump v3.0.0; then fail "a bump that does not resolve must fail"; fi
+grep -q 'does not resolve with spodeian-core v3.0.0' "$tmp/out" || fail "the failure says why"
+[ -z "$(pushed v3.0.0 Cargo.toml)" ] || fail "a bump that does not resolve is not pushed"
+[ "$(wc -l <"$tmp/prs")" -eq 1 ] || fail "a bump that does not resolve opens no PR"
+echo "bump-dependent.sh: all checks passed"
