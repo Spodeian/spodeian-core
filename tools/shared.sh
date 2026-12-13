@@ -10,23 +10,30 @@ src=$(cd "$(dirname "$0")/.." && pwd)/shared
 files() { (cd "$src" && find . -type f | sed 's|^\./||' | LC_ALL=C sort); }
 # Line endings are ignored, so a CRLF checkout has the same sums.
 sum() { tr -d '\r' <"$1" | git hash-object --stdin; }
-sums() { files | while IFS= read -r f; do echo "$(sum "$src/$f") $f"; done; }
+sums() { while IFS= read -r f; do echo "$(sum "$src/$f") $f"; done; }
 
 case ${1:-} in
   copy)
     dest=${2:?usage: bash tools/shared.sh copy <repo>}
-    files | while IFS= read -r f; do
+    # release.sh merges dev into main, so a repo that has none (no dev branch) is not given one.
+    list=$(files | while IFS= read -r f; do
+      [ "$f" != tools/release.sh ] || [ -f "$dest/$f" ] || continue
+      echo "$f"
+    done)
+    while IFS= read -r f; do
       mkdir -p "$dest/$(dirname "$f")"
       cp "$src/$f" "$dest/$f"
-      # So that a repo which commits from Windows still records the scripts as programs.
-      case $f in *.sh | .githooks/*) git -C "$dest" add --chmod=+x -- "$f" ;; esac
-    done
+      case $f in
+        # The first for Linux, where git reads the mode from disk; the second for Windows.
+        *.sh | .githooks/*) chmod +x "$dest/$f" && git -C "$dest" add --chmod=+x -- "$f" ;;
+      esac
+    done <<<"$list"
     mkdir -p "$dest/tools"
-    sums >"$dest/tools/shared.sums"
+    sums <<<"$list" >"$dest/tools/shared.sums"
     ;;
   check)
     dest=$(dirname "$src") status=0
-    sums | diff - <(tr -d '\r' <"$dest/tools/shared.sums") >/dev/null ||
+    files | sums | diff - <(tr -d '\r' <"$dest/tools/shared.sums") >/dev/null ||
       { echo "tools/shared.sums is stale"; status=1; }
     while IFS= read -r f; do
       [ "$(sum "$src/$f")" = "$(sum "$dest/$f")" ] || { echo "$f differs from shared/$f"; status=1; }

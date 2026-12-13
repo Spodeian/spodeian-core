@@ -28,6 +28,7 @@ if [ -n "$files" ]; then
   crates=$(sed -nE 's/^\s*([A-Za-z0-9_-]+)\s*=.*Spodeian\/spodeian-core.*tag = .*/\1/p' $files | sort -u)
   for c in $crates; do
     v=$(sed -nE '/^version = "/{s/.*"(.*)".*/\1/p;q}' "$core/crates/$c/Cargo.toml")
+    [ -n "$v" ] || { echo "::error::$repo: cannot read the version of $c at $tag; no PR opened"; exit 1; }
     # shellcheck disable=SC2086
     sed -i -E "/^\s*$c\s*=.*Spodeian\/spodeian-core/ s/version = \"[^\"]*\"/version = \"^$v\"/" $files
   done
@@ -35,7 +36,7 @@ if [ -n "$files" ]; then
     # Refreshes only what the edits changed in the lock file, and proves the result resolves.
     for f in $files; do
       cargo update --workspace --manifest-path "$f" ||
-        { echo "::error::$repo: $f does not resolve with spodeian-core $tag; no PR opened"; exit 1; }
+        { echo "::error::$repo: $f does not resolve with spodeian-core $tag (cargo's error is above); no PR opened"; exit 1; }
     done
   fi
 fi
