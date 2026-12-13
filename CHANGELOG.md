@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Fixed
+- `tools/local-ci.sh`: runs fewer build jobs when free memory is low, so a good commit no longer
+  fails for lack of it.
+
 ## [4.4.0] - 2026-12-12
 
 `spodeian-site` and `spodeian-leptos-ui` are 0.2, `spodeian-ui` 1.4 and `spodeian-web-utils`
