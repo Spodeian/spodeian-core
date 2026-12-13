@@ -2,7 +2,9 @@
 # Runs this repo's checks (tools/ci-steps.sh), records pass or fail for the commit and posts
 # a commit status. The same file in every repo (ecosystem plan §11.4).
 #
-#   bash tools/local-ci.sh --quick   before merging into dev: leaves out the slow steps
+#   bash tools/local-ci.sh --quick   before merging into dev: leaves out the slow steps, and
+#                                    checks only the changed crates and what depends on them
+#     --with "step name"             runs that slow step too
 #   bash tools/local-ci.sh           everything; the only result that lets a commit reach main
 #
 # A result is recorded only for a clean working tree, because otherwise it would not describe
@@ -17,12 +19,23 @@ export CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-ta
 # sccache saved no time here when measured (its cached builds took as long), and it breaks the C
 # builds of crates such as mimalloc on Windows.
 export RUSTC_WRAPPER=""
-_quick=0
-case ${1:-} in
-  '') ;;
-  --quick) _quick=1 ;;
-  *) echo "usage: bash tools/local-ci.sh [--quick]" >&2; exit 2 ;;
-esac
+_quick=0 _with=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --quick) _quick=1 ;;
+    --with) [ $# -ge 2 ] || { echo "local-ci: --with needs a step name" >&2; exit 2; }
+      _with+="|$2|"; shift ;;
+    *) echo 'usage: bash tools/local-ci.sh [--quick [--with "step name"]...]' >&2; exit 2 ;;
+  esac
+  shift
+done
+# A build that fills the disk fails in confusing ways and can corrupt what it was writing.
+_free=${LOCAL_CI_FREE_KB:-$(df -Pk . | awk 'NR == 2 { print $4 }')}
+if [ "${_free:-0}" -lt 15728640 ]; then
+  echo "local-ci: less than 15 GB free; make room first" >&2
+  exit 2
+fi
+[ "$_free" -ge 31457280 ] || echo "note: less than 30 GB free"
 _records="$(cd "$(git rev-parse --git-common-dir)" && pwd)/local-ci"
 LOG=${LOG:-$(git rev-parse --absolute-git-dir)/local-ci/logs}
 mkdir -p "$LOG" "$_records/steps" "$_records/quick"
@@ -121,7 +134,7 @@ _run() { # reusable? name command...
 step() { _run 1 "$@"; }
 fresh() { _run 0 "$@"; }
 slow() {
-  if [ $_quick = 1 ]; then
+  if [ $_quick = 1 ] && [[ $_with != *"|$2|"* ]]; then
     echo "LATER $2"
     _later+=("$2")
   else "$@"; fi
@@ -145,8 +158,57 @@ _sha=$(git rev-parse HEAD)
 _was_clean=0
 _clean && _was_clean=1
 _unchanged() { [ $_was_clean = 1 ] && _clean && [ "$(git rev-parse HEAD)" = "$_sha" ]; }
-# What a step's result depends on. Cargo.lock by itself, for a repo that does not commit it.
-_inputs=$(git rev-parse 'HEAD^{tree}'; rustc -vV 2>/dev/null; [ ! -f Cargo.lock ] || git hash-object Cargo.lock)
+# --- What a quick run covers -----------------------------------------------------------
+# PKGS is what ci-steps.sh passes to cargo: the changed crates and everything that depends
+# on them, or the whole workspace. in_scope <package> asks about one of them.
+_base=$(git merge-base HEAD origin/dev 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null || true)
+PKGS=(--workspace) _narrowed=0
+in_scope() { [ $_narrowed = 0 ] || [[ " ${PKGS[*]} " == *" -p $1 "* ]]; }
+_narrow() {
+  local file dir name names= found
+  [ $_quick = 1 ] && [ -n "$_base" ] || return 0
+  while IFS= read -r file; do
+    case $file in
+      "" | CHANGELOG.md | docs/* | .github/*) continue ;; # text: no code to run
+      tools/* | .cargo/* | vendor/* | fixtures/* | Cargo.toml | Cargo.lock | rust-toolchain*) return 0 ;;
+    esac
+    dir=$(dirname "$file")
+    while [ "$dir" != . ] && ! grep -q '^\[package\]' "$dir/Cargo.toml" 2>/dev/null; do dir=$(dirname "$dir"); done
+    [ "$dir" != . ] || return 0
+    name=$(sed -nE '/^name = "/{s/.*"(.*)".*/\1/p;q}' "$dir/Cargo.toml")
+    # Members are the lines that carry a path; a crate cargo does not know means everything.
+    found=$(cargo tree --workspace --invert "$name" --edges normal,build,dev --target all --prefix none 2>/dev/null |
+      grep -E '\(([A-Za-z]:)?[\\/]' | cut -d' ' -f1) || return 0
+    names+="$found"$'\n'
+  done < <(git diff --name-only "$_base"; git ls-files --others --exclude-standard)
+  [ -n "$names" ] || return 0
+  PKGS=()
+  while IFS= read -r name; do [ -z "$name" ] || PKGS+=(-p "$name"); done < <(printf '%s' "$names" | LC_ALL=C sort -u)
+  _narrowed=1
+  echo "only: ${PKGS[*]}"
+}
+_narrow
+
+# The "tests" step: run once, with coverage where the repo has settings for it (plan §18.9).
+run_tests() {
+  if [ ! -f tools/repo.toml ]; then
+    cargo nextest run "${PKGS[@]}" "$@"
+  elif command -v cargo-llvm-cov >/dev/null; then
+    local lcov="$LOG/lcov.info"
+    cargo llvm-cov nextest "${PKGS[@]}" --lcov --output-path "$lcov" "$@" || return 1
+    [ -z "$_base" ] || bash tools/coverage.sh gate "$lcov" "$_base"
+  else
+    echo "install cargo-llvm-cov to measure coverage"
+    return 1
+  fi
+}
+
+# What a step's result depends on: the files, apart from text, and Cargo.lock by itself for a
+# repo that does not commit it. The base too, because it says which lines count as changed.
+_inputs=$(git ls-tree -r HEAD | grep -vE $'\t(CHANGELOG\\.md$|docs/|\\.github/)' | git hash-object --stdin
+  rustc -vV 2>/dev/null
+  [ ! -f Cargo.lock ] || git hash-object Cargo.lock
+  [ ! -f tools/repo.toml ] || echo "$_base ${PKGS[*]}")
 
 # Shared files (core's shared/ folder) are changed there, not here.
 shared_unchanged() {
@@ -157,7 +219,8 @@ shared_unchanged() {
   done < <(tr -d '\r' <tools/shared.sums)
   return $status
 }
-[ ! -f tools/shared.sums ] || step "shared files" shared_unchanged
+[ ! -f tools/shared.sums ] || fresh "shared files" shared_unchanged
+[ ! -f tools/repo.toml ] || fresh "repo settings" bash tools/coverage.sh check
 
 . tools/ci-steps.sh
 
@@ -169,7 +232,7 @@ if _unchanged; then
   [ ${#_skipped[@]} = 0 ] || _description+=$(_list skipped "${_skipped[@]}")
   # A quick run must never satisfy the hook or the status that guards main.
   _context=local-ci _record="$_records/$_sha"
-  if [ ${#_later[@]} -gt 0 ]; then
+  if [ ${#_later[@]} -gt 0 ] || [ $_narrowed = 1 ]; then
     _context=local-ci-quick _record="$_records/quick/$_sha"
     _description="quick $_description"
   fi

@@ -1,7 +1,8 @@
 25227e7785e46481b9e90b7394de1b82d809bb86 .githooks/commit-msg
 006fbf8132598eb08fb09a125d23de130cd5494a .githooks/pre-push
 4fb924763f3e07148609e781d995e55e4548bbed .github/pull_request_template.md
-f5e68b48e7838109de13c43b79b55e562cb3747e tools/local-ci.sh
-9729dcf4424abe429d4642443101879339fc172c tools/merge.sh
+e3b9642f4a252ba947ab4f3d9a58ef46b107cb29 tools/coverage.sh
+52902a2fc0428a71ae4f0f90884115bb9bfccd8b tools/local-ci.sh
+2de05951721aee474358f650a9901083271dd743 tools/merge.sh
 c262439c9849c0459dc6d45caa80e35e70e27c14 tools/release.sh
 092583ad5f9abab930bf260243c6c7d22fd1c5ff tools/test-pre-push.sh

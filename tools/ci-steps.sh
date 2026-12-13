@@ -3,19 +3,21 @@
 # (.github/workflows/ci.yml), along with what one machine cannot run.
 
 step "fmt" cargo fmt --all -- --check
-step "clippy" cargo clippy --workspace --all-targets -- -D warnings
-step "tests" cargo nextest run --workspace --all-targets --profile ci
-step "doc tests" cargo test --doc --workspace
-step "wasm32 check" cargo check --workspace --target wasm32-unknown-unknown
+step "clippy" cargo clippy "${PKGS[@]}" --all-targets -- -D warnings
+step "tests" run_tests --all-targets --profile ci
+step "doc tests" cargo test --doc "${PKGS[@]}"
+step "wasm32 check" cargo check "${PKGS[@]}" --target wasm32-unknown-unknown
 step "bump script" bash tools/test-bump-dependent.sh
 step "shared copies" bash tools/shared.sh check
 step "merge script" bash tools/test-merge.sh
+step "runner" bash tools/test-local-ci.sh
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
 # `cargo check` leaves dev-dependencies out, so no feature is switched on by a test.
 features() {
   local status=0 c f
   for c in site leptos-ui ui; do
+    in_scope "spodeian-$c" || continue
     for f in "" $(sed -n '/^\[features\]/,/^\[[^f]/s/^\([a-z0-9_-]*\) = .*/\1/p' "crates/spodeian-$c/Cargo.toml"); do
       [ "$f" = default ] && continue
       cargo check -p "spodeian-$c" --no-default-features ${f:+--features "$f"} || status=1
