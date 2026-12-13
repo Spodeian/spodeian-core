@@ -98,17 +98,23 @@ fn escape_js_single(raw: &str) -> String {
 pub fn head_script(site: &crate::manifest::SiteManifest) -> String {
     let key = escape_js_single(&storage_key(site.id));
     let cookie = escape_js_single(COOKIE_NAME);
+    // With a shared cookie domain, the cookie holds the newest choice on any of the sites.
+    let shared = site.ecosystem.is_some_and(|e| !e.cookie_domain.is_empty());
     let default_dark = site.default_theme.is_dark();
     let default_hc = site.default_theme.is_high_contrast();
     format!(
         "(function(){{try{{\
          var r=document.documentElement,raw='';\
          try{{raw=localStorage.getItem('{key}')||'';}}catch(_){{}}\
-         if(!raw&&document.cookie){{\
+         if(({shared}||!raw)&&document.cookie){{\
            var ps=document.cookie.split(';');\
            for(var i=0;i<ps.length;i++){{\
              var s=ps[i].trim();\
-             if(s.indexOf('{cookie}=')===0){{raw=s.slice({}).replace(/%3b/gi,';');break;}}\
+             if(s.indexOf('{cookie}=')===0){{\
+               raw=s.slice({}).replace(/%3b/gi,';');\
+               if({shared})try{{localStorage.setItem('{key}',raw);}}catch(_){{}}\
+               break;\
+             }}\
            }}\
          }}\
          var t='',d='',m='',f='',c='',fs=raw.split(';');\
@@ -154,8 +160,8 @@ pub fn controls_script(site: &crate::manifest::SiteManifest) -> String {
          T=['dark','light','high-contrast-dark','high-contrast-light'],\
          N=['Dark','Light','High contrast dark','High contrast light'];\
          function read(){{\
-           try{{var v=localStorage.getItem(K);if(v)return v;}}catch(_){{}}\
            var m=d.cookie.split('; ').filter(function(s){{return s.indexOf(C+'=')===0;}})[0];\
+           if(!D||!m)try{{var v=localStorage.getItem(K);if(v)return v;}}catch(_){{}}\
            return m?m.slice(C.length+1).replace(/%3b/gi,';'):'';\
          }}\
          function write(k,v){{\
@@ -424,5 +430,24 @@ mod tests {
         assert!(js.contains("||true"));
         assert!(js.contains("data-theme"));
         assert!(js.contains("data-colorblind"));
+    }
+
+    #[test]
+    fn a_shared_cookie_wins_over_local_storage() {
+        static SHARED: crate::manifest::Ecosystem = crate::manifest::Ecosystem {
+            cookie_domain: "example.test",
+            hub_url: "https://example.test",
+            entries: &[],
+        };
+        let mut site = crate::manifest::SiteManifest {
+            id: "demo",
+            ..crate::manifest::SiteManifest::DEFAULTS
+        };
+        assert!(head_script(&site).contains("if((false||!raw)"));
+        site.ecosystem = Some(&SHARED);
+        let js = head_script(&site);
+        assert!(js.contains("if((true||!raw)"));
+        assert!(js.contains("localStorage.setItem('demo.prefs',raw)"));
+        assert!(controls_script(&site).contains("if(!D||!m)"));
     }
 }

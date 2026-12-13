@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Fixed
+- `spodeian-site`: on sites sharing a cookie domain, the shared preferences cookie now wins over a
+  site's own `localStorage`, so a change made on one app is not undone by another.
 - `tools/local-ci.sh`: runs fewer build jobs when free memory is low, so a good commit no longer
   fails for lack of it.
 - `spodeian-persist`: `OpenOptions::with_legacy_keys` no longer drops a database set by
