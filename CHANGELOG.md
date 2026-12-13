@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Fixed
+- `spodeian-site`: on sites sharing a cookie domain, the shared preferences cookie now wins over a
+  site's own `localStorage`, so a change made on one app is not undone by another.
+
 ## [4.4.0] - 2026-12-12
 
 `spodeian-site` and `spodeian-leptos-ui` are 0.2, `spodeian-ui` 1.4 and `spodeian-web-utils`
