@@ -53,7 +53,20 @@ if gh pr view "$bump" --repo "$repo" >/dev/null 2>&1; then
 else
   gh pr create --repo "$repo" --base "$base" --head "$bump" \
     --title "chore: spodeian-core $tag" \
-    --body "Automated bump to spodeian-core $tag. Review the core changelog, run tools/local-ci.sh, then merge."
+    --body "## What and why
+Automated bump to spodeian-core $tag, with core's shared files.
+
+## Risk and undo
+A change in core can break this repo. Undo by reverting the merge.
+
+## Not checked
+Nothing has run yet: tools/merge.sh runs the checks.
+
+## Deploys
+No.
+
+## Review needed
+no, unless this repo is a live client site or the core changelog names a breaking change: then change this to yes."
 fi
 # Checking and merging an older bump as well would be wasted work.
 gh pr list --repo "$repo" --base "$base" --json number,headRefName \
