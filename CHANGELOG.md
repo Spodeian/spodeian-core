@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Added
+- One-page `AGENTS.md` (with `CLAUDE.md` pointing to it), shared by every repo; the copy refuses to overwrite a repo's own.
 - The files every repo shares live in `shared/`. The bump PR brings them with their checksums, and
   `local-ci.sh` fails a repo that edited one in place.
 - `tools/repo.toml` with coverage of changed lines by class, quick runs that check only the changed

@@ -15,6 +15,11 @@ sums() { while IFS= read -r f; do echo "$(sum "$src/$f") $f"; done; }
 case ${1:-} in
   copy)
     dest=${2:?usage: bash tools/shared.sh copy <repo>}
+    # A repo may have written its own agent instructions; they are not ours to overwrite.
+    for f in AGENTS.md CLAUDE.md; do
+      [ ! -f "$dest/$f" ] || tr -d '\r' 2>/dev/null <"$dest/tools/shared.sums" | grep -q " $f\$" ||
+        { echo "$f is the repo's own: move what it says elsewhere, delete it, then copy again" >&2; exit 1; }
+    done
     # release.sh merges dev into main, so a repo that has none (no dev branch) is not given one.
     list=$(files | while IFS= read -r f; do
       [ "$f" != tools/release.sh ] || [ -f "$dest/$f" ] || continue
