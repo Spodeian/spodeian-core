@@ -14,4 +14,4 @@
 <!-- Start with yes or no. Yes for critical code, core's public API or a live client site.
      The reviewer did not write the code and ends a comment with: Reviewed <commit>: pass -->
 
-`tools/merge.sh` posts how this was checked as a comment.
+For a pull request into `dev`, `tools/merge.sh` posts how it was checked as a comment.

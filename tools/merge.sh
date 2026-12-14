@@ -15,7 +15,11 @@ cd "$(git rev-parse --show-toplevel)"
 die() { echo "merge: $1" >&2; exit 1; }
 field() { gh pr view "$pr" --json "$1" --jq ".$1" | tr -d '\r'; }
 
-[ "$(field state)" = OPEN ] || die "#$pr is not open"
+mergeable() {
+  [ "$(field state)" = OPEN ] || die "#$pr is not open"
+  [ "$(field isDraft)" = false ] || die "#$pr is a draft"
+}
+mergeable
 base=$(field baseRefName) branch=$(field headRefName) title=$(field title)
 # A fork's branch name is someone else's choice (it can be "dev"), and this script pushes it.
 [ "$(field isCrossRepository)" = false ] || die "#$pr comes from a fork; move it to a branch here first"
@@ -27,6 +31,7 @@ git fetch -q origin
 if [ -z "${MERGE_FROM_BASE:-}" ] && git cat-file -e "origin/$base:tools/merge.sh" 2>/dev/null; then
   MERGE_FROM_BASE=1 exec bash <(git show "origin/$base:tools/merge.sh" | tr -d '\r') "$pr"
 fi
+unset MERGE_FROM_BASE # or test-merge.sh, run by the checks, would skip the step above
 [[ $title =~ ^(feat|fix|perf|refactor|test|docs|ci|build|chore|revert)(\([^\)]*\))?!?:\ .+ ]] && [ ${#title} -le 72 ] ||
   die "the title must be 'type(scope): subject', 72 characters at most (plan §18.3)"
 
@@ -112,9 +117,16 @@ done
 [ "$(git rev-parse HEAD)" = "$head" ] || die "the branch moved while the checks ran"
 git fetch -q origin
 git merge-base --is-ancestor "origin/$base" "$head" || die "$base moved during the checks; run this again"
-# The base can be edited on GitHub while the checks run.
+# The PR can change on GitHub while the checks run, and the merge below does not look at it.
+mergeable
+[ "$(field headRefOid)" = "$head" ] || die "#$pr has other commits than the ones checked"
 [ "$(field baseRefName)" = "$base" ] || die "#$pr no longer targets $base"
 
 gh pr comment "$pr" --body "\`bash tools/local-ci.sh --quick\` on \`$head\`: $result" >/dev/null
-gh pr merge "$pr" --merge --match-head-commit "$head"
+# This names the branch, where `gh pr merge` would use whatever base the PR has by now. GitHub
+# marks the PR merged once its commit is in its base.
+gh api "repos/{owner}/{repo}/merges" -f base="$base" -f head="$head" \
+  -f commit_message="Merge pull request #$pr from $branch
+
+$title" --silent
 echo "merge: #$pr is in $base at $head"
