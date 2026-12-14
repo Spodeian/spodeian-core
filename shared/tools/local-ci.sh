@@ -197,6 +197,8 @@ _narrow
 
 # The "tests" step: run once, with coverage where the repo has settings for it (plan §18.9).
 run_tests() {
+  # The changed crates may have no tests; coverage.sh still names changed lines that need one.
+  [ $_narrowed = 0 ] || set -- "$@" --no-tests=pass
   if [ ! -f tools/repo.toml ]; then
     cargo nextest run "${PKGS[@]}" "$@"
   elif command -v cargo-llvm-cov >/dev/null; then
