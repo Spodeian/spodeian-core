@@ -49,6 +49,7 @@ echo change >change && git add -A && git commit -qm "chore: change" && git push 
 
 set_pr() { # title, review answer
   echo OPEN >"$MERGE_STUB/state"
+  echo false >"$MERGE_STUB/isDraft"
   echo dev >"$MERGE_STUB/baseRefName"
   echo feature >"$MERGE_STUB/headRefName"
   echo "$1" >"$MERGE_STUB/title"
@@ -87,12 +88,22 @@ git -C "$tmp/origin.git" branch -m dev main && git fetch -q --prune
 refused "targets main" "a merge into main in a repo without dev"
 git -C "$tmp/origin.git" branch -m main dev && git fetch -q --prune
 set_pr "chore: change" no
-# The base is edited while the checks run: this step does it, on the branch only.
-echo 'step "edit the base" sh -c "echo main >\"$MERGE_STUB/baseRefName\""' >>tools/ci-steps.sh
-set_pr "ci: change" yes
+echo true >"$MERGE_STUB/isDraft"
+refused "is a draft" "a draft"
+# The PR changes while the checks run: this step does it, on the branch only.
+echo 'fresh "change the PR" sh "$MERGE_STUB/during"' >>tools/ci-steps.sh
 git commit -qam "ci: change" && git push -q origin feature
-echo "OWNER Reviewed $(git rev-parse HEAD): pass" >"$MERGE_STUB/comments"
-refused "no longer targets dev" "a base edited during the checks"
+changed() { # command run during the checks, reason, description
+  echo "$1" >"$MERGE_STUB/during"
+  set_pr "ci: change" yes
+  echo "OWNER Reviewed $(git rev-parse HEAD): pass" >"$MERGE_STUB/comments"
+  refused "$2" "$3"
+  grep -q "PASS change the PR" "$tmp/out" || fail "$3: it happens during the checks"
+}
+changed 'echo main >"$MERGE_STUB/baseRefName"' "no longer targets dev" "a base edited during the checks"
+changed 'echo CLOSED >"$MERGE_STUB/state"' "is not open" "a PR closed during the checks"
+changed 'echo true >"$MERGE_STUB/isDraft"' "is a draft" "a PR made a draft during the checks"
+changed 'git push -q -f origin HEAD~1:refs/heads/feature' "other commits" "a push during the checks"
 git reset -q --hard HEAD~1 && git push -q -f origin feature
 set_pr "chore: change" yes
 refused "no review yet" "an unreviewed PR"

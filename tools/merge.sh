@@ -15,7 +15,11 @@ cd "$(git rev-parse --show-toplevel)"
 die() { echo "merge: $1" >&2; exit 1; }
 field() { gh pr view "$pr" --json "$1" --jq ".$1" | tr -d '\r'; }
 
-[ "$(field state)" = OPEN ] || die "#$pr is not open"
+mergeable() {
+  [ "$(field state)" = OPEN ] || die "#$pr is not open"
+  [ "$(field isDraft)" = false ] || die "#$pr is a draft"
+}
+mergeable
 base=$(field baseRefName) branch=$(field headRefName) title=$(field title)
 # A fork's branch name is someone else's choice (it can be "dev"), and this script pushes it.
 [ "$(field isCrossRepository)" = false ] || die "#$pr comes from a fork; move it to a branch here first"
@@ -113,7 +117,9 @@ done
 [ "$(git rev-parse HEAD)" = "$head" ] || die "the branch moved while the checks ran"
 git fetch -q origin
 git merge-base --is-ancestor "origin/$base" "$head" || die "$base moved during the checks; run this again"
-# The base can be edited on GitHub while the checks run.
+# The PR can change on GitHub while the checks run, and the merge below does not look at it.
+mergeable
+[ "$(field headRefOid)" = "$head" ] || die "#$pr has other commits than the ones checked"
 [ "$(field baseRefName)" = "$base" ] || die "#$pr no longer targets $base"
 
 gh pr comment "$pr" --body "\`bash tools/local-ci.sh --quick\` on \`$head\`: $result" >/dev/null
