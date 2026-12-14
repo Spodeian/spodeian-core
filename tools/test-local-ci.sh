@@ -25,6 +25,7 @@ touch a/src/lib.rs b/src/lib.rs
 cat >tools/ci-steps.sh <<'STEPS'
 step "scope" echo "${PKGS[@]}"
 slow step "heavy" true
+slow step "tests" run_tests
 STEPS
 cargo generate-lockfile -q --offline
 printf 'target\n' >.gitignore
@@ -41,12 +42,15 @@ change b/src/lib.rs && run --quick || fail "a quick run passes"
 only "-p b" "a change to b checks b"
 [ -f ".git/local-ci/quick/$(git rev-parse HEAD)" ] && [ ! -f ".git/local-ci/$(git rev-parse HEAD)" ] ||
   fail "a narrowed run never counts as a full one"
-change a/src/lib.rs && run --quick --with heavy || fail "a quick run with a slow step passes"
+change a/src/lib.rs && run --quick --with heavy --with tests ||
+  fail "a quick run with slow steps passes, and changed crates may have no tests"
 only "-p a -p b" "a change to a checks what depends on it too"
 grep -q '^PASS heavy' "$tmp/out" || fail "--with runs the named slow step"
 [ ! -f ".git/local-ci/$(git rev-parse HEAD)" ] || fail "narrowed with every step run is still not full"
 change tools/note && run --quick || fail "a tools change passes"
 if grep -q '^only:' "$tmp/out"; then fail "a change under tools/ checks everything"; fi
+if run --quick --with tests; then fail "a whole repo without tests fails"; fi
+grep -q '^FAIL tests' "$tmp/out" || fail "because of its tests step"
 git switch -q dev && run --quick || fail "dev passes"
 change CHANGELOG.md && run --quick || fail "a changelog change passes"
 grep -q '^KEEP scope' "$tmp/out" || fail "text does not rerun code"
