@@ -78,6 +78,17 @@ refused "not a feature branch" "a PR whose branch is dev"
 set_pr "chore: change" no
 echo main >"$MERGE_STUB/baseRefName"
 refused "targets main" "a wrong base"
+git -C "$tmp/origin.git" branch -m dev main && git fetch -q --prune
+refused "targets main" "a merge into main in a repo without dev"
+git -C "$tmp/origin.git" branch -m main dev && git fetch -q --prune
+set_pr "chore: change" no
+# The base is edited while the checks run: this step does it, on the branch only.
+echo 'step "edit the base" sh -c "echo main >\"$MERGE_STUB/baseRefName\""' >>tools/ci-steps.sh
+set_pr "ci: change" yes
+git commit -qam "ci: change" && git push -q origin feature
+echo "OWNER Reviewed $(git rev-parse HEAD): pass" >"$MERGE_STUB/comments"
+refused "no longer targets dev" "a base edited during the checks"
+git reset -q --hard HEAD~1 && git push -q -f origin feature
 set_pr "chore: change" yes
 refused "no review yet" "an unreviewed PR"
 echo "NONE Reviewed $(git rev-parse HEAD): pass" >"$MERGE_STUB/comments"

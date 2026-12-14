@@ -8,7 +8,7 @@ This file is the same in every repo; change it in spodeian-core's `shared/` fold
 git config core.hooksPath .githooks      # once per clone
 bash tools/local-ci.sh --quick           # checks the changed crates and what depends on them
 bash tools/local-ci.sh --quick --with "step name"   # plus a slow step your change needs
-bash tools/merge.sh <PR>                 # the only way to merge a pull request
+bash tools/merge.sh <PR>                 # the only way to merge a pull request, into `dev` only
 bash tools/local-ci.sh                   # everything; what `main` requires
 ```
 
@@ -17,8 +17,9 @@ bash tools/local-ci.sh                   # everything; what `main` requires
 ## Rules
 
 - **Branch** off `dev` (off `main` where there is no `dev`), in your own worktree. Pull requests go
-  back to the branch you started from. Never push to `dev` or `main`, never use `--no-verify`, `gh pr merge` or
-  `--delete-branch`, and never deploy to production.
+  back to the branch you started from; one into `main` is merged by the owner. Never push
+  to `dev` or `main`, never use `--no-verify`, `gh pr merge` or `--delete-branch`, and never deploy
+  to production.
 - **Commits and pull request titles:** `type(scope): subject`, 72 characters at most; the types are
   `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`, `chore` and `revert`. `feat`,
   `fix` and `perf` commits need a body that says why. A breaking change has `!` and a

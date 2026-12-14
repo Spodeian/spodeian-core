@@ -12,7 +12,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `tools/repo.toml` with coverage of changed lines by class, quick runs that check only the changed
   crates and their dependents, `local-ci.sh --with`, and limits that stop a run on a full disk.
 - `tools/merge.sh`, a `commit-msg` hook and a pull request template, shared by every repo (plan
-  §18.5). `merge.sh` is the way into `dev`.
+  §18.5). `merge.sh` is the way into `dev`, and never merges into `main`.
 
 ### Fixed
 - `spodeian-site`: on sites sharing a cookie domain, the shared preferences cookie now wins over a
