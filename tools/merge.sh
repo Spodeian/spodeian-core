@@ -55,7 +55,9 @@ case ${review%%[^a-z]*} in yes | no) ;; *) die "'## Review needed' must start wi
 # A change to the checks themselves is reviewed whatever the description says. A core bump
 # carries files that were reviewed in core.
 if [[ $branch != bump/spodeian-core-* ]] && ! git diff --quiet "origin/$base...HEAD" -- \
-  tools/merge.sh tools/local-ci.sh tools/ci-steps.sh tools/shared.sums .githooks; then
+  tools/merge.sh tools/local-ci.sh tools/coverage.sh tools/release.sh tools/shared.sh tools/ci-steps.sh \
+  'tools/test-*.sh' tools/repo.toml tools/shared.sums .githooks .cargo rust-toolchain.toml deny.toml \
+  clippy.toml .config/nextest.toml; then
   [[ $review == yes* ]] || die "it changes the checks, so '## Review needed' must be yes"
 fi
 
@@ -73,7 +75,7 @@ until mkdir "$lock" 2>/dev/null; do
     rmdir "$lock.break"
     continue
   fi
-  [ $told = 1 ] || echo "merge: waiting for another merge in this repo (remove $lock if none is running)"
+  [ $told = 1 ] || echo "merge: waiting for another merge in this repo (remove $lock and $lock.break if none is running)"
   told=1
   sleep "${MERGE_POLL:-5}"
 done
