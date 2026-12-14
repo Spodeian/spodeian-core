@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The only way a pull request gets into dev (ecosystem plan §18.5). The same file in every
-# repo; change it in spodeian-core's shared/ folder.
+# The only way a pull request gets into dev (ecosystem plan §18.5). It never merges into main:
+# release.sh does that, and in a repo without a dev branch the owner does. The same file in
+# every repo; change it in spodeian-core's shared/ folder.
 #
 #   bash tools/merge.sh <PR>    with the PR's branch checked out and pushed
 #
@@ -20,12 +21,7 @@ base=$(field baseRefName) branch=$(field headRefName) title=$(field title)
 [ "$(field isCrossRepository)" = false ] || die "#$pr comes from a fork; move it to a branch here first"
 [ "$branch" != dev ] && [ "$branch" != main ] || die "$branch is not a feature branch"
 git fetch -q origin
-want=dev
-if ! git rev-parse -q --verify origin/dev >/dev/null; then
-  [ ! -f tools/release.sh ] || die "origin has no dev branch, and main is only reached by release.sh"
-  want=main # a repo without dev
-fi
-[ "$base" = "$want" ] || die "#$pr targets $base, not $want"
+[ "$base" = dev ] || die "#$pr targets $base, not dev; only the owner merges into anything else"
 # The base's copy of this script judges the PR, so an edit to a check below does not loosen it
 # for its own PR. A rewrite that drops these lines is not stopped here: review catches that.
 if [ -z "${MERGE_FROM_BASE:-}" ] && git cat-file -e "origin/$base:tools/merge.sh" 2>/dev/null; then
@@ -106,19 +102,19 @@ if ! git merge-base --is-ancestor "origin/$base" HEAD; then
 fi
 git push -q origin "HEAD:refs/heads/$branch"
 head=$(git rev-parse HEAD)
-quick=--quick
-[ "$base" != main ] || quick= # main gets every check
-bash tools/local-ci.sh $quick || die "the checks failed; nothing was merged"
+bash tools/local-ci.sh --quick || die "the checks failed; nothing was merged"
 records="$(git rev-parse --git-common-dir)/local-ci"
 result=
-for record in ${quick:+"$records/quick/$head"} "$records/$head"; do
+for record in "$records/quick/$head" "$records/$head"; do
   [ -f "$record" ] && [ "$(head -1 "$record")" = pass ] && result=$(sed -n 2p "$record") && break
 done
 [ -n "$result" ] || die "no passing result was recorded for $head"
 [ "$(git rev-parse HEAD)" = "$head" ] || die "the branch moved while the checks ran"
 git fetch -q origin
 git merge-base --is-ancestor "origin/$base" "$head" || die "$base moved during the checks; run this again"
+# The base can be edited on GitHub while the checks run.
+[ "$(field baseRefName)" = "$base" ] || die "#$pr no longer targets $base"
 
-gh pr comment "$pr" --body "\`bash tools/local-ci.sh${quick:+ $quick}\` on \`$head\`: $result" >/dev/null
+gh pr comment "$pr" --body "\`bash tools/local-ci.sh --quick\` on \`$head\`: $result" >/dev/null
 gh pr merge "$pr" --merge --match-head-commit "$head"
 echo "merge: #$pr is in $base at $head"
