@@ -98,4 +98,11 @@ printf '[classes]\n  critcal = ["a/"]\n' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "a misspelled class is refused"; fi
 echo 'colour = "red"' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "an unknown key is refused"; fi
-echo "local-ci.sh and coverage.sh: all checks passed"
+# A repo's own agent instructions are never overwritten by the shared ones.
+mkdir "$tmp/own" && git init -q "$tmp/own" && echo mine >"$tmp/own/CLAUDE.md"
+if bash "$here/tools/shared.sh" copy "$tmp/own" >"$tmp/out" 2>&1; then fail "an own CLAUDE.md stops the copy"; fi
+grep -qx mine "$tmp/own/CLAUDE.md" && [ ! -f "$tmp/own/AGENTS.md" ] || fail "and nothing is written"
+rm "$tmp/own/CLAUDE.md"
+bash "$here/tools/shared.sh" copy "$tmp/own" >"$tmp/out" 2>&1 || fail "a repo without one gets both"
+bash "$here/tools/shared.sh" copy "$tmp/own" >"$tmp/out" 2>&1 || fail "and can be updated"
+echo "local-ci.sh, coverage.sh and shared.sh: all checks passed"
