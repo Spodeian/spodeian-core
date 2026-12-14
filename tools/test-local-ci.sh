@@ -51,6 +51,23 @@ git switch -q dev && run --quick || fail "dev passes"
 change CHANGELOG.md && run --quick || fail "a changelog change passes"
 grep -q '^KEEP scope' "$tmp/out" || fail "text does not rerun code"
 
+# Dependents through a feature only, moved files, crates cargo cannot place, unknown --with.
+git switch -q dev
+mkdir -p c/src && touch c/src/lib.rs
+printf '[package]\nname="c"\nversion = "0.1.0"\nedition = "2024"\n[features]\nx = ["dep:a"]\n[dependencies]\na = { path = "../a", optional = true }\n' >c/Cargo.toml
+sed -i 's/"b"\]/"b", "c"]/' Cargo.toml && cargo generate-lockfile -q --offline
+echo "// kept" >b/src/moved.rs
+git add -A && git commit -qm third && git push -q origin dev
+change a/src/lib.rs && run --quick || fail "a change with a feature dependent passes"
+only "-p a -p b -p c" "a dependent behind a feature is checked"
+change c/src/lib.rs && run --quick || fail "a crate with unspaced name passes"
+only "-p c" "an unspaced name is read"
+git switch -q -C t origin/dev && git mv b/src/moved.rs c/src/moved.rs && git commit -qm move
+run --quick || fail "a move passes"
+only "-p b -p c" "both ends of a move are checked"
+if run --quick --with nothing; then fail "an unknown --with step is refused"; fi
+git switch -q dev
+
 if LOCAL_CI_FREE_KB=1000 run; then fail "a nearly full disk refuses to start"; fi
 grep -q '15 GB' "$tmp/out" || fail "and says why"
 LOCAL_CI_FREE_KB=20000000 run --quick && grep -q '30 GB' "$tmp/out" || fail "a filling disk is noted"
@@ -61,12 +78,24 @@ bash tools/coverage.sh check >"$tmp/out" || fail "known keys pass"
 git add -A && git commit -qm settings
 base=$(git rev-parse HEAD)
 printf 'fn one() {}\nfn two() {}\nfn odd() {} // no-cover: needs a device\n' >a/src/lib.rs
-printf 'SF:C:\\x\\a\\src\\lib.rs\nDA:1,3\nDA:2,0\nDA:3,0\nend_of_record\n' >"$tmp/lcov"
+root=$(git rev-parse --show-toplevel)
+printf 'SF:%s/a/src/lib.rs\nDA:1,3\nDA:2,0\nDA:3,0\nend_of_record\n' "$root" >"$tmp/lcov"
 if bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out"; then fail "half-covered critical lines fail"; fi
 grep -q 'critical: 50% of 2 changed lines' "$tmp/out" || fail "an excused line is not counted"
 grep -q 'a/src/lib.rs:2' "$tmp/out" || fail "the uncovered line is named"
 sed -i 's/DA:2,0/DA:2,1/' "$tmp/lcov"
 bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out" || fail "covered lines pass"
+: >"$tmp/empty"
+if bash tools/coverage.sh gate "$tmp/empty" "$base" >"$tmp/out"; then fail "an empty report fails"; fi
+echo 'fn extra() {}' >a/src/web.rs && git add -N a/src/web.rs
+if bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out"; then fail "unmeasured critical code fails"; fi
+git -c diff.noprefix=true config diff.noprefix true
+if bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out"; then fail "a user's diff settings change nothing"; fi
+echo '// no-cover-file: browser only' >>a/src/web.rs
+mkdir -p a/tests && echo 'fn t() {}' >a/tests/t.rs && git add -N a/tests/t.rs
+bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out" || fail "an excused file and test code pass"
+printf '[classes]\n  critcal = ["a/"]\n' >tools/repo.toml
+if bash tools/coverage.sh check >"$tmp/out"; then fail "a misspelled class is refused"; fi
 echo 'colour = "red"' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "an unknown key is refused"; fi
 echo "local-ci.sh and coverage.sh: all checks passed"

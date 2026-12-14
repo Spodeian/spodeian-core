@@ -19,18 +19,20 @@ export CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-ta
 # sccache saved no time here when measured (its cached builds took as long), and it breaks the C
 # builds of crates such as mimalloc on Windows.
 export RUSTC_WRAPPER=""
-_quick=0 _with=
+_quick=0 _with= _slow=
+_with_names=()
 while [ $# -gt 0 ]; do
   case $1 in
     --quick) _quick=1 ;;
     --with) [ $# -ge 2 ] || { echo "local-ci: --with needs a step name" >&2; exit 2; }
-      _with+="|$2|"; shift ;;
+      _with+="|$2|"; _with_names+=("$2"); shift ;;
     *) echo 'usage: bash tools/local-ci.sh [--quick [--with "step name"]...]' >&2; exit 2 ;;
   esac
   shift
 done
 # A build that fills the disk fails in confusing ways and can corrupt what it was writing.
 _free=${LOCAL_CI_FREE_KB:-$(df -Pk . | awk 'NR == 2 { print $4 }')}
+case $_free in *[!0-9]*) _free=0 ;; esac
 if [ "${_free:-0}" -lt 15728640 ]; then
   echo "local-ci: less than 15 GB free; make room first" >&2
   exit 2
@@ -115,7 +117,8 @@ _run() { # reusable? name command...
   local reuse=$1 name=$2 log key start=$SECONDS
   shift 2
   log="$LOG/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_').log"
-  key=$(printf '%s\n' "$_inputs" "$name" "$@" | git hash-object --stdin)
+  # The coverage gate also depends on the base, which says which lines count as changed.
+  key=$({ printf '%s\n' "$_inputs" "$name" "$@"; [ "$1" != run_tests ] || echo "$_base"; } | git hash-object --stdin)
   if [ "$reuse" = 1 ] && [ $_was_clean = 1 ] && [ -f "$_records/steps/$key" ]; then
     echo "KEEP $name (already passed on these files)"
     return
@@ -134,6 +137,7 @@ _run() { # reusable? name command...
 step() { _run 1 "$@"; }
 fresh() { _run 0 "$@"; }
 slow() {
+  _slow+="|$2|"
   if [ $_quick = 1 ] && [[ $_with != *"|$2|"* ]]; then
     echo "LATER $2"
     _later+=("$2")
@@ -175,12 +179,14 @@ _narrow() {
     dir=$(dirname "$file")
     while [ "$dir" != . ] && ! grep -q '^\[package\]' "$dir/Cargo.toml" 2>/dev/null; do dir=$(dirname "$dir"); done
     [ "$dir" != . ] || return 0
-    name=$(sed -nE '/^name = "/{s/.*"(.*)".*/\1/p;q}' "$dir/Cargo.toml")
+    name=$(sed -nE '/^name[[:space:]]*=/{s/.*"(.*)".*/\1/p;q}' "$dir/Cargo.toml")
+    [ -n "$name" ] || return 0
     # Members are the lines that carry a path; a crate cargo does not know means everything.
-    found=$(cargo tree --workspace --invert "$name" --edges normal,build,dev --target all --prefix none 2>/dev/null |
-      grep -E '\(([A-Za-z]:)?[\\/]' | cut -d' ' -f1) || return 0
+    found=$(cargo tree --workspace --all-features --invert "$name" --edges normal,build,dev --target all --prefix none 2>/dev/null) ||
+      return 0
+    found=$(grep -E '\(([A-Za-z]:)?[\\/]' <<<"$found" | cut -d' ' -f1) || return 0
     names+="$found"$'\n'
-  done < <(git diff --name-only "$_base"; git ls-files --others --exclude-standard)
+  done < <(git diff --no-renames --name-only "$_base"; git ls-files --others --exclude-standard)
   [ -n "$names" ] || return 0
   PKGS=()
   while IFS= read -r name; do [ -z "$name" ] || PKGS+=(-p "$name"); done < <(printf '%s' "$names" | LC_ALL=C sort -u)
@@ -204,11 +210,11 @@ run_tests() {
 }
 
 # What a step's result depends on: the files, apart from text, and Cargo.lock by itself for a
-# repo that does not commit it. The base too, because it says which lines count as changed.
+# repo that does not commit it, and the crates covered, so a narrowed pass never counts for all.
 _inputs=$(git ls-tree -r HEAD | grep -vE $'\t(CHANGELOG\\.md$|docs/|\\.github/)' | git hash-object --stdin
   rustc -vV 2>/dev/null
   [ ! -f Cargo.lock ] || git hash-object Cargo.lock
-  [ ! -f tools/repo.toml ] || echo "$_base ${PKGS[*]}")
+  echo "${PKGS[*]}")
 
 # Shared files (core's shared/ folder) are changed there, not here.
 shared_unchanged() {
@@ -223,6 +229,9 @@ shared_unchanged() {
 [ ! -f tools/repo.toml ] || fresh "repo settings" bash tools/coverage.sh check
 
 . tools/ci-steps.sh
+for _name in ${_with_names[@]+"${_with_names[@]}"}; do
+  [[ $_slow == *"|$_name|"* ]] || { echo "FAIL no slow step is called \"$_name\""; _failed=1; }
+done
 
 if [ $_failed = 0 ]; then _result=pass _state=success; else _result=fail _state=failure; fi
 if _unchanged; then
