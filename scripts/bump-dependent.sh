@@ -61,7 +61,7 @@ Automated bump to spodeian-core $tag, with core's shared files.
 A change in core can break this repo. Undo by reverting the merge.
 
 ## Not checked
-Nothing has run yet: tools/merge.sh runs the checks.
+Nothing has run yet. tools/merge.sh runs the checks for a pull request into dev; for one into main, run tools/local-ci.sh.
 
 ## Deploys
 No.

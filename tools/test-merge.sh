@@ -13,7 +13,7 @@ git config --global user.email test@users.noreply.github.com
 git config --global core.autocrlf false
 git config --global init.defaultBranch dev
 
-# gh answers from files in $MERGE_STUB, and "merges" by moving dev to the named commit.
+# gh answers from files in $MERGE_STUB, and "merges" by moving the base to the named commit.
 mkdir "$tmp/bin" "$tmp/stub"
 cat >"$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -24,8 +24,12 @@ case "$1 $2" in
       comments) cat "$MERGE_STUB/comments" ;;
       *) cat "$MERGE_STUB/$5" ;;
     esac ;;
-  "pr comment") echo "$5" >>"$MERGE_STUB/posted" ;;
-  "pr merge") git push -q origin "$6:refs/heads/dev" && echo "$6" >>"$MERGE_STUB/merged" ;;
+  "pr comment")
+    echo "$5" >>"$MERGE_STUB/posted"
+    [ ! -f "$MERGE_STUB/retarget" ] || echo main >"$MERGE_STUB/baseRefName" ;;
+  "pr merge") git push -q origin "$6:refs/heads/$(cat "$MERGE_STUB/baseRefName")" && echo "$6" >>"$MERGE_STUB/merged" ;;
+  "api repos/{owner}/{repo}/merges")
+    git push -q origin "${6#head=}:refs/heads/${4#base=}" && echo "${6#head=}" >>"$MERGE_STUB/merged" ;;
   api*) exit 1 ;;
 esac
 STUB
@@ -37,7 +41,8 @@ git clone -q "$tmp/origin.git" "$tmp/work" 2>/dev/null
 cd "$tmp/work"
 mkdir tools
 cp "$here/shared/tools/local-ci.sh" "$here/shared/tools/merge.sh" tools/
-echo 'step "outcome" test ! -f broken' >tools/ci-steps.sh
+echo 'step "outcome" test ! -f broken
+step "nothing leaks into the checks" test -z "${MERGE_FROM_BASE:-}"' >tools/ci-steps.sh
 git add -A && git commit -qm "chore: seed" && git push -q origin dev
 git switch -q -c feature
 echo change >change && git add -A && git commit -qm "chore: change" && git push -q origin feature
@@ -130,6 +135,16 @@ merge || fail "a reviewed PR that is behind is brought up to date and merged"
 [ "$(cat "$MERGE_STUB/merged")" = "$(git rev-parse HEAD)" ] || fail "the checked commit is the one merged"
 git merge-base --is-ancestor origin/dev HEAD || fail "dev was merged into the branch"
 grep -q "$(git rev-parse HEAD)" "$MERGE_STUB/posted" || fail "the result is posted on the PR"
+
+# The base is edited after the last look at it.
+echo late >late && git add -A && git commit -qm "chore: late" && git push -q origin feature
+set_pr "chore: change" no
+touch "$MERGE_STUB/retarget"
+merge || fail "a base edited at the last moment does not stop the merge into dev"
+rm "$MERGE_STUB/retarget"
+git fetch -q origin
+git merge-base --is-ancestor HEAD origin/dev || fail "it still merges into dev"
+if git rev-parse -q --verify origin/main >/dev/null; then fail "nothing reaches main"; fi
 
 # A held lock is waited for, then taken.
 mkdir .git/merge.lock
