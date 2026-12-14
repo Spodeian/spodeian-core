@@ -41,7 +41,8 @@ if [ -n "$files" ]; then
   fi
 fi
 # The tag's own shared files (plan §18.8). Older tags have none.
-[ ! -f "$core/tools/shared.sh" ] || bash "$core/tools/shared.sh" copy .
+[ ! -f "$core/tools/shared.sh" ] || bash "$core/tools/shared.sh" copy . ||
+  { echo "::error::shared files not copied into this repo; no bump PR (see the message above)"; exit 1; }
 if [ -z "$(git status --porcelain)" ]; then echo "$repo: already on $tag"; exit 0; fi
 
 git switch -q -c "$bump"
