@@ -4,6 +4,7 @@
 #
 #   bash tools/coverage.sh check               repo.toml has only known keys
 #   bash tools/coverage.sh gate <lcov> <base>  lines changed since <base> meet their figure
+#   bash tools/coverage.sh judged <base>       "no" if gate would have no figure to meet
 #
 # A line that can't sensibly be tested carries "// no-cover: reason". A changed critical file that
 # no test builds (wasm only, a feature off, build.rs) fails unless it says "// no-cover-file: reason".
@@ -18,6 +19,24 @@ classes() {
     !on { next }
     /=/ { name = $0; sub(/[ \t]*=.*/, "", name); sub(/^[ \t]+/, "", name) }
     { while (match($0, /"[^"]*"/)) { print name, substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, RSTART + RLENGTH) } }'
+}
+
+# "file line" for each changed line that wants a test.
+changed_lines() {
+    # Test code is not judged, nor are lines with nothing to run.
+    git diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$1" -- '*.rs' |
+      tr -d '\r' | awk '
+      /^\+\+\+ / {
+        file = substr($0, 7)
+        test = file ~ /(^|\/)(tests|benches|examples)\// || file ~ /(^|\/|_)tests?\.rs$/
+        next
+      }
+      /^@@/ { split($3, at, ","); line = substr(at[1], 2) + 0; next }
+      /^\+/ {
+        if (!test && $0 !~ /\/\/ no-cover: ./ &&
+            $0 !~ /^\+[ \t]*($|\/\/|(pub(\([a-z]+\))? )?(use|mod) )/) print file " " line
+        line++
+      }'
 }
 
 case ${1:-} in
@@ -38,22 +57,19 @@ case ${1:-} in
       }
       END { exit bad }'
     ;;
+  judged)
+    awk -v classes="$(classes)" '
+      BEGIN { n = split(classes, rows, "\n"); for (i = 1; i <= n; i++) { split(rows[i], part, " "); class[part[2]] = part[1] } }
+      NF {
+        kind = "standard"; best = -1
+        for (p in class) if (index($1, p) == 1 && length(p) > best) { best = length(p); kind = class[p] }
+        if (kind == "critical" || kind == "standard") found = 1
+      }
+      END { print found ? "yes" : "no" }' <<<"$(changed_lines "$2")"
+    ;;
   gate)
     lcov=$2 base=$3
-    # Test code is not judged, nor are lines with nothing to run.
-    changed=$(git diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$base" -- '*.rs' |
-      tr -d '\r' | awk '
-      /^\+\+\+ / {
-        file = substr($0, 7)
-        test = file ~ /(^|\/)(tests|benches|examples)\// || file ~ /(^|\/|_)tests?\.rs$/
-        next
-      }
-      /^@@/ { split($3, at, ","); line = substr(at[1], 2) + 0; next }
-      /^\+/ {
-        if (!test && $0 !~ /\/\/ no-cover: ./ &&
-            $0 !~ /^\+[ \t]*($|\/\/|(pub(\([a-z]+\))? )?(use|mod) )/) print file " " line
-        line++
-      }')
+    changed=$(changed_lines "$base")
     [ -n "$changed" ] || exit 0
     awk -v classes="$(classes)" -v root="$(git rev-parse --show-toplevel)" '
       function kind_of(f,   p, best, kind) {
@@ -105,5 +121,5 @@ case ${1:-} in
         exit bad
       }' <(printf '%s\n' "$changed") "$lcov"
     ;;
-  *) echo "usage: bash tools/coverage.sh check | gate <lcov> <base>" >&2; exit 2 ;;
+  *) echo "usage: bash tools/coverage.sh check | gate <lcov> <base> | judged <base>" >&2; exit 2 ;;
 esac

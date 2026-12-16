@@ -81,6 +81,15 @@ printf 'kind = "library"\n\n[classes]\ncritical = [\n  "a/",\n]\nstandard = ["b/
 bash tools/coverage.sh check >"$tmp/out" || fail "known keys pass"
 git add -A && git commit -qm settings
 base=$(git rev-parse HEAD)
+judged() { [ "$(bash tools/coverage.sh judged "$base")" = "$1" ] || fail "$2"; }
+judged no "nothing changed has no figure to meet"
+mkdir -p a/tests && echo 'fn t() {}' >a/tests/only.rs && git add -N a/tests/only.rs
+judged no "nor does a change to tests alone"
+echo 'fn s() {}' >c/src/s.rs && git add -N c/src/s.rs
+judged yes "an unlisted path is standard"
+cp tools/repo.toml "$tmp/classes" && printf 'surface = ["c/"]\n' >>tools/repo.toml
+judged no "surface code has no figure"
+git rm -qf a/tests/only.rs c/src/s.rs && cp "$tmp/classes" tools/repo.toml
 printf 'fn one() {}\nfn two() {}\nfn odd() {} // no-cover: needs a device\n' >a/src/lib.rs
 root=$(git rev-parse --show-toplevel)
 printf 'SF:%s/a/src/lib.rs\nDA:1,3\nDA:2,0\nDA:3,0\nend_of_record\n' "$root" >"$tmp/lcov"

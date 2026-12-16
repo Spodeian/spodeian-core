@@ -201,6 +201,9 @@ run_tests() {
   [ $_narrowed = 0 ] || set -- "$@" --no-tests=pass
   if [ ! -f tools/repo.toml ]; then
     cargo nextest run "${PKGS[@]}" "$@"
+  elif [ $_quick = 1 ] && [ -n "$_base" ] && [ "$(bash tools/coverage.sh judged "$_base")" = no ]; then
+    # Measuring rebuilds everything, and no changed line has a figure to meet.
+    cargo nextest run "${PKGS[@]}" "$@"
   elif command -v cargo-llvm-cov >/dev/null; then
     local lcov="$LOG/lcov.info"
     cargo llvm-cov nextest "${PKGS[@]}" --lcov --output-path "$lcov" "$@" || return 1

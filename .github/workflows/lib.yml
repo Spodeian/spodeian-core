@@ -21,7 +21,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest,cargo-deny,cargo-semver-checks
+          tool: cargo-nextest,cargo-deny,cargo-semver-checks,cargo-llvm-cov
       - run: rustup target add wasm32-unknown-unknown
       - run: bash tools/local-ci.sh
         env:
