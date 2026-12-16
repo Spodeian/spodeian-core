@@ -5,6 +5,7 @@
 #   bash tools/coverage.sh check               repo.toml has only known keys
 #   bash tools/coverage.sh gate <lcov> <base>  lines changed since <base> meet their figure
 #   bash tools/coverage.sh judged <base>       "no" if gate would have no figure to meet
+#   bash tools/coverage.sh total <lcov>        no more than a point below repo.toml's coverage
 #
 # A line that can't sensibly be tested carries "// no-cover: reason". A changed critical file that
 # no test builds (wasm only, a feature off, build.rs) fails unless it says "// no-cover-file: reason".
@@ -56,6 +57,19 @@ case ${1:-} in
         if (!index(known, " " key " ")) { print "unknown key " key " " table; bad = 1 }
       }
       END { exit bad }'
+    ;;
+  total)
+    want=$(tr -d '\r' <"$toml" | sed -nE 's/^coverage *= *([0-9]+).*/\1/p')
+    [ -n "$want" ] || exit 0
+    awk -F: -v want="$want" '
+      /^LF:/ { found += $2 }
+      /^LH:/ { hit += $2 }
+      END {
+        if (!found) { print "the coverage report has no line totals"; exit 1 }
+        pct = 100 * hit / found
+        printf "total: %.1f%% of lines covered, repo.toml says %d%%\n", pct, want
+        exit pct < want - 1
+      }' "$2"
     ;;
   judged)
     awk -v classes="$(classes)" '
@@ -121,5 +135,5 @@ case ${1:-} in
         exit bad
       }' <(printf '%s\n' "$changed") "$lcov"
     ;;
-  *) echo "usage: bash tools/coverage.sh check | gate <lcov> <base> | judged <base>" >&2; exit 2 ;;
+  *) echo "usage: bash tools/coverage.sh check | gate <lcov> <base> | judged <base> | total <lcov>" >&2; exit 2 ;;
 esac

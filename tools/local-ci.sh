@@ -207,7 +207,9 @@ run_tests() {
   elif command -v cargo-llvm-cov >/dev/null; then
     local lcov="$LOG/lcov.info"
     cargo llvm-cov nextest "${PKGS[@]}" --lcov --output-path "$lcov" "$@" || return 1
-    [ -z "$_base" ] || bash tools/coverage.sh gate "$lcov" "$_base"
+    [ -z "$_base" ] || bash tools/coverage.sh gate "$lcov" "$_base" || return 1
+    # Only a full run measures the whole repo, so only it can judge the total.
+    [ $_quick = 1 ] || bash tools/coverage.sh total "$lcov"
   else
     echo "install cargo-llvm-cov to measure coverage"
     return 1

@@ -111,6 +111,13 @@ printf '[classes]\n  critcal = ["a/"]\n' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "a misspelled class is refused"; fi
 echo 'colour = "red"' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "an unknown key is refused"; fi
+printf 'coverage = 50\n' >tools/repo.toml
+printf 'LF:100\nLH:49\n' >"$tmp/total"
+bash tools/coverage.sh total "$tmp/total" >"$tmp/out" || fail "a point below passes"
+printf 'LF:100\nLH:48\n' >"$tmp/total"
+if bash tools/coverage.sh total "$tmp/total" >"$tmp/out"; then fail "more than a point below fails"; fi
+echo 'kind = "library"' >tools/repo.toml
+bash tools/coverage.sh total "$tmp/total" >"$tmp/out" || fail "a repo with no figure is not judged"
 # A repo's own agent instructions are never overwritten by the shared ones.
 mkdir "$tmp/own" && git init -q "$tmp/own" && echo mine >"$tmp/own/CLAUDE.md"
 if bash "$here/tools/shared.sh" copy "$tmp/own" >"$tmp/out" 2>&1; then fail "an own CLAUDE.md stops the copy"; fi
