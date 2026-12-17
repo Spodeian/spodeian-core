@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAILED: $1"; cat "$tmp/out" 2>/dev/null; exit 1; }
-export LOCAL_CI_SLOT_DIR="$tmp/slots" MERGE_POLL=1 MERGE_STUB="$tmp/stub"
+export LOCAL_CI_SLOT_DIR="$tmp/slots" MERGE_POLL=${MERGE_POLL:-1} MERGE_STUB="$tmp/stub"
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig"
 git config --global user.name test
 git config --global user.email test@users.noreply.github.com
