@@ -8,8 +8,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ### Added
 
 - `spodeian-tokens`: a `std` feature, on by default. Without it the crate is `no_std` with `alloc`, and `CliAccessibility::new` is left out.
-
-### Added
 - One-page `AGENTS.md` (with `CLAUDE.md` pointing to it), shared by every repo; the copy refuses to overwrite a repo's own.
 - The files every repo shares live in `shared/`. The bump PR brings them with their checksums, and
   `local-ci.sh` fails a repo that edited one in place.

@@ -89,6 +89,8 @@ fn test_spectrogram_colormaps() {
     }
 }
 
+// `CliAccessibility::new` reads the environment, so it exists only with `std`.
+#[cfg(feature = "std")]
 #[test]
 fn test_cli_accessibility_helpers() {
     use spodeian_tokens::CliAccessibility;
