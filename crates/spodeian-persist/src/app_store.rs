@@ -158,11 +158,12 @@ fn native_data_root() -> Option<PathBuf> {
             .or_else(|| std::env::var_os("APPDATA"))
             .map(PathBuf::from)
     }
-    #[cfg(target_os = "macos")]
+    // iOS too: an app may not write at the top of its container.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
     {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
