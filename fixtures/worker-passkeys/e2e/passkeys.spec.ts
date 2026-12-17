@@ -166,8 +166,72 @@ test("the session cookie signs in until sign-out clears the account's data", asy
     after: 401,
     keys: ["passkeys.prefs"],
     caches: [],
-    databases: [],
+    // Only the record of when members signed out, which holds nothing of theirs.
+    databases: ["passkeys.out"],
   });
+});
+
+test("after sign-out, another open tab cannot write the account's data back", async ({ context }) => {
+  const forget = readFileSync(
+    path.resolve(__dirname, "../../../crates/spodeian-site/src/forget.js"),
+    "utf8",
+  );
+  const tab = async () => {
+    const page = await context.newPage();
+    await page.goto("/");
+    await page.addScriptTag({
+      type: "module",
+      content: `${forget}\nwindow.forgetAccount = forgetAccount;\nwindow.saveForAccount = saveForAccount;`,
+    });
+    await page.waitForFunction(() => "saveForAccount" in window);
+    return page;
+  };
+  const [stays, leaves] = [await tab(), await tab()];
+  const user = `w${Date.now()}`;
+  // Cache Storage, not localStorage: it reads the same from every tab at once.
+  const name = `passkeys.u.${user}.drafts`;
+  const has = () => stays.evaluate(async (name) => (await caches.keys()).includes(name), name);
+  const save = (since: number, slow: boolean) =>
+    stays.evaluate(
+      ({ user, name, since, slow }) => {
+        const w = window as any;
+        const result = w.saveForAccount("passkeys", user, since, async () => {
+          if (slow) await new Promise((resolve) => (w.letGo = resolve));
+          await (await caches.open(name)).put("/draft", new Response("x"));
+        });
+        if (!slow) return result;
+        w.slow = result;
+      },
+      { user, name, since, slow },
+    );
+
+  // The open tab learned of the member, and starts a slow write just before the sign-out.
+  const since = await stays.evaluate(() => Date.now() - 1);
+  await save(since, true);
+  await stays.waitForFunction(() => "letGo" in window);
+
+  // Signing out in the other tab waits for that write, then removes it.
+  await leaves.evaluate((user) => {
+    const w = window as any;
+    w.forgot = false;
+    w.forgetAccount("passkeys", user).then(() => (w.forgot = true));
+  }, user);
+  await leaves.waitForFunction(async () =>
+    (await navigator.locks.query()).pending!.some((lock) => lock.mode === "exclusive"),
+  );
+  expect(await leaves.evaluate(() => (window as any).forgot)).toBe(false);
+  await stays.evaluate(() => (window as any).letGo());
+  expect(await stays.evaluate(() => (window as any).slow)).toBe(true);
+  await leaves.waitForFunction(() => (window as any).forgot);
+  expect(await has()).toBe(false);
+
+  // A write asked for afterwards, by the tab that still thinks the member is signed in, is refused.
+  expect(await save(since, false)).toBe(false);
+  expect(await has()).toBe(false);
+
+  // Once the member signs in again and the tab asks anew, it writes again.
+  expect(await save(await stays.evaluate(() => Date.now()), false)).toBe(true);
+  expect(await has()).toBe(true);
 });
 
 test("an emailed link makes an account and works once", async ({ page }) => {

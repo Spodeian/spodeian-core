@@ -194,9 +194,30 @@ pub mod accounts {
 
     #[wasm_bindgen(module = "/src/forget.js")]
     extern "C" {
-        /// Call after signing out, so a shared computer keeps nothing of the account's.
+        /// Call after signing out, so a shared computer keeps nothing of the account's. It
+        /// removes the account's data, then marks it signed out, so other tabs'
+        /// [`save_for_account`] stop.
         #[wasm_bindgen(catch, js_name = forgetAccount)]
         pub async fn forget_account(site: &str, user: &str) -> Result<(), wasm_bindgen::JsValue>;
+
+        /// Calls `write` and answers `true`, unless the member signed out of `site` in this
+        /// browser at or after `since`: then it answers `false` and calls nothing (the
+        /// `JsValue` is a boolean; `as_bool`). `since` is `Date.now()` taken just before the
+        /// tab asked who is signed in. Every write under `{site}.u.{user}` goes through this,
+        /// so a tab left open cannot write the account's data back after a sign-out elsewhere.
+        ///
+        /// `write` returns a promise that settles once the write is finished (for IndexedDB,
+        /// at the transaction's `complete`): from Rust, a `Closure` returning
+        /// `wasm_bindgen_futures::future_to_promise` of the write. It must not call this or
+        /// [`forget_account`] itself, since a sign-out waits for it. Keep the data in IndexedDB
+        /// or Cache Storage: `localStorage` reaches other tabs late.
+        #[wasm_bindgen(catch, js_name = saveForAccount)]
+        pub async fn save_for_account(
+            site: &str,
+            user: &str,
+            since: f64,
+            write: &js_sys::Function,
+        ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
     }
 }
 
