@@ -176,6 +176,13 @@ test("an emailed link makes an account and works once", async ({ page }) => {
     const post = async (url: string, body: unknown) =>
       (await fetch(url, { method: "POST", body: JSON.stringify(body) })).status;
     const token = async () => (await (await fetch("/last-mail")).text()).split("#")[1].split(/\s/)[0];
+    // The page posts the link's token and the address it shows: `#{token}.{address}`.
+    const finish = (link: string) => {
+      // Only the first dot: the address has its own.
+      const at = link.indexOf(".");
+      const [token, address] = [link.slice(0, at), link.slice(at + 1)];
+      return post("/api/v1/email/finish", { token, email: decodeURIComponent(address) });
+    };
     const email = `${name}@passkeys.test`;
 
     const human = { "cf-turnstile-response": "ok" };
@@ -184,9 +191,9 @@ test("an emailed link makes an account and works once", async ({ page }) => {
     // A second request within a minute sends nothing new.
     const again = await post("/api/v1/email/start", { email, ...human });
     const throttled = (await token()) === first;
-    const opened = await post("/api/v1/email/finish", { token: first });
+    const opened = await finish(first);
     const me = (await (await fetch("/api/v1/me")).json()).handle;
-    const reused = await post("/api/v1/email/finish", { token: first });
+    const reused = await finish(first);
     // An account without a passkey still holds its name.
     const taken = await post("/api/v1/passkey/register/start", { handle: name, ...human });
     const noPasskey = await post("/api/v1/passkey/sign-in/start", { handle: name });
@@ -213,8 +220,10 @@ test("a member exports their data, then deletes the account and frees the name",
     const email = `${name}@passkeys.test`;
     const human = { "cf-turnstile-response": "ok" };
     await post("/api/v1/email/start", { email, handle: name, ...human });
-    const token = (await (await fetch("/last-mail")).text()).split("#")[1].split(/\s/)[0];
-    await post("/api/v1/email/finish", { token });
+    const link = (await (await fetch("/last-mail")).text()).split("#")[1].split(/\s/)[0];
+    const at = link.indexOf(".");
+    const [token, address] = [link.slice(0, at), link.slice(at + 1)];
+    await post("/api/v1/email/finish", { token, email: decodeURIComponent(address) });
 
     const exported = await fetch("/api/v1/me/export");
     const data = await exported.json();
