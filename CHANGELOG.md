@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian-leptos-ui`: turning on both `csr` and `hydrate` is now a compile error with a clear message, and docs.rs builds with `ssr`.
 - `spodeian-tokens`: a `std` feature, on by default. Without it the crate is `no_std` with `alloc`, and `CliAccessibility::new` is left out.
 - One-page `AGENTS.md` (with `CLAUDE.md` pointing to it), shared by every repo; the copy refuses to overwrite a repo's own.
 - The files every repo shares live in `shared/`. The bump PR brings them with their checksums, and
