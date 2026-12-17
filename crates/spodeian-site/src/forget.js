@@ -25,7 +25,8 @@ async function locked(name, mode, work) {
   if (!navigator.locks) return work();
   let granted = false;
   const run = () => ((granted = true), work());
-  const signal = mode === "exclusive" ? AbortSignal.timeout(WAIT_MS) : undefined;
+  // Browsers before AbortSignal.timeout wait for as long as it takes.
+  const signal = mode === "exclusive" ? AbortSignal.timeout?.(WAIT_MS) : undefined;
   try {
     return await navigator.locks.request(`sk-${name}`, { mode, signal }, run);
   } catch (error) {
