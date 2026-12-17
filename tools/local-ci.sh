@@ -19,6 +19,12 @@ export CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-ta
 # sccache saved no time here when measured (its cached builds took as long), and it breaks the C
 # builds of crates such as mimalloc on Windows.
 export RUSTC_WRAPPER=""
+# Without a wrapper, incremental builds are what make rebuilding one changed crate quick; a
+# global cargo config may have turned them off for sccache's sake.
+export CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_INCREMENTAL=true CARGO_PROFILE_TEST_INCREMENTAL=true
+# rust-lld links much faster than link.exe. It comes with the toolchain, but not on PATH.
+_lld="$(rustc --print sysroot 2>/dev/null)/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
+[ ! -f "$_lld" ] || export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$_lld"
 _quick=0 _with= _slow=
 _with_names=()
 while [ $# -gt 0 ]; do
@@ -169,16 +175,20 @@ _base=$(git merge-base HEAD origin/dev 2>/dev/null || git merge-base HEAD origin
 PKGS=(--workspace) _narrowed=0
 in_scope() { [ $_narrowed = 0 ] || [[ " ${PKGS[*]} " == *" -p $1 "* ]]; }
 _narrow() {
-  local file dir name names= found
+  local file dir name names= found seen=$'\n'
   [ $_quick = 1 ] && [ -n "$_base" ] || return 0
   while IFS= read -r file; do
     case $file in
       "" | CHANGELOG.md | docs/* | .github/*) continue ;; # text: no code to run
+      fixtures/*/*) continue ;; # a fixture site is outside the workspace, built by its own slow step
       tools/* | .cargo/* | vendor/* | fixtures/* | Cargo.toml | Cargo.lock | rust-toolchain*) return 0 ;;
     esac
     dir=$(dirname "$file")
     while [ "$dir" != . ] && ! grep -q '^\[package\]' "$dir/Cargo.toml" 2>/dev/null; do dir=$(dirname "$dir"); done
     [ "$dir" != . ] || return 0
+    # cargo tree takes seconds, so ask once per crate, not once per file.
+    [[ $seen != *$'\n'"$dir"$'\n'* ]] || continue
+    seen+="$dir"$'\n'
     name=$(sed -nE '/^name[[:space:]]*=/{s/.*"(.*)".*/\1/p;q}' "$dir/Cargo.toml")
     [ -n "$name" ] || return 0
     # Members are the lines that carry a path; a crate cargo does not know means everything.

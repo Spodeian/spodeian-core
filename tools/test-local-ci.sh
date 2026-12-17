@@ -54,6 +54,10 @@ grep -q '^FAIL tests' "$tmp/out" || fail "because of its tests step"
 git switch -q dev && run --quick || fail "dev passes"
 change CHANGELOG.md && run --quick || fail "a changelog change passes"
 grep -q '^KEEP scope' "$tmp/out" || fail "text does not rerun code"
+git switch -q -C t origin/dev && mkdir -p fixtures/site/src b/src/m &&
+  echo '// x' >fixtures/site/src/main.rs && echo '// x' >>b/src/lib.rs && echo '// x' >b/src/m/two.rs &&
+  git add -A && git commit -qm fixture && run --quick || fail "a fixture site change passes"
+only "-p b" "a fixture site widens nothing, and two files of one crate name it once"
 
 # Dependents through a feature only, moved files, crates cargo cannot place, unknown --with.
 git switch -q dev
