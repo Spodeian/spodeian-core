@@ -164,6 +164,91 @@ pub fn prefs_menu(ui: &mut Ui, prefs: &mut Preferences) -> bool {
     *prefs != before
 }
 
+/// Who is signed in, as the app last learned from the site's `me` route.
+///
+/// **Stability: Experimental** · **Contexts: browser | native**
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Account {
+    /// Nobody, or not known yet.
+    #[default]
+    SignedOut,
+    /// A member.
+    SignedIn {
+        /// Their name.
+        handle: String,
+    },
+}
+
+/// What the visitor chose in [`account_menu`]. The app makes the call (with
+/// `spodeian_site::client`) and updates its [`Account`].
+///
+/// **Stability: Experimental** · **Contexts: browser | native**
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AccountAction {
+    /// Open the sign-in page or dialog.
+    SignIn,
+    /// End this session.
+    SignOut,
+    /// Download everything held about the member.
+    Export,
+    /// Delete the account. Only returned after the member has typed their own name; post that
+    /// name (the [`Account`]'s handle) as `{"handle": …}` to `DELETE_ACCOUNT`. The server may
+    /// answer 401 "Sign in again to delete the account" when the session is older than ten
+    /// minutes, so the app must handle that.
+    Delete,
+}
+
+/// "Sign in" for nobody; for a member a menu with export, sign-out and delete. Deleting asks
+/// for the member's name first. Returns the choice made this frame, if any.
+pub fn account_menu(ui: &mut Ui, account: &Account) -> Option<AccountAction> {
+    let typed = egui::Id::unique("sk-delete-name");
+    let Account::SignedIn { handle } = account else {
+        // However the member got signed out, a name typed earlier must not carry over.
+        ui.data_mut(|d| d.remove_temp::<String>(typed));
+        return ui
+            .button("Sign in")
+            .clicked()
+            .then_some(AccountAction::SignIn);
+    };
+    let mut chosen = None;
+    // Stays open while typing: the default closes on any click inside.
+    let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    let (_, menu) = MenuButton::new(format!("Account: {handle}"))
+        .config(config)
+        .ui(ui, |ui| {
+            if ui.button("Export my data").clicked() {
+                chosen = Some(AccountAction::Export);
+            }
+            if ui.button("Sign out").clicked() {
+                chosen = Some(AccountAction::SignOut);
+            }
+            ui.separator();
+            let mut name = ui.data(|d| d.get_temp::<String>(typed)).unwrap_or_default();
+            let label = ui.label("Type your name to delete the account");
+            let field = ui.text_edit_singleline(&mut name);
+            field.labelled_by(label.id);
+            let matches = name.trim().eq_ignore_ascii_case(handle);
+            if ui
+                .add_enabled(matches, egui::Button::new("Delete account"))
+                .clicked()
+            {
+                chosen = Some(AccountAction::Delete);
+            }
+            ui.data_mut(|d| d.insert_temp(typed, name));
+            if chosen.is_some() {
+                ui.data_mut(|d| d.remove_temp::<String>(typed));
+                ui.close();
+            }
+        });
+    if menu.is_none() {
+        // Closed with Escape or a click outside: the next opening starts empty, so a stray
+        // click cannot find Delete already enabled.
+        ui.data_mut(|d| d.remove_temp::<String>(typed));
+    }
+    chosen
+}
+
 fn href(site: &SiteManifest, path: &str) -> String {
     if cfg!(target_arch = "wasm32") || !path.starts_with('/') {
         path.to_owned()
@@ -334,6 +419,28 @@ mod tests {
         let style = ctx.global_style();
         assert_eq!(style.animation_time, 0.5);
         assert!((style.spacing.item_spacing.y - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_typed_name_does_not_outlive_the_menu() {
+        let typed = egui::Id::unique("sk-delete-name");
+        let ctx = Context::default();
+        let signed_in = Account::SignedIn {
+            handle: "demo".into(),
+        };
+        let mut frame = |account: &Account| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(account_menu(ui, account), None);
+            });
+            output.textures_delta.clear();
+        };
+        ctx.data_mut(|d| d.insert_temp(typed, "demo".to_string()));
+        // The menu is closed, so the leftover is dropped.
+        frame(&signed_in);
+        assert_eq!(ctx.data(|d| d.get_temp::<String>(typed)), None);
+        ctx.data_mut(|d| d.insert_temp(typed, "demo".to_string()));
+        frame(&Account::SignedOut);
+        assert_eq!(ctx.data(|d| d.get_temp::<String>(typed)), None);
     }
 
     #[test]

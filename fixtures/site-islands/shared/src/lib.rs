@@ -1,6 +1,8 @@
+use serde::{Deserialize, Serialize};
+use spodeian_site::client::Endpoint;
 use spodeian_site::manifest::{
-    ApiRoute, Auth, Brand, Limit, Link, LinkGroup, Method, Nav, Notice, NoticeKind, PageDef,
-    SiteManifest, Trust, page,
+    ApiRoute, Auth, Brand, EguiSurface, Limit, Link, LinkGroup, Method, Mount, Nav, Notice,
+    NoticeKind, PageDef, SiteManifest, Trust, page,
 };
 
 const API: &[ApiRoute] = &[ApiRoute {
@@ -12,6 +14,15 @@ const API: &[ApiRoute] = &[ApiRoute {
     effects: &[],
     limit: Limit::per_minute(10),
 }];
+
+/// What the Worker answers to `places`.
+#[derive(Deserialize)]
+pub struct Places {
+    pub left: u32,
+}
+
+/// The places route, typed.
+pub const PLACES: Endpoint<(), Places> = Endpoint::new(&API[0]);
 
 const PAGES: &[PageDef] = &[
     page(
@@ -51,6 +62,23 @@ pub static SITE: SiteManifest = SiteManifest {
         text: "Classes are for adults.",
     }],
     api: API,
+    egui: &[EguiSurface {
+        name: "viewer",
+        mount: Mount::Embedded,
+        fallback: "The pot viewer needs JavaScript and WebAssembly.",
+    }],
     ..SiteManifest::DEFAULTS
 };
 const _: () = SITE.validate();
+
+/// What the page tells the viewer.
+#[derive(Serialize, Deserialize)]
+pub enum ToViewer {
+    Rename(String),
+}
+
+/// What the viewer tells the page.
+#[derive(Serialize, Deserialize)]
+pub enum FromViewer {
+    Renamed(String),
+}

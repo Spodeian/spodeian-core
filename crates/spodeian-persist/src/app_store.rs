@@ -94,7 +94,9 @@ impl OpenOptions {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.legacy_keys = keys.into_iter().map(Into::into).collect();
+        // A database set by `with_legacy_database` stays, whichever call came first.
+        self.legacy_keys.retain(|k| k.starts_with(LEGACY_DB_PREFIX));
+        self.legacy_keys.extend(keys.into_iter().map(Into::into));
         self
     }
 
@@ -539,5 +541,22 @@ fn remove_legacy_files<T: StoreState>(dir: &Path, legacy_keys: &[&str]) {
                 let _ = std::fs::remove_file(path);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod legacy_option_tests {
+    use super::*;
+
+    #[test]
+    fn setting_keys_keeps_the_legacy_database() {
+        let options = OpenOptions::new("app")
+            .with_legacy_keys(["old"])
+            .with_legacy_database("db", "key")
+            .with_legacy_keys(["new"]);
+        assert_eq!(
+            options.legacy_keys,
+            [format!("{LEGACY_DB_PREFIX}db/key"), "new".to_owned()]
+        );
     }
 }

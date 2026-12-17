@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 shared = { path = "../../shared" }
+spodeian-site = { path = "../../../../crates/spodeian-site", features = ["web"] }
 spodeian-ui = { path = "../../../../crates/spodeian-ui", features = ["surface"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

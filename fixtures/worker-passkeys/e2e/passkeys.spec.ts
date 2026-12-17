@@ -204,3 +204,53 @@ test("an emailed link makes an account and works once", async ({ page }) => {
   });
   expect(result.me).toMatch(/^m\d+$/);
 });
+
+test("a member exports their data, then deletes the account and frees the name", async ({ page }) => {
+  await page.goto("/");
+  const result = await page.evaluate(async (name) => {
+    const post = async (url: string, body: unknown) =>
+      (await fetch(url, { method: "POST", body: JSON.stringify(body) })).status;
+    const email = `${name}@passkeys.test`;
+    const human = { "cf-turnstile-response": "ok" };
+    await post("/api/v1/email/start", { email, handle: name, ...human });
+    const token = (await (await fetch("/last-mail")).text()).split("#")[1].split(/\s/)[0];
+    await post("/api/v1/email/finish", { token });
+
+    const exported = await fetch("/api/v1/me/export");
+    const data = await exported.json();
+    const wrongName = await post("/api/v1/me/delete", { handle: "someone-else" });
+    const stillIn = (await fetch("/api/v1/me")).status;
+    const deleted = await post("/api/v1/me/delete", { handle: name });
+    const after = (await fetch("/api/v1/me")).status;
+    const exportAfter = (await fetch("/api/v1/me/export")).status;
+    // The name is free again, so the account row is really gone.
+    const free = await post("/api/v1/passkey/register/start", { handle: name, ...human });
+    return {
+      status: exported.status,
+      disposition: exported.headers.get("content-disposition"),
+      handle: data.account.handle,
+      email: data.account.email,
+      sessions: data.account.sessions.length,
+      wrongName,
+      stillIn,
+      deleted,
+      after,
+      exportAfter,
+      free,
+    };
+  }, `d${Date.now()}`);
+
+  expect(result).toMatchObject({
+    status: 200,
+    disposition: expect.stringContaining("attachment"),
+    email: expect.stringMatching(/@passkeys\.test$/),
+    sessions: 1,
+    wrongName: 400,
+    stillIn: 200,
+    deleted: 200,
+    after: 401,
+    exportAfter: 401,
+    free: 200,
+  });
+  expect(result.handle).toMatch(/^d\d+$/);
+});

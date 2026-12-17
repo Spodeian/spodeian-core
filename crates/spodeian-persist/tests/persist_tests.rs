@@ -212,3 +212,198 @@ fn native_cas_saves_replace_instead_of_accumulating() {
     assert_eq!(files(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn undo_stack_is_bounded_and_a_new_edit_drops_redo() {
+    let mut stack = spodeian_persist::UndoStack::new(2);
+    assert!(!stack.can_undo() && !stack.can_redo());
+    assert_eq!((stack.undo(0), stack.redo(0)), (None, None));
+    for state in [1, 2, 3] {
+        stack.push(state);
+    }
+    assert_eq!(stack.undo_len(), 2);
+    assert_eq!(stack.undo(4), Some(3));
+    assert_eq!((stack.can_redo(), stack.redo_len()), (true, 1));
+    assert_eq!(stack.redo(3), Some(4));
+    stack.undo(4);
+    stack.push(9);
+    assert_eq!(stack.redo_len(), 0);
+    stack.clear();
+    assert!(!stack.can_undo());
+
+    // A history of 0 still keeps one step, and the default is usable.
+    let mut one = spodeian_persist::UndoStack::new(0);
+    one.push(1);
+    one.push(2);
+    assert_eq!(one.undo_len(), 1);
+    assert_eq!(spodeian_persist::UndoStack::<u8>::default().undo_len(), 0);
+}
+
+#[test]
+fn backends_name_themselves_and_native_diagnostics_report_disk() {
+    use StorageBackend::*;
+    let all = [
+        LocalStorage,
+        IndexedDb,
+        CacheApi,
+        NativeCas,
+        DiskFile,
+        MemoryOnly,
+    ];
+    let labels: std::collections::HashSet<_> = all.iter().map(|b| b.label_with_icon()).collect();
+    assert_eq!(labels.len(), all.len());
+    for backend in all {
+        assert!(backend.label_with_icon().starts_with(backend.icon()));
+        assert!(backend.label_with_icon().ends_with(backend.label()));
+    }
+
+    let diagnostics = spodeian_persist::query_storage_diagnostics();
+    assert_eq!(diagnostics.backend, DiskFile);
+    assert_eq!(diagnostics.is_persisted, Some(true));
+    assert_eq!(
+        diagnostics.memory_capacity_limit,
+        spodeian_persist::MEMORY_WORKING_SET_LIMIT
+    );
+    // Browser hooks: nothing to do natively, and no panic.
+    spodeian_persist::request_persistent_storage();
+    spodeian_persist::trigger_pwa_install();
+    spodeian_persist::set_screen_wake_lock(true);
+}
+
+#[test]
+fn unreadable_content_is_reported_and_never_returned() {
+    let error = StateMigrator::deserialize_with_fallback::<SampleState, _>("nonsense", |_| {
+        Err("no legacy reader".to_string())
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("no legacy reader"));
+    assert!(matches!(
+        StateMigrator::deserialize_with_fallback::<SampleState, _>(" ", |_| Err(String::new())),
+        Err(StorageError::EmptyContent)
+    ));
+
+    let mut kv: HashMap<String, String> = HashMap::new();
+    kv.set_string("bad", "{not json".into());
+    assert_eq!(
+        load_state_multi_tier_keys::<SampleState>(Some(&kv), &["bad"], None),
+        None
+    );
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    assert_eq!(load_state_atomic_file::<SampleState>(&path), None);
+    std::fs::write(&path, "{broken").unwrap();
+    std::fs::write(dir.path().join("state.json.bak"), "{also broken").unwrap();
+    assert_eq!(load_state_atomic_file::<SampleState>(&path), None);
+}
+
+#[test]
+fn durable_saves_go_to_the_app_data_folder_or_the_given_file() {
+    use spodeian_persist::{resolve_app_data_dir, save_state_durable_multi_tier};
+    let slug = format!("persist test {}", std::process::id());
+    let app_dir = resolve_app_data_dir(&slug);
+    // The slug is made safe for a folder name.
+    assert!(app_dir.ends_with(format!("persist_test_{}", std::process::id())));
+    assert!(resolve_app_data_dir("").ends_with("app"));
+
+    assert_eq!(
+        save_state_durable_multi_tier("k", "{}", &slug, None).unwrap(),
+        StorageBackend::NativeCas
+    );
+    assert!(app_dir.is_dir());
+    std::fs::remove_dir_all(&app_dir).unwrap();
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    assert_eq!(
+        save_state_durable_multi_tier("k", "{}", &slug, Some(&path)).unwrap(),
+        StorageBackend::DiskFile
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
+}
+
+#[test]
+fn a_store_that_cannot_be_written_reports_memory_only() {
+    // A file where the content store's folder should be.
+    let name = format!("spodeian_persist_blocked_{}", std::process::id());
+    let blocker = std::env::temp_dir().join(&name);
+    std::fs::write(&blocker, "in the way").unwrap();
+    let backend = save_state_multi_tier("k", "{}", &name, None).unwrap();
+    std::fs::remove_file(&blocker).unwrap();
+    assert_eq!(backend, StorageBackend::MemoryOnly);
+}
+
+#[test]
+fn profile_bundles_refuse_damaged_input() {
+    use spodeian_persist::{StorageQuotaInfo, export_profile_blob, import_profile_blob};
+    let quota = StorageQuotaInfo {
+        usage_bytes: 5,
+        quota_bytes: 0,
+        persisted: None,
+    };
+    assert_eq!((quota.available_bytes(), quota.usage_ratio()), (0, 0.0));
+
+    let blob = export_profile_blob(
+        &SampleState {
+            name: "p".into(),
+            count: 1,
+        },
+        &[],
+        7,
+    )
+    .unwrap();
+    let import = |bytes: &[u8]| import_profile_blob::<SampleState>(bytes);
+    assert!(import(&blob).is_ok());
+    assert!(matches!(import(b""), Err(StorageError::EmptyContent)));
+    assert!(import(b"SPOD").unwrap_err().to_string().contains("magic"));
+    assert!(import(b"SPODPROF{").is_err());
+
+    let text = String::from_utf8(blob).unwrap();
+    let newer = text.replacen("\"schema_version\":1", "\"schema_version\":99", 1);
+    assert!(
+        import(newer.as_bytes())
+            .unwrap_err()
+            .to_string()
+            .contains("schema version 99")
+    );
+    let tampered = text.replace("\\\"count\\\":1", "\\\"count\\\":2");
+    assert_ne!(tampered, text);
+    assert!(
+        import(tampered.as_bytes())
+            .unwrap_err()
+            .to_string()
+            .contains("integrity")
+    );
+    // Intact, but not the shape asked for.
+    assert!(import_profile_blob::<Vec<u8>>(text.as_bytes()).is_err());
+}
+
+#[test]
+fn a_commit_history_with_no_intact_ancestor_is_an_error() {
+    use spodeian_persist::{CommitBody, DagCommitStore, DagError, HealOutcome};
+    let apply = |state: &u32, delta: &u32| state + delta;
+    let mut dag: DagCommitStore<u32, u32> = DagCommitStore::default();
+    assert_eq!(dag.keyframe_interval, 16);
+    assert_eq!(dag.branch_head("main"), None);
+    assert!(matches!(
+        dag.checkout_or_heal("missing", apply),
+        Err(DagError::NoIntactAncestor(_))
+    ));
+
+    for (id, total, delta) in [("a", 1, 1), ("b", 3, 2), ("c", 6, 3)] {
+        dag.append_commit("main", id, total, delta).unwrap();
+    }
+    assert_eq!(dag.branch_head("main"), Some("c"));
+    // Two damaged commits in a row: recovery walks past both.
+    dag.get_node_mut("b").unwrap().crc32 ^= 1;
+    dag.get_node_mut("c").unwrap().crc32 ^= 1;
+    assert!(matches!(
+        dag.checkout_or_heal("c", apply).unwrap(),
+        HealOutcome::HealedFromAncestor { state: 1, ref recovered_id, .. } if recovered_id == "a"
+    ));
+    dag.get_node_mut("a").unwrap().body = CommitBody::Keyframe(100);
+    assert!(matches!(
+        dag.checkout_or_heal("c", apply),
+        Err(DagError::NoIntactAncestor(_))
+    ));
+}

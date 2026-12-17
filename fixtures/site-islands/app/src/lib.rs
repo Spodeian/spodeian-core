@@ -2,7 +2,7 @@
 
 use leptos::prelude::*;
 use shared::SITE;
-use spodeian_leptos_ui::site::{PageMeta, SiteShell};
+use spodeian_leptos_ui::site::{EguiSurface, PageMeta, SiteShell};
 
 /// Counts clicks, with no server involved.
 #[island]
@@ -23,10 +23,10 @@ pub fn Places() -> impl IntoView {
     let ask = move |_| {
         #[cfg(feature = "hydrate")]
         leptos::task::spawn_local(async move {
-            let reply = gloo_net::http::Request::post("/api/v1/places").send().await;
-            answer.set(match reply {
-                Ok(reply) if reply.ok() => reply.text().await.unwrap_or_default(),
-                _ => "Sorry, that didn't work. Please try again.".to_string(),
+            let client = spodeian_site::client::ApiClient::same_origin();
+            answer.set(match client.call(&shared::PLACES, &()).await {
+                Ok(places) => format!("Places left: {}", places.left),
+                Err(_) => "Sorry, that didn't work. Please try again.".to_string(),
             });
         });
     };
@@ -49,6 +49,8 @@ pub fn App(path: String) -> impl IntoView {
                 <p>{page.description}</p>
                 <Counter />
                 <Places />
+                {(page.id == "classes")
+                    .then(|| view! { <EguiSurface site=&SITE name="viewer" /> })}
             </SiteShell>
         }
     })

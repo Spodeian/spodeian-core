@@ -12,6 +12,13 @@ mod abuse;
 #[cfg(feature = "accounts")]
 mod accounts;
 mod enquiry;
+#[cfg(feature = "accounts")]
+mod moderation;
+#[cfg(feature = "accounts")]
+mod profiles;
+mod publish;
+#[cfg(feature = "accounts")]
+mod uploads;
 
 use std::{future::Future, pin::Pin};
 
@@ -187,6 +194,7 @@ pub struct Router {
     limiter: Option<Box<dyn RateLimit>>,
     replays: Option<Box<dyn Replays>>,
     sessions: Option<Box<dyn Sessions>>,
+    served: Vec<(&'static str, Box<dyn PublishStore>)>,
 }
 
 impl Router {
@@ -201,7 +209,73 @@ impl Router {
             limiter: None,
             replays: None,
             sessions: None,
+            served: Vec::new(),
         }
+    }
+
+    /// Serves published files (`GET` and `HEAD`) under `prefix`, such as `"/u/"`, from `store`:
+    /// the generic route of plan §15.9, with no logic and no database. It is not in
+    /// `SITE.api`; point the Worker's `run_worker_first` at the prefix. Paths outside the
+    /// plain character set answer 404. Published files are served in every [`ApiMode`].
+    // shortcut: a short `max-age` instead of a purge when a file changes; upgrade to the
+    // Cache API purge when a site's traffic makes the origin reads matter.
+    #[must_use]
+    ///
+    /// # Panics
+    /// If a route of `SITE.api` lies under `prefix`: this route would answer before it.
+    pub fn serve(mut self, prefix: &'static str, store: impl PublishStore + 'static) -> Self {
+        assert!(
+            self.routes.iter().all(|r| !r.path.starts_with(prefix)),
+            "an API route lies under the served prefix {prefix}"
+        );
+        self.served.push((prefix, Box::new(store)));
+        self
+    }
+
+    async fn serve_published(&self, request: &Request) -> Option<Result<Response, Problem>> {
+        let path = request.uri().path();
+        let (_, store) = self
+            .served
+            .iter()
+            .find(|(prefix, _)| path.starts_with(prefix))?;
+        let head = request.method() == http::Method::HEAD;
+        if !head && request.method() != http::Method::GET {
+            return Some(Err(Problem::new(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method not allowed here.",
+            )));
+        }
+        let missing = || Problem::new(StatusCode::NOT_FOUND, "Nothing is published here.");
+        if !publish::safe_path(path) {
+            return Some(Err(missing()));
+        }
+        let found = match store.get(path).await {
+            Ok(Some(found)) => found,
+            Ok(None) => return Some(Err(missing())),
+            Err(error) => {
+                // The store's own message may name internals; visitors get a fixed one.
+                let _ = error;
+                return Some(Err(Problem::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Published files are unavailable. Try again shortly.",
+                )));
+            }
+        };
+        let mut response = Response::new(if head { Vec::new() } else { found.body });
+        let headers = response.headers_mut();
+        // A stored content type is ours, but a header value can still be refused.
+        if let Ok(value) = HeaderValue::from_str(&found.content_type) {
+            headers.insert(header::CONTENT_TYPE, value);
+        }
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=60"),
+        );
+        headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        Some(Ok(response))
     }
 
     /// Sets the handler of the route with this [`ApiRoute::id`]. An id that is not in
@@ -269,13 +343,17 @@ impl Router {
         if path == HEALTH_PATH && request.method() == http::Method::GET {
             return Ok(self.health());
         }
+        // Published files are not the API: they are served in every mode.
+        if let Some(answer) = self.serve_published(&request).await {
+            return answer;
+        }
         if self.mode == ApiMode::Off {
             return Err(Problem::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The API is not available in this deployment.",
             ));
         }
-
+        let path = request.uri().path();
         let mut on_path = self.routes.iter().filter(|r| r.path == path).peekable();
         if on_path.peek().is_none() {
             return Err(Problem::new(StatusCode::NOT_FOUND, "No such route."));
@@ -499,9 +577,14 @@ fn same_origin(request: &Request) -> bool {
         .headers()
         .get(header::ORIGIN)
         .and_then(|o| o.to_str().ok())
-        .and_then(|o| o.split_once("://"))
-        .map(|(_, authority)| authority);
-    matches!((host, origin), (Some(host), Some(origin)) if host.eq_ignore_ascii_case(origin))
+        .and_then(|o| o.split_once("://"));
+    // A plain-HTTP page must not write to the HTTPS site of the same name.
+    let https = request.uri().scheme_str() == Some("https");
+    matches!(
+        (host, origin),
+        (Some(host), Some((scheme, origin)))
+            if host.eq_ignore_ascii_case(origin) && (!https || scheme.eq_ignore_ascii_case("https"))
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -578,9 +661,9 @@ pub use abuse::{CloudflareRateLimit, CloudflareTurnstile, KvReplays};
 pub use accounts::D1Accounts;
 #[cfg(feature = "accounts")]
 pub use accounts::{
-    ACCOUNTS_SCHEMA, AccountStore, END_SESSION, LINK_FINISH, LINK_START, ME, MemoryAccounts,
-    Passkeys, REGISTER_FINISH, REGISTER_START, SESSIONS, SIGN_IN_FINISH, SIGN_IN_START, SIGN_OUT,
-    Session, User,
+    ACCOUNTS_SCHEMA, Account, AccountStore, DELETE_ACCOUNT, END_SESSION, EXPORT, LINK_FINISH,
+    LINK_START, ME, MemoryAccounts, Passkeys, REGISTER_FINISH, REGISTER_START, SESSIONS,
+    SIGN_IN_FINISH, SIGN_IN_START, SIGN_OUT, Session, User, UserData,
 };
 pub use enquiry::{
     ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, OUTBOX_ROUTE, Outbox,
@@ -588,6 +671,26 @@ pub use enquiry::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use enquiry::{CloudflareMailer, KvOutbox};
+#[cfg(all(feature = "accounts", target_arch = "wasm32"))]
+pub use moderation::D1Moderation;
+#[cfg(feature = "accounts")]
+pub use moderation::{
+    BLOCK, MUTE, MemoryModeration, Moderation, ModerationStore, Outcome, QUEUE, RELATIONS, REPORT,
+    RESOLVE, Relation, Report, UNBLOCK, UNMUTE,
+};
+#[cfg(all(feature = "accounts", target_arch = "wasm32"))]
+pub use profiles::D1Profiles;
+#[cfg(feature = "accounts")]
+pub use profiles::{
+    MemoryProfiles, PROFILE_EDIT, PROFILES_REPUBLISH, Profile, ProfileStore, Profiles,
+};
+#[cfg(target_arch = "wasm32")]
+pub use publish::R2Published;
+pub use publish::{MemoryPublished, PageFields, PublishStore, Published, fill, safe_path};
+#[cfg(feature = "accounts")]
+pub use uploads::{
+    Image, Kind, Limits, UPLOAD, Uploads, check as check_image, sniff as sniff_image,
+};
 
 #[cfg(test)]
 mod tests {
@@ -714,6 +817,8 @@ mod tests {
         for origin in [
             "https://evil.test",
             "https://example.test.evil.test",
+            // The same host over plain HTTP.
+            "http://example.test",
             "null",
         ] {
             assert_eq!(

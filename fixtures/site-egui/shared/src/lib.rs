@@ -61,3 +61,15 @@ pub static SITE: SiteManifest = SiteManifest {
     ..SiteManifest::DEFAULTS
 };
 const _: () = SITE.validate();
+
+/// What the page tells the viewer.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum ToViewer {
+    Rename(String),
+}
+
+/// What the viewer tells the page.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum FromViewer {
+    Renamed(String),
+}

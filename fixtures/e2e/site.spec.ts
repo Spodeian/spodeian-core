@@ -82,7 +82,7 @@ test("the API answers its own pages and nobody else", async ({ page, request }) 
   expect((await request.post("/api/v1/places")).status()).toBe(403);
   await page.goto("/", { waitUntil: "networkidle" });
   await page.locator("[data-test=places]").click();
-  await expect(page.locator("[data-test=answer]")).toContainText('"left":4');
+  await expect(page.locator("[data-test=answer]")).toHaveText("Places left: 4");
 });
 
 test("the egui app is usable through the accessibility tree", async ({ page }) => {
@@ -94,6 +94,27 @@ test("the egui app is usable through the accessibility tree", async ({ page }) =
   await add.focus({ timeout: 30_000 });
   await page.keyboard.press("Enter");
   await expect(page.getByText("Pots: 1")).toBeAttached();
+  expect(seen).toEqual([]);
+});
+
+test("the account menu works from the keyboard and asks for the name before deleting", async ({ page }) => {
+  test.skip(!has("egui"), "no egui app");
+  const seen = errors(page);
+  await page.goto("/app/");
+  const menu = page.getByRole("button", { name: "Account: demo" });
+  await menu.focus({ timeout: 30_000 });
+  await page.keyboard.press("Enter");
+  const del = page.getByRole("button", { name: "Delete account" });
+  await del.waitFor({ state: "attached" });
+  // Not offered until the member's own name is typed.
+  await expect(del).toBeDisabled();
+  await page.getByRole("textbox", { name: "Type your name to delete the account" }).focus();
+  await page.keyboard.type("demo");
+  await expect(del).toBeEnabled();
+  await del.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Account says: Delete")).toBeAttached();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeAttached();
   expect(seen).toEqual([]);
 });
 
@@ -109,11 +130,102 @@ test("an embedded egui surface loads late and follows the page's theme", async (
   const theme = page.getByText("Viewer theme:");
   const before = await theme.textContent();
   // Buttons cycle dark, light, then the high contrast pair: at most two clicks flip dark.
-  for (let i = 0; i < 2 && (await theme.textContent()) === before; i++) {
+  for (let i = 0; i < 2; i++) {
     await page.locator("[data-sk-pref=theme]").first().click();
-    await page.waitForTimeout(500);
+    try {
+      await expect(theme).not.toHaveText(before ?? "", { timeout: 3_000 });
+      break;
+    } catch {}
   }
   await expect(theme).not.toHaveText(before ?? "");
+  expect(seen).toEqual([]);
+});
+
+test("the keyboard can get through and out of an embedded surface", async ({ page }) => {
+  test.skip(!has("surface"), "no embedded surface");
+  const seen = errors(page);
+  await page.goto("/classes");
+  const turn = page.getByRole("button", { name: "Turn the pot" });
+  await turn.waitFor({ state: "attached", timeout: 30_000 });
+  // Loading must not pull focus into the surface: wait until it has loaded, then look.
+  await expect(page.locator(".sk-surface-fallback")).toBeHidden();
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BODY");
+  const before = page.getByRole("link", { name: "Skip the interactive area" });
+  const after = page.getByRole("link", { name: "Back to before the interactive area" });
+  // egui handles keys a frame at a time.
+  const press = async (key: string) => {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(250);
+  };
+
+  await turn.focus();
+  await press("Escape");
+  await expect(after).toBeFocused();
+
+  for (const [key, from, to] of [
+    ["Tab", before, after],
+    ["Shift+Tab", after, before],
+  ] as const) {
+    await from.focus();
+    let presses = 0;
+    let visited = false;
+    while (presses++ < 20 && !(await to.evaluate((el) => el === document.activeElement))) {
+      await press(key);
+      visited ||= await turn.evaluate((el) => el === document.activeElement);
+    }
+    await expect(to, key).toBeFocused();
+    expect(visited, `${key} passes through the surface`).toBe(true);
+  }
+
+  // With a menu open, Escape closes it and stays inside.
+  await page.getByRole("button", { name: "Glaze" }).focus();
+  await press("Enter");
+  await expect(page.getByText("Celadon")).toBeAttached();
+  await press("Escape");
+  await expect(page.getByText("Celadon")).not.toBeAttached();
+  await expect(after).not.toBeFocused();
+  expect(seen).toEqual([]);
+});
+
+test("a surface and a Leptos island share a page, and the surface calls the Worker", async ({ page }) => {
+  test.skip(!has("surface") || !has("wasm") || !has("worker"), "needs a surface, a Leptos client and a Worker");
+  const seen = errors(page);
+  await page.goto("/classes", { waitUntil: "networkidle" });
+  const ask = page.getByRole("button", { name: "Ask the Worker" });
+  await ask.focus({ timeout: 30_000 });
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Places left: 4")).toBeAttached();
+  // The page's own wasm still runs beside the surface's.
+  const counter = page.locator("[data-test=counter]");
+  await counter.click();
+  await expect(counter).toHaveText("Count: 1");
+  expect(seen).toEqual([]);
+});
+
+test("a page and an embedded surface exchange messages", async ({ page }) => {
+  test.skip(!has("surface"), "no embedded surface");
+  const seen = errors(page);
+  await page.goto("/classes");
+  await page.getByRole("button", { name: "Turn the pot" }).waitFor({ state: "attached", timeout: 30_000 });
+  // The test stands in for the page's side of the bridge.
+  const answer = await page.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        const host = document.querySelector('[data-spodeian-surface="viewer"]')!;
+        host.addEventListener("sk-message", (e) => {
+          // The garbage sent below reaches this listener too.
+          const message = (e as CustomEvent<string>).detail.startsWith("{")
+            ? JSON.parse((e as CustomEvent<string>).detail)
+            : {};
+          if (message.Renamed) resolve(message.Renamed);
+        });
+        host.dispatchEvent(new CustomEvent("sk-message", { detail: "not a message" }));
+        host.dispatchEvent(new CustomEvent("sk-message", { detail: '{"Rename":"Teapot"}' }));
+      }),
+  );
+  expect(answer).toBe("Teapot");
+  // The surface redraws for a message without any input.
+  await expect(page.getByText("Named: Teapot")).toBeAttached();
   expect(seen).toEqual([]);
 });
 

@@ -127,6 +127,14 @@ pub enum Command {
         /// `dev` is local; `preview` is the preview bindings.
         env: Env,
     },
+    /// Asks the Worker to rebuild every published profile file from its database (the
+    /// `profiles-republish` route), for after a page template changes.
+    Republish {
+        /// `preview` or `production`.
+        env: Env,
+        /// The Worker's address; defaults to the site's `base_url` (needed for preview).
+        url: Option<String>,
+    },
     /// Restores the version recorded by the last deploy.
     Rollback {
         /// Target environment; required.
@@ -293,6 +301,18 @@ where
                 },
             })
         }
+        "republish" => {
+            let (mut env, mut url) = (None, None);
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--env" => env = Some(parse_env(&next_flag_value("--env", &mut iter)?)?),
+                    "--url" => url = Some(next_flag_value("--url", &mut iter)?),
+                    other => return Err(Error(format!("unexpected argument for {sub}: {other}"))),
+                }
+            }
+            let env = env.ok_or_else(|| Error("republish needs --env".into()))?;
+            Ok(Command::Republish { env, url })
+        }
         "release" => match iter.next() {
             Some(extra) => Err(Error(format!("unexpected argument for {sub}: {extra}"))),
             None => Ok(Command::Release),
@@ -415,7 +435,8 @@ where
             &project,
             &[step("cargo", config.root, ["test", "--workspace"])],
         )?;
-        pipeline::build_with(&project, render_page)?;
+        // `check` above already ran fmt and clippy on this tree.
+        pipeline::build_inner(&project, render_page, false)?;
         if e2e {
             let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
             pipeline::run(&project, &[step(npx, &suite, ["playwright", "test"])])?;
@@ -480,6 +501,7 @@ where
         }
         Command::Serve { env } => deploy::serve(&config.project(env)),
         Command::Seed { env } => deploy::seed(&config.project(env)),
+        Command::Republish { env, url } => deploy::republish(&config.project(env), url.as_deref()),
         Command::Rollback { env } => deploy::rollback(&config.project(env)),
         Command::Release => deploy::release(config.root, || {
             ci(config, Env::Production, true, render_page).map(|_| ())
@@ -606,7 +628,27 @@ mod tests {
             Command::Seed { env: Env::Dev }
         );
         assert_eq!(parse_args(["release"]).unwrap(), Command::Release);
-        for bad in [&["deploy"][..], &["rollback"], &["doctor", "x"]] {
+        assert_eq!(
+            parse_args([
+                "republish",
+                "--env",
+                "production",
+                "--url",
+                "https://x.test"
+            ])
+            .unwrap(),
+            Command::Republish {
+                env: Env::Production,
+                url: Some("https://x.test".into())
+            }
+        );
+        for bad in [
+            &["deploy"][..],
+            &["rollback"],
+            &["doctor", "x"],
+            &["republish"],
+            &["republish", "--env", "dev", "extra"],
+        ] {
             assert!(parse_args(bad).is_err(), "{bad:?}");
         }
         assert_eq!(

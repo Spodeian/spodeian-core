@@ -1,17 +1,32 @@
-# Mirrors the jobs of .github/workflows/ci.yml. Sourced by tools/local-ci.sh, which provides
-# `step`, `skip` and `missing` (see there).
-export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 RUSTC_WRAPPER=""
+# This repo's checks. Sourced by tools/local-ci.sh, which explains `step`, `fresh`, `slow`,
+# `skip`, `gap` and `missing`. GitHub Actions repeats them on `main` and release tags
+# (.github/workflows/ci.yml), along with what one machine cannot run.
 
 step "fmt" cargo fmt --all -- --check
-step "clippy" cargo clippy --workspace --all-targets -- -D warnings
-step "tests" cargo nextest run --workspace --all-targets --profile ci
-step "wasm32 check" cargo check --workspace --target wasm32-unknown-unknown
+step "clippy" cargo clippy "${PKGS[@]}" --all-targets -- -D warnings
+# Not --all-targets: that also runs every benchmark as a test. clippy above still builds them.
+step "tests" run_tests --profile ci
+step "doc tests" cargo test --doc "${PKGS[@]}"
+step "wasm32 check" cargo check "${PKGS[@]}" --target wasm32-unknown-unknown
+# The scripts' own tests: a --quick run needs them only when something they read changed.
+script_paths=(tools shared .githooks .github dependents.toml)
+if [ $_quick = 0 ] || [ -z "$_base" ] ||
+  [ -n "$(git diff --name-only "$_base" -- "${script_paths[@]}"
+    git ls-files --others --exclude-standard -- "${script_paths[@]}")" ]; then
+  step "bump script" bash tools/test-bump-dependent.sh
+  step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
+  step "runner" bash tools/test-local-ci.sh
+else
+  skip "script tests" "no script changed"
+fi
+step "shared copies" bash tools/shared.sh check
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
 # `cargo check` leaves dev-dependencies out, so no feature is switched on by a test.
 features() {
   local status=0 c f
-  for c in site leptos-ui ui; do
+  for c in site leptos-ui tokens ui; do
+    in_scope "spodeian-$c" || continue
     for f in "" $(sed -n '/^\[features\]/,/^\[[^f]/s/^\([a-z0-9_-]*\) = .*/\1/p' "crates/spodeian-$c/Cargo.toml"); do
       [ "$f" = default ] && continue
       cargo check -p "spodeian-$c" --no-default-features ${f:+--features "$f"} || status=1
@@ -23,23 +38,33 @@ features() {
   done
   return $status
 }
-step "feature sets" features
+slow step "feature sets" features
+# What a --quick run keeps of it: each of those crates with every feature off.
+bare_features() {
+  local status=0 c
+  for c in site leptos-ui ui; do
+    in_scope "spodeian-$c" || continue
+    cargo check -p "spodeian-$c" --no-default-features || status=1
+  done
+  return $status
+}
+[ $_quick = 0 ] || step "bare features" bare_features
 
 if [ -n "${CHROMEDRIVER:-}" ]; then
-  step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  slow step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
     WASM_BINDGEN_TEST_TIMEOUT=120 cargo test --target wasm32-unknown-unknown --lib --tests \
     -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui \
     -p spodeian-site --features spodeian-site/web
 else
-  skip "wasm browser tests" "set CHROMEDRIVER to match your Chrome"
+  slow gap "wasm browser tests" "set CHROMEDRIVER to match your Chrome"
 fi
 
-if [ -n "${ANDROID_NDK_HOME:-}" ] && command -v cargo-ndk >/dev/null; then
-  step "android check" cargo ndk -t arm64-v8a check --workspace
-elif [ -z "${ANDROID_NDK_HOME:-}" ]; then
-  skip "android check" "set ANDROID_NDK_HOME"
+if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+  slow gap "android check" "set ANDROID_NDK_HOME"
+elif command -v cargo-ndk >/dev/null; then
+  slow step "android check" cargo ndk -t arm64-v8a check --workspace
 else
-  missing "android check" cargo-ndk
+  slow missing "android check" cargo-ndk
 fi
 
 ios_crates=()
@@ -48,29 +73,31 @@ for c in cache export leptos-ui parallel persist site telemetry tokens ui web-ut
 done
 if [ "$(uname)" = Darwin ]; then
   for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-    step "ios clippy $target" cargo clippy --target "$target" --all-targets "${ios_crates[@]}" -- -D warnings
+    slow step "ios clippy $target" cargo clippy --target "$target" --all-targets "${ios_crates[@]}" -- -D warnings
   done
 else
   skip "ios clippy" "needs macOS"
 fi
 
-if [ -d fixtures/node_modules ]; then
-  step "fixture sites" bash tools/fixtures.sh
+if command -v npx >/dev/null; then
+  slow step "fixture sites" bash tools/fixtures.sh
 else
-  skip "fixture sites" "run: npm ci --prefix fixtures"
+  slow missing "fixture sites" Node
 fi
 
-step "licences and advisories" cargo deny --all-features check licenses advisories bans
+fresh "licences and advisories" cargo deny --all-features check licenses advisories bans
 
 if command -v cargo-semver-checks >/dev/null; then
+  # The target folder is outside the checkout because the deep paths in it pass Windows' 260
+  # characters in a worktree; sharing it also keeps the build of main between worktrees.
   semver() {
     local status=0 c
     for c in cache export telemetry tokens ui web-utils; do
-      cargo semver-checks check-release -p "spodeian-$c" --baseline-rev origin/main || status=1
+      CARGO_TARGET_DIR="$HOME/.cache/local-ci/semver" cargo semver-checks check-release -p "spodeian-$c" --baseline-rev origin/main || status=1
     done
     return $status
   }
-  step "semver" semver
+  slow fresh "semver" semver
 else
-  missing "semver" cargo-semver-checks
+  slow missing "semver" cargo-semver-checks
 fi

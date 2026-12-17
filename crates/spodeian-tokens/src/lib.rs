@@ -5,7 +5,27 @@
 //! Provides unified themes, color palettes, responsive screen breakpoints, and KaTeX rendering options
 //! shared across Leptos (web) and egui (desktop/mobile) projects.
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
+
+use alloc::{format, string::String};
 use serde::{Deserialize, Serialize};
+
+// `core` has no float maths, so without `std` it comes from `libm`.
+fn pow(base: f64, exponent: f64) -> f64 {
+    #[cfg(feature = "std")]
+    return base.powf(exponent);
+    #[cfg(not(feature = "std"))]
+    return libm::pow(base, exponent);
+}
+
+fn sin(x: f64) -> f64 {
+    #[cfg(feature = "std")]
+    return x.sin();
+    #[cfg(not(feature = "std"))]
+    return libm::sin(x);
+}
 
 /// Theme mode for user interfaces.
 ///
@@ -107,8 +127,8 @@ impl ThemeMode {
     }
 }
 
-impl std::str::FromStr for ThemeMode {
-    type Err = std::convert::Infallible;
+impl core::str::FromStr for ThemeMode {
+    type Err = core::convert::Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(Self::from_str(s))
@@ -150,7 +170,7 @@ impl ColorRgba {
             if s <= 0.04045 {
                 s / 12.92
             } else {
-                ((s + 0.055) / 1.055).powf(2.4)
+                pow((s + 0.055) / 1.055, 2.4)
             }
         }
 
@@ -575,9 +595,9 @@ impl SpectrogramColormap {
             }
             Self::Viridis => {
                 // Piecewise linear approximation of Viridis
-                let r = (68.0 + 185.0 * t.powf(1.5)).min(253.0) as u8;
-                let g = (1.0 + 230.0 * t.sin()).min(231.0) as u8;
-                let b = (84.0 + 100.0 * (1.0 - t).powi(2) + 37.0 * t).min(255.0) as u8;
+                let r = (68.0 + 185.0 * pow(t, 1.5)).min(253.0) as u8;
+                let g = (1.0 + 230.0 * sin(t)).min(231.0) as u8;
+                let b = (84.0 + 100.0 * (1.0 - t) * (1.0 - t) + 37.0 * t).min(255.0) as u8;
                 ColorRgba::rgb(r, g, b)
             }
             Self::Cividis => {
@@ -667,6 +687,7 @@ pub struct CliAccessibility {
 impl CliAccessibility {
     /// Detects accessibility settings from CLI flags and system environment variables (`NO_COLOR`).
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[cfg(feature = "std")]
     pub fn new(plain: bool, json: bool, no_color_flag: bool) -> Self {
         let env_no_color = std::env::var_os("NO_COLOR").is_some();
         Self {

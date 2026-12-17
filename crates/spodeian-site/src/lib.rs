@@ -8,6 +8,8 @@
 
 #[cfg(feature = "build")]
 pub mod build;
+#[cfg(feature = "client")]
+pub mod client;
 pub mod guard;
 pub mod icons;
 pub mod manifest;
@@ -16,5 +18,9 @@ pub mod rt;
 #[cfg(feature = "server")]
 pub mod server;
 mod validate;
+
+/// Browser code that removes an account's local data (`forgetAccount`, an ES module), for pages
+/// that inline it, such as the sign-in components.
+pub const FORGET_ACCOUNT_JS: &str = include_str!("forget.js");
 #[cfg(feature = "web")]
 pub mod web;
