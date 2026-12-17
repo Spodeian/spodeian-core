@@ -351,7 +351,9 @@ pub fn SignIn(
 /// so the page stays static; it follows `sk-account-changed`, including from other tabs.
 /// Before an account's local data is removed the document gets `sk-account-ending`: stop
 /// saving then, and start again on the next `sk-account-changed` if the same member is still
-/// signed in (a sign-out can fail). Use it once per page and only on server-rendered or
+/// signed in (a sign-out can fail). Write the account's data only through `saveForAccount`
+/// (`spodeian_site::web::accounts::save_for_account`): a tab that missed the event, or was
+/// asleep, then cannot write it back after the sign-out. Use it once per page and only on server-rendered or
 /// pre-rendered pages (see [`SignIn`]); the status line announces the result, and focus moves
 /// to the sign-in link after a sign-out or delete.
 #[component]

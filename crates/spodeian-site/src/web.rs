@@ -194,9 +194,23 @@ pub mod accounts {
 
     #[wasm_bindgen(module = "/src/forget.js")]
     extern "C" {
-        /// Call after signing out, so a shared computer keeps nothing of the account's.
+        /// Call after signing out, so a shared computer keeps nothing of the account's. It
+        /// marks the account signed out first, so other tabs' [`save_for_account`] stop.
         #[wasm_bindgen(catch, js_name = forgetAccount)]
         pub async fn forget_account(site: &str, user: &str) -> Result<(), wasm_bindgen::JsValue>;
+
+        /// Calls `write` (a function, which may return a promise) and answers `true`, unless
+        /// the member signed out of `site` in this browser at or after `since`: then it
+        /// answers `false` and calls nothing. `since` is `Date.now()` taken just before the
+        /// tab asked who is signed in. Every write under `{site}.u.{user}` goes through this,
+        /// so a tab left open cannot write the account's data back after a sign-out elsewhere.
+        #[wasm_bindgen(catch, js_name = saveForAccount)]
+        pub async fn save_for_account(
+            site: &str,
+            user: &str,
+            since: f64,
+            write: &js_sys::Function,
+        ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
     }
 }
 
