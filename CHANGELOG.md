@@ -30,6 +30,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   opening a PR when the dependencies do not resolve. The v4.4.0 bump broke three dependents this way.
 
 ### Changed
+- `spodeian-export`: the Vorbis comment decoder reads its length words with checked reads instead of `unwrap`, so a cut-short block is an error as before.
 - `xtask ci` no longer runs `cargo fmt` and `clippy` a second time inside its build step.
 
 ## [4.4.0] - 2026-12-12
