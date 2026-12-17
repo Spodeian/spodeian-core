@@ -174,3 +174,26 @@ fn options_keep_the_legacy_database_and_take_a_debounce() {
     assert_eq!(options.debounce, debounce);
     assert_eq!(options.legacy_keys, ["idb:old-db/state", "b"]);
 }
+
+#[test]
+fn with_dir_saves_there_and_recovers_a_corrupt_file_from_the_backup() {
+    let dir = tempdir().unwrap();
+    let options = || {
+        OpenOptions::new("chosen")
+            .with_dir(dir.path())
+            .with_legacy_keys(["old"])
+    };
+    let doc = |revision| SampleDocV2 {
+        title: "kept".into(),
+        revision,
+    };
+    let (mut store, loaded) = block_on(AppStore::<SampleDocV2>::open_with(options())).unwrap();
+    assert_eq!(loaded, None);
+    assert_eq!(store.primary_path(), dir.path().join("chosen.state.json"));
+    assert!(block_on(store.save(&doc(1))).is_saved());
+    assert!(block_on(store.save(&doc(2))).is_saved());
+
+    std::fs::write(store.primary_path(), "{corrupt").unwrap();
+    let (_, restored) = block_on(AppStore::<SampleDocV2>::open_with(options())).unwrap();
+    assert_eq!(restored, Some(doc(1)));
+}
