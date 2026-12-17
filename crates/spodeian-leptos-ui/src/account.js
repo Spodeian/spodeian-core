@@ -137,22 +137,36 @@
         }
       }));
     }
-    // A link opens `{page}#{token}`: finishing is the visitor's own press, so a mail scanner
-    // that opens the link uses nothing up.
+    // A link opens `{page}#{token}.{address}`: finishing is the visitor's own press, so a mail
+    // scanner that opens the link uses nothing up. The page shows the address first, so a link
+    // someone sent for their own account is seen for what it is; the server refuses the token
+    // with any other address, so an edited link cannot show the visitor's.
     const finish = form.querySelector("[data-sk-finish]");
     if (finish) {
       // Only a token-shaped fragment counts: the skip link's `#main-content` must not.
-      const token = () => (/^#[A-Za-z0-9_-]{32,}$/.test(location.hash) ? location.hash.slice(1) : "");
-      const show = () => (finish.hidden = !token());
+      const link = () => {
+        const m = /^#([A-Za-z0-9_-]{32,})\.([^#\s]+)$/.exec(location.hash);
+        try {
+          return m ? { token: m[1], email: decodeURIComponent(m[2]) } : null;
+        } catch {
+          return null;
+        }
+      };
+      const show = () => {
+        const l = link();
+        finish.hidden = !l;
+        finish.querySelector("[data-sk-for]").textContent = l ? l.email : "";
+      };
       show();
       window.addEventListener("hashchange", show);
       const button = finish.querySelector("button");
       button.addEventListener("click", () => busy(button, async () => {
-        const used = token();
+        const used = link();
         history.replaceState(null, "", location.pathname + location.search);
         show();
+        if (!used) return;
         try {
-          const done = await call(paths(form)["email-link-finish"], "POST", { token: used });
+          const done = await call(paths(form)["email-link-finish"], "POST", used);
           if (done.status === 200 || done.status === 201) {
             announce(form, "changed");
             say(form, `You are signed in as ${done.body.handle}.`);

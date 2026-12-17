@@ -272,10 +272,10 @@ fn account_script() -> String {
 /// It needs the site's account routes in `SITE.api` (see `spodeian_site::server::Passkeys`)
 /// and a script, which the component adds. `children` go inside the form, before the buttons:
 /// put the Turnstile widget there (its `cf-turnstile-response` field is sent with the
-/// requests that need it). When a visitor opens an emailed link, the page shows a "Finish
-/// signing in" button (only for a token-shaped fragment). After signing in the document gets
-/// an `sk-account-changed` event. Without an `email-link-start` route the emailed-link part is
-/// left out.
+/// requests that need it). When a visitor opens an emailed link, the page shows which address
+/// it is for and a "Finish signing in" button (only for a token-shaped fragment). After
+/// signing in the document gets an `sk-account-changed` event. Without an `email-link-start`
+/// route the emailed-link part is left out.
 ///
 /// For pages that are server-rendered or pre-rendered: the script wires up what is on the page
 /// when it loads, so components added later by client-side navigation are not wired. Its ids
@@ -337,7 +337,8 @@ pub fn SignIn(
                     }
                 })}
             <div data-sk-finish hidden>
-                <p>"You opened a sign-in link."</p>
+                <p>"This sign-in link is for " <strong data-sk-for></strong> "."</p>
+                <p>"If that is not your address, do not finish: someone may be trying to sign you in to their account."</p>
                 <button type="button">"Finish signing in"</button>
             </div>
             <p role="status"></p>

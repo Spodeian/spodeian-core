@@ -7,9 +7,11 @@
 //! `vendor/webauthn-rs-core/PATCH.md`) and calls [`Passkeys::mount`].
 //!
 //! Emailed links are the fallback ([`Passkeys::email_links`], with two more public `POST`
-//! routes, [`LINK_START`] and [`LINK_FINISH`]). A link is `{origin}{page}#{token}`: the part
-//! after `#` never reaches a server, so a mail scanner opening it uses nothing up, and the
-//! page signs in only when the visitor presses its button, by posting the token.
+//! routes, [`LINK_START`] and [`LINK_FINISH`]). A link is `{origin}{page}#{token}.{address}`
+//! (the address percent-encoded): the part after `#` never reaches a server, so a mail scanner
+//! opening it uses nothing up, and the page signs in only when the visitor presses its button,
+//! by posting the token and the address it showed. The address must be the one the link was
+//! mailed to, so a link someone else asked for cannot pass as one for the visitor's own.
 //!
 //! A session is a random token in a `__Host-` cookie; only its SHA-256 is stored. Another
 //! site cannot use it: the cookie is `SameSite=Lax` and the router checks `Origin`.
@@ -62,7 +64,7 @@ pub const DELETE_ACCOUNT: &str = "delete-account";
 
 /// Route id: takes `{"email","handle"?,"cf-turnstile-response"}` and mails a sign-in link.
 pub const LINK_START: &str = "email-link-start";
-/// Route id: takes `{"token"}` from the link.
+/// Route id: takes `{"token","email"}` from the link; refused unless `email` is its address.
 pub const LINK_FINISH: &str = "email-link-finish";
 
 const LINK_SECONDS: u64 = 15 * 60;
@@ -530,7 +532,11 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         let mail = self.mail.as_ref().ok_or_else(|| storage(String::new()))?;
         let ask: Ask = body(&request)?;
         let email = ask.email.trim().to_lowercase();
-        if !plausible_email(&email) {
+        // Printable ASCII only: the sign-in page shows the address so the visitor can tell a
+        // link for someone else's account, and bidi controls, invisible characters and
+        // look-alike letters would let one pass for theirs.
+        // shortcut: refuses internationalised addresses; allow them shown as punycode if a site needs them.
+        if !plausible_email(&email) || !email.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Problem::new(
                 StatusCode::BAD_REQUEST,
                 "Please give a valid email address.",
@@ -549,7 +555,11 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         if !free {
             return Ok(sent);
         }
-        let token = random_token();
+        let token = format!(
+            "{}.{}",
+            random_token(),
+            form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>()
+        );
         let ceremony = Ceremony::Link {
             email: email.clone(),
             handle,
@@ -582,13 +592,22 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         #[derive(Deserialize)]
         struct Open {
             token: String,
+            /// The address the page showed the visitor.
+            email: String,
         }
         let open: Open = body(&request)?;
+        let token = format!(
+            "{}.{}",
+            open.token,
+            form_urlencoded::byte_serialize(open.email.as_bytes()).collect::<String>()
+        );
+        // The address is part of the stored name, so another address finds nothing and the
+        // link stays usable by the visitor it was mailed to.
         let Ceremony::Link {
             email,
             handle,
             add_to,
-        } = self.ceremony(&open.token).await?
+        } = self.ceremony(&token).await?
         else {
             return Err(failed());
         };
@@ -619,9 +638,8 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             return Ok(signed(StatusCode::OK, &me.user, &me.handle));
         }
         let account = self.store.user_by_email(&email).await.map_err(storage)?;
-        // A link someone else sent must not swap a signed-in visitor into their account.
-        // shortcut: a signed-out visitor can still be sent one; P12j's page has to show
-        // which address the link is for before its button posts.
+        // A link someone else sent must not swap a signed-in visitor into their account. A
+        // signed-out visitor is shown the link's address before its button posts (P12-3).
         if let Some(me) = self.signed_in(&request).await?
             && account.as_ref().is_none_or(|user| user.id != me.user)
         {
@@ -2016,7 +2034,7 @@ mod tests {
     }
 
     impl Inbox {
-        /// The token of the newest link.
+        /// The part after `#` of the newest link: `{token}.{address}`.
         fn token(&self) -> String {
             let mails = self.0.borrow();
             let text = &mails.last().expect("mailed").text;
@@ -2047,11 +2065,21 @@ mod tests {
         assert_eq!(status(block(passkeys.link_start(request))), 200);
     }
 
-    fn open(passkeys: &Passkeys<MemoryAccounts>, token: &str, cookie: &str) -> u16 {
+    /// Posts a link's fragment as the page does: the token, and the address it shows.
+    fn open(passkeys: &Passkeys<MemoryAccounts>, fragment: &str, cookie: &str) -> u16 {
+        let (token, address) = fragment.split_once('.').unwrap_or((fragment, ""));
+        let email = form_urlencoded::parse(format!("e={address}").as_bytes())
+            .next()
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default();
+        open_as(passkeys, token, &email, cookie)
+    }
+
+    fn open_as(passkeys: &Passkeys<MemoryAccounts>, token: &str, email: &str, cookie: &str) -> u16 {
         let request = http::Request::builder()
             .header("cookie", cookie)
             .body(
-                serde_json::json!({ "token": token })
+                serde_json::json!({ "token": token, "email": email })
                     .to_string()
                     .into_bytes(),
             )
@@ -2093,8 +2121,45 @@ mod tests {
             add_to: None,
         };
         let data = serde_json::to_string(&link).expect("json");
-        block(passkeys.store.put_ceremony(&hash("late"), &data, now() - 1)).expect("stored");
-        assert_eq!(open(&passkeys, "late", ""), 400, "expired");
+        let late = "late.ann%40example.com";
+        block(passkeys.store.put_ceremony(&hash(late), &data, now() - 1)).expect("stored");
+        assert_eq!(open(&passkeys, late, ""), 400, "expired");
+    }
+
+    #[test]
+    fn a_link_signs_in_only_as_the_address_it_shows() {
+        let (passkeys, inbox) = with_email();
+        ask(&passkeys, "mallory+club@example.com", Some("mallory"), "");
+        let fragment = inbox.token();
+        assert!(
+            fragment.ends_with(".mallory%2Bclub%40example.com"),
+            "{fragment}"
+        );
+        let (token, _) = fragment.split_once('.').expect("token and address");
+        // Mallory edits the link she sends Ann so the page shows Ann's address.
+        assert_eq!(open_as(&passkeys, token, "ann@example.com", ""), 400);
+        assert_eq!(open_as(&passkeys, token, "", ""), 400);
+        assert!(passkeys.store.users.borrow().is_empty(), "no account made");
+        // A wrong address does not use the link up for the person it was mailed to.
+        assert_eq!(open(&passkeys, &fragment, ""), 201);
+
+        // Nothing that could look like another address on the page is mailed.
+        for lookalike in [
+            "ann@ex\u{0430}mple.com",
+            "ann\u{202e}@example.com",
+            "a\u{200b}nn@example.com",
+        ] {
+            let request = post(serde_json::json!({
+                "email": lookalike,
+                "cf-turnstile-response": "ok",
+            }));
+            assert_eq!(
+                status(block(passkeys.link_start(request))),
+                400,
+                "{lookalike}"
+            );
+        }
+        assert_eq!(inbox.0.borrow().len(), 1);
     }
 
     #[test]

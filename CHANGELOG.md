@@ -18,6 +18,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   §18.5). `merge.sh` is the way into `dev`, and never merges into `main`.
 
 ### Fixed
+- `spodeian-site`, `spodeian-leptos-ui`: an emailed sign-in link now carries its address
+  (`#{token}.{address}`), `SignIn` shows that address before it posts, and `email-link-finish`
+  takes `{"token","email"}` and refuses any other address. Someone can no longer send a
+  signed-out visitor their own link and have it pass as the visitor's (P12-3). Links go only
+  to printable-ASCII addresses, so none can look like another on the page; a member with an
+  internationalised address can no longer ask for one.
 - `spodeian-site`: after a sign-out, another open tab of the site could write the account's
   browser data back. `forgetAccount` now marks the account signed out, under a Web Lock, and the
   new `saveForAccount` (`web::accounts::save_for_account`) refuses writes from a tab that learned

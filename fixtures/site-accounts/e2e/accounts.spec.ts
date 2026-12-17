@@ -99,15 +99,29 @@ test("an emailed link signs in only when its button is pressed", async ({ page }
   await page.getByRole("button", { name: "Email me a link" }).click();
   await expect(page.locator("form[data-sk-signin]").getByRole("status")).toContainText("a link is on its way");
   const mail = await (await page.request.get("/last-mail")).text();
-  const token = mail.split("#")[1].split(/\s/)[0];
+  const fragment = mail.split("#")[1].split(/\s/)[0];
+  const token = fragment.split(".")[0];
 
   // Opening the link alone uses nothing up and signs nobody in.
-  await page.goto(`/sign-in#${token}`);
+  await page.goto(`/sign-in#${fragment}`);
   const toggle = page.getByRole("button", { name: `Account: ${name}` });
   await expect(toggle).toBeHidden();
+  // The page says whose link it is before anything is posted.
+  await expect(page.locator("[data-sk-for]")).toHaveText(`${name}@club.test`);
+
+  // The same token edited to show another address is refused, and not used up.
+  await page.goto(`/sign-in#${token}.someone%40club.test`);
+  await expect(page.locator("[data-sk-for]")).toHaveText("someone@club.test");
+  const refused = page.waitForResponse((r) => r.url().includes("finish") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Finish signing in" }).click();
+  expect((await refused).status()).toBe(400);
+  await expect(toggle).toBeHidden();
+
+  await page.goto(`/sign-in#${fragment}`);
   await page.getByRole("button", { name: "Finish signing in" }).click();
   await expect(toggle).toBeVisible();
-  expect(seen.filter((m) => !/40[19]/.test(m))).toEqual([]);
+  // 400: the edited link above.
+  expect(seen.filter((m) => !/40[019]/.test(m))).toEqual([]);
 });
 
 test("signing out in one tab shows in another", async ({ page, context }) => {
@@ -157,7 +171,7 @@ test("sign-out removes this member's data from the browser, and only theirs", as
 test("an ordinary page anchor is not a sign-in link", async ({ page }) => {
   await page.goto("/sign-in#main-content");
   await expect(page.getByRole("button", { name: "Finish signing in" })).toBeHidden();
-  await page.goto("/sign-in#" + "a".repeat(43));
+  await page.goto("/sign-in#" + "a".repeat(43) + ".ann%40club.test");
   await expect(page.getByRole("button", { name: "Finish signing in" })).toBeVisible();
 });
 
