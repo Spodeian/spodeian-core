@@ -25,9 +25,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   to printable-ASCII addresses, so none can look like another on the page; a member with an
   internationalised address can no longer ask for one.
 - `spodeian-site`: after a sign-out, another open tab of the site could write the account's
-  browser data back. `forgetAccount` now marks the account signed out, under a Web Lock, and the
-  new `saveForAccount` (`web::accounts::save_for_account`) refuses writes from a tab that learned
-  of the member before that (P12-1).
+  browser data back. `forgetAccount` now marks the account signed out (in the IndexedDB database
+  `{site}.out`), and the new `saveForAccount` (`web::accounts::save_for_account`) refuses writes
+  from a tab that learned of the member before that. Both take a Web Lock where the browser has
+  them, so a write under way finishes before the data is removed (P12-1).
 - `tools/local-ci.sh`: incremental builds and `rust-lld` linking make a warm one-crate quick run
   in core take 54 s instead of 127 s; a change inside a fixture site no longer widens a quick run.
 - `tools/local-ci.sh`: a passed step is no longer reused after a change in `docs/` or `.github/`, and
