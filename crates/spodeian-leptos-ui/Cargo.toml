@@ -14,6 +14,10 @@ ssr = ["site", "leptos/ssr", "leptos_meta/ssr", "dep:any_spawner", "dep:futures"
 hydrate = ["site", "leptos/hydrate"]
 csr = ["site", "leptos/csr"]
 
+# docs.rs builds with `ssr` only, since `csr` and `hydrate` cannot be on together.
+[package.metadata.docs.rs]
+features = ["ssr"]
+
 [lints]
 workspace = true
 
