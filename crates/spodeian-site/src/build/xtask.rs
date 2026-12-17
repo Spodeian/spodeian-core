@@ -435,7 +435,8 @@ where
             &project,
             &[step("cargo", config.root, ["test", "--workspace"])],
         )?;
-        pipeline::build_with(&project, render_page)?;
+        // `check` above already ran fmt and clippy on this tree.
+        pipeline::build_inner(&project, render_page, false)?;
         if e2e {
             let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
             pipeline::run(&project, &[step(npx, &suite, ["playwright", "test"])])?;
