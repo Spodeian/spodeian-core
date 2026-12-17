@@ -21,7 +21,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `spodeian-site`, `spodeian-leptos-ui`: an emailed sign-in link now carries its address
   (`#{token}.{address}`), `SignIn` shows that address before it posts, and `email-link-finish`
   takes `{"token","email"}` and refuses any other address. Someone can no longer send a
-  signed-out visitor their own link and have it pass as the visitor's (P12-3).
+  signed-out visitor their own link and have it pass as the visitor's (P12-3). Links go only
+  to printable-ASCII addresses, so none can look like another on the page; a member with an
+  internationalised address can no longer ask for one.
 - `tools/local-ci.sh`: incremental builds and `rust-lld` linking make a warm one-crate quick run
   in core take 54 s instead of 127 s; a change inside a fixture site no longer widens a quick run.
 - `tools/local-ci.sh`: a passed step is no longer reused after a change in `docs/` or `.github/`, and
