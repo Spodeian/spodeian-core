@@ -28,6 +28,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `scripts/bump-dependent.sh`: moves the version requirements along with the tag, and fails without
   opening a PR when the dependencies do not resolve. The v4.4.0 bump broke three dependents this way.
 
+### Changed
+- `xtask ci` no longer runs `cargo fmt` and `clippy` a second time inside its build step.
+
 ## [4.4.0] - 2026-12-12
 
 `spodeian-site` and `spodeian-leptos-ui` are 0.2, `spodeian-ui` 1.4 and `spodeian-web-utils`
