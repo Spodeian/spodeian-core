@@ -130,9 +130,12 @@ test("an embedded egui surface loads late and follows the page's theme", async (
   const theme = page.getByText("Viewer theme:");
   const before = await theme.textContent();
   // Buttons cycle dark, light, then the high contrast pair: at most two clicks flip dark.
-  for (let i = 0; i < 2 && (await theme.textContent()) === before; i++) {
+  for (let i = 0; i < 2; i++) {
     await page.locator("[data-sk-pref=theme]").first().click();
-    await page.waitForTimeout(500);
+    try {
+      await expect(theme).not.toHaveText(before ?? "", { timeout: 3_000 });
+      break;
+    } catch {}
   }
   await expect(theme).not.toHaveText(before ?? "");
   expect(seen).toEqual([]);
@@ -144,8 +147,8 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
   await page.goto("/classes");
   const turn = page.getByRole("button", { name: "Turn the pot" });
   await turn.waitFor({ state: "attached", timeout: 30_000 });
-  // Loading must not pull focus into the surface.
-  await page.waitForTimeout(500);
+  // Loading must not pull focus into the surface: wait until it has loaded, then look.
+  await expect(page.locator(".sk-surface-fallback")).toBeHidden();
   expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BODY");
   const before = page.getByRole("link", { name: "Skip the interactive area" });
   const after = page.getByRole("link", { name: "Back to before the interactive area" });
