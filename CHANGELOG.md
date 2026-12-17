@@ -8,8 +8,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ### Added
 
 - `spodeian-tokens`: a `std` feature, on by default. Without it the crate is `no_std` with `alloc`, and `CliAccessibility::new` is left out.
-
-### Added
 - One-page `AGENTS.md` (with `CLAUDE.md` pointing to it), shared by every repo; the copy refuses to overwrite a repo's own.
 - The files every repo shares live in `shared/`. The bump PR brings them with their checksums, and
   `local-ci.sh` fails a repo that edited one in place.
@@ -29,6 +27,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `Origin` check of an HTTPS site.
 - `scripts/bump-dependent.sh`: moves the version requirements along with the tag, and fails without
   opening a PR when the dependencies do not resolve. The v4.4.0 bump broke three dependents this way.
+
+### Changed
+- `xtask ci` no longer runs `cargo fmt` and `clippy` a second time inside its build step.
 
 ## [4.4.0] - 2026-12-12
 
