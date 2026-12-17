@@ -81,6 +81,15 @@ printf 'kind = "library"\n\n[classes]\ncritical = [\n  "a/",\n]\nstandard = ["b/
 bash tools/coverage.sh check >"$tmp/out" || fail "known keys pass"
 git add -A && git commit -qm settings
 base=$(git rev-parse HEAD)
+judged() { [ "$(bash tools/coverage.sh judged "$base")" = "$1" ] || fail "$2"; }
+judged no "nothing changed has no figure to meet"
+mkdir -p a/tests && echo 'fn t() {}' >a/tests/only.rs && git add -N a/tests/only.rs
+judged no "nor does a change to tests alone"
+echo 'fn s() {}' >c/src/s.rs && git add -N c/src/s.rs
+judged yes "an unlisted path is standard"
+cp tools/repo.toml "$tmp/classes" && printf 'surface = ["c/"]\n' >>tools/repo.toml
+judged no "surface code has no figure"
+git rm -qf a/tests/only.rs c/src/s.rs && cp "$tmp/classes" tools/repo.toml
 printf 'fn one() {}\nfn two() {}\nfn odd() {} // no-cover: needs a device\n' >a/src/lib.rs
 root=$(git rev-parse --show-toplevel)
 printf 'SF:%s/a/src/lib.rs\nDA:1,3\nDA:2,0\nDA:3,0\nend_of_record\n' "$root" >"$tmp/lcov"
@@ -102,6 +111,13 @@ printf '[classes]\n  critcal = ["a/"]\n' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "a misspelled class is refused"; fi
 echo 'colour = "red"' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "an unknown key is refused"; fi
+printf 'coverage = 50\n' >tools/repo.toml
+printf 'LF:100\nLH:49\n' >"$tmp/total"
+bash tools/coverage.sh total "$tmp/total" >"$tmp/out" || fail "a point below passes"
+printf 'LF:100\nLH:48\n' >"$tmp/total"
+if bash tools/coverage.sh total "$tmp/total" >"$tmp/out"; then fail "more than a point below fails"; fi
+echo 'kind = "library"' >tools/repo.toml
+bash tools/coverage.sh total "$tmp/total" >"$tmp/out" || fail "a repo with no figure is not judged"
 # A repo's own agent instructions are never overwritten by the shared ones.
 mkdir "$tmp/own" && git init -q "$tmp/own" && echo mine >"$tmp/own/CLAUDE.md"
 if bash "$here/tools/shared.sh" copy "$tmp/own" >"$tmp/out" 2>&1; then fail "an own CLAUDE.md stops the copy"; fi

@@ -4,13 +4,22 @@
 
 step "fmt" cargo fmt --all -- --check
 step "clippy" cargo clippy "${PKGS[@]}" --all-targets -- -D warnings
-step "tests" run_tests --all-targets --profile ci
+# Not --all-targets: that also runs every benchmark as a test. clippy above still builds them.
+step "tests" run_tests --profile ci
 step "doc tests" cargo test --doc "${PKGS[@]}"
 step "wasm32 check" cargo check "${PKGS[@]}" --target wasm32-unknown-unknown
-step "bump script" bash tools/test-bump-dependent.sh
+# The scripts' own tests: a --quick run needs them only when something they read changed.
+script_paths=(tools shared .githooks .github dependents.toml)
+if [ $_quick = 0 ] || [ -z "$_base" ] ||
+  [ -n "$(git diff --name-only "$_base" -- "${script_paths[@]}"
+    git ls-files --others --exclude-standard -- "${script_paths[@]}")" ]; then
+  step "bump script" bash tools/test-bump-dependent.sh
+  step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
+  step "runner" bash tools/test-local-ci.sh
+else
+  skip "script tests" "no script changed"
+fi
 step "shared copies" bash tools/shared.sh check
-step "merge script" bash tools/test-merge.sh
-step "runner" bash tools/test-local-ci.sh
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
 # `cargo check` leaves dev-dependencies out, so no feature is switched on by a test.
@@ -29,7 +38,17 @@ features() {
   done
   return $status
 }
-step "feature sets" features
+slow step "feature sets" features
+# What a --quick run keeps of it: each of those crates with every feature off.
+bare_features() {
+  local status=0 c
+  for c in site leptos-ui ui; do
+    in_scope "spodeian-$c" || continue
+    cargo check -p "spodeian-$c" --no-default-features || status=1
+  done
+  return $status
+}
+[ $_quick = 0 ] || step "bare features" bare_features
 
 if [ -n "${CHROMEDRIVER:-}" ]; then
   slow step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
