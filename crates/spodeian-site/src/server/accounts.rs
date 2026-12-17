@@ -532,7 +532,11 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         let mail = self.mail.as_ref().ok_or_else(|| storage(String::new()))?;
         let ask: Ask = body(&request)?;
         let email = ask.email.trim().to_lowercase();
-        if !plausible_email(&email) {
+        // Printable ASCII only: the sign-in page shows the address so the visitor can tell a
+        // link for someone else's account, and bidi controls, invisible characters and
+        // look-alike letters would let one pass for theirs.
+        // shortcut: refuses internationalised addresses; allow them shown as punycode if a site needs them.
+        if !plausible_email(&email) || !email.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Problem::new(
                 StatusCode::BAD_REQUEST,
                 "Please give a valid email address.",
@@ -2127,7 +2131,10 @@ mod tests {
         let (passkeys, inbox) = with_email();
         ask(&passkeys, "mallory+club@example.com", Some("mallory"), "");
         let fragment = inbox.token();
-        assert!(fragment.ends_with(".mallory%2Bclub%40example.com"), "{fragment}");
+        assert!(
+            fragment.ends_with(".mallory%2Bclub%40example.com"),
+            "{fragment}"
+        );
         let (token, _) = fragment.split_once('.').expect("token and address");
         // Mallory edits the link she sends Ann so the page shows Ann's address.
         assert_eq!(open_as(&passkeys, token, "ann@example.com", ""), 400);
@@ -2135,6 +2142,24 @@ mod tests {
         assert!(passkeys.store.users.borrow().is_empty(), "no account made");
         // A wrong address does not use the link up for the person it was mailed to.
         assert_eq!(open(&passkeys, &fragment, ""), 201);
+
+        // Nothing that could look like another address on the page is mailed.
+        for lookalike in [
+            "ann@ex\u{0430}mple.com",
+            "ann\u{202e}@example.com",
+            "a\u{200b}nn@example.com",
+        ] {
+            let request = post(serde_json::json!({
+                "email": lookalike,
+                "cf-turnstile-response": "ok",
+            }));
+            assert_eq!(
+                status(block(passkeys.link_start(request))),
+                400,
+                "{lookalike}"
+            );
+        }
+        assert_eq!(inbox.0.borrow().len(), 1);
     }
 
     #[test]
