@@ -11,6 +11,16 @@ readme = "README.md"
 [lints]
 workspace = true
 
+[features]
+default = ["std"]
+# Without it the crate is `no_std` (it still needs `alloc`), and `CliAccessibility::new`,
+# which reads the environment, is left out.
+std = ["serde/std"]
+
 [dependencies]
-serde = { workspace = true }
+# Not the workspace entry: that one cannot turn serde's `std` off.
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
+libm = "0.2"
+
+[dev-dependencies]
 serde_json = { workspace = true }
