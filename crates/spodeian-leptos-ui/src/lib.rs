@@ -5,7 +5,9 @@
 //! on non-web workspace members.
 
 #[cfg(all(feature = "csr", feature = "hydrate"))]
-compile_error!("the `csr` and `hydrate` features are exclusive: a site is rendered in the browser one way or the other");
+compile_error!(
+    "the `csr` and `hydrate` features are exclusive: a site is rendered in the browser one way or the other"
+);
 
 #[cfg(feature = "site")]
 pub mod site;
