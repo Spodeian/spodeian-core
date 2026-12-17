@@ -178,10 +178,12 @@ fn options_keep_the_legacy_database_and_take_a_debounce() {
 #[test]
 fn with_dir_saves_there_and_recovers_a_corrupt_file_from_the_backup() {
     let dir = tempdir().unwrap();
+    // Either order of the builders, and the last folder wins.
     let options = || {
         OpenOptions::new("chosen")
-            .with_dir(dir.path())
+            .with_dir("unused")
             .with_legacy_keys(["old"])
+            .with_dir(dir.path())
     };
     let doc = |revision| SampleDocV2 {
         title: "kept".into(),

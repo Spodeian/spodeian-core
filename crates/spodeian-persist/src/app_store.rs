@@ -75,6 +75,7 @@ pub struct OpenOptions {
     /// Application / site identifier (`SITE.id`), used to derive storage names.
     pub id: String,
     /// Legacy storage keys / filenames to probe and clean up if primary state is missing.
+    /// It also carries [`Self::with_legacy_database`] and `with_dir`, so set it through the builders.
     pub legacy_keys: Vec<String>,
     /// Minimum interval between debounced writes in [`AppStore::save_if_due`].
     pub debounce: Duration,

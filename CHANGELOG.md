@@ -21,7 +21,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Fixed
 - `spodeian-persist`: on iOS, `resolve_app_data_dir` is under `Library/Application Support`. It
-  pointed into the top of the app's container, where nothing can be written.
+  pointed into the top of the app's container, where a device lets nothing be written.
 - `spodeian-site`, `spodeian-leptos-ui`: an emailed sign-in link now carries its address
   (`#{token}.{address}`), `SignIn` shows that address before it posts, and `email-link-finish`
   takes `{"token","email"}` and refuses any other address. Someone can no longer send a
