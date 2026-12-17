@@ -25,6 +25,9 @@ exceptions = [
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
     # Leptos hashes with it; the sites already allow BSL-1.0, which is permissive.
     { crate = "xxhash-rust", allow = ["BSL-1.0"] },
+    # The browsers' list of trusted certificate authorities, used by the native API client.
+    # A permissive data licence, like MIT for data.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
 ]
 
 [advisories]

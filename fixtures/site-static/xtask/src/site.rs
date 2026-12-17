@@ -1,6 +1,27 @@
 use spodeian_site::manifest::{
-    Brand, Link, LinkGroup, Nav, Notice, NoticeKind, PageDef, SiteManifest, page,
+    Block, Brand, Link, LinkGroup, Nav, Notice, NoticeKind, PageDef, SiteManifest, page,
 };
+
+/// The classes page is written in content blocks, as a project with no views would.
+pub fn blocks_for(id: &str) -> &'static [Block] {
+    match id {
+        "classes" => &[
+            Block::Heading("Weeknights"),
+            Block::Para("Each class runs for two hours and is limited to eight people."),
+            Block::List(&["Wheel throwing on Tuesdays", "Hand-building on Thursdays"]),
+            Block::Image {
+                src: "/wheel.svg",
+                alt: "A potter's wheel",
+            },
+            Block::Faq(&[("What should I bring?", "An apron and short nails.")]),
+            Block::Cta(Link {
+                label: "Back to the start",
+                href: "/",
+            }),
+        ],
+        _ => &[],
+    }
+}
 
 const PAGES: &[PageDef] = &[
     page(

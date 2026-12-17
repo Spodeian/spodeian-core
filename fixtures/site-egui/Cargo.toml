@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/egui-app", "shared", "xtask"]
+members = ["crates/egui-app", "crates/egui-viewer", "shared", "xtask"]
 resolver = "3"
 
 [workspace.metadata.spodeian]

@@ -448,22 +448,24 @@ pub fn decode_vorbis_comment_block(block: &[u8]) -> Result<AudioMetadata, Export
     if block.len() < 8 {
         return Err(ExportError::Audio("truncated Vorbis comment block".into()));
     }
-    let vendor_len = u32::from_le_bytes(block[0..4].try_into().unwrap()) as usize;
+    // A length word at `pos`, or the error that says which part was cut short.
+    let word = |pos: usize, what: &str| -> Result<usize, ExportError> {
+        block
+            .get(pos..)
+            .and_then(|b| b.first_chunk::<4>())
+            .map(|w| u32::from_le_bytes(*w) as usize)
+            .ok_or_else(|| ExportError::Audio(what.into()))
+    };
+    let vendor_len = word(0, "truncated Vorbis comment block")?;
     let mut pos = 4usize
         .checked_add(vendor_len)
         .ok_or_else(|| ExportError::Audio("Vorbis vendor length overflow".into()))?;
-    if pos + 4 > block.len() {
-        return Err(ExportError::Audio("truncated Vorbis comment count".into()));
-    }
-    let count = u32::from_le_bytes(block[pos..pos + 4].try_into().unwrap()) as usize;
+    let count = word(pos, "truncated Vorbis comment count")?;
     pos += 4;
 
     let mut meta = AudioMetadata::default();
     for _ in 0..count {
-        if pos + 4 > block.len() {
-            return Err(ExportError::Audio("truncated Vorbis comment entry".into()));
-        }
-        let len = u32::from_le_bytes(block[pos..pos + 4].try_into().unwrap()) as usize;
+        let len = word(pos, "truncated Vorbis comment entry")?;
         pos += 4;
         if pos + len > block.len() {
             return Err(ExportError::Audio("truncated Vorbis comment string".into()));
@@ -721,6 +723,18 @@ mod tests {
         assert_eq!(extracted.artist, meta.artist);
         assert_eq!(extracted.ai_mark, meta.ai_mark);
         assert_eq!(extracted.credits, meta.credits);
+    }
+
+    #[test]
+    fn test_vorbis_comment_truncated_at_any_length_is_an_error_not_a_panic() {
+        let block = encode_vorbis_comment_block(&sample_meta());
+        for n in 0..block.len() {
+            assert!(
+                decode_vorbis_comment_block(&block[..n]).is_err(),
+                "a block cut to {n} bytes decoded"
+            );
+        }
+        assert!(decode_vorbis_comment_block(&block).is_ok());
     }
 
     #[test]

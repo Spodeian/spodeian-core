@@ -5,12 +5,27 @@ mod app {
     use eframe::egui;
     use eframe::wasm_bindgen::JsCast as _;
 
-    use spodeian_ui::site::{self, SiteUiState};
+    use spodeian_ui::site::{self, Account, AccountAction, SiteUiState};
 
-    #[derive(Default)]
     struct Planner {
         pots: u32,
         shell: SiteUiState,
+        account: Account,
+        said: String,
+    }
+
+    impl Default for Planner {
+        fn default() -> Self {
+            Self {
+                pots: 0,
+                shell: SiteUiState::default(),
+                // The fixture has no Worker; a member is signed in to exercise the menu.
+                account: Account::SignedIn {
+                    handle: "demo".into(),
+                },
+                said: String::new(),
+            }
+        }
     }
 
     impl eframe::App for Planner {
@@ -18,6 +33,13 @@ mod app {
             site::apply_prefs(ui.ctx(), &shared::SITE, &self.shell.prefs);
             egui::CentralPanel::default().show(ui, |ui| {
                 site::site_top_bar(ui, &shared::SITE, &mut self.shell);
+                if let Some(action) = site::account_menu(ui, &self.account) {
+                    self.said = format!("{action:?}");
+                    if matches!(action, AccountAction::SignOut | AccountAction::Delete) {
+                        self.account = Account::SignedOut;
+                    }
+                }
+                ui.label(format!("Account says: {}", self.said));
                 site::about_window(ui.ctx(), &shared::SITE, &mut self.shell.about_open);
                 ui.heading("Glaze planner");
                 if ui.button("Add a pot").clicked() {

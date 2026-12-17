@@ -6,11 +6,11 @@ publish = false
 
 [features]
 ssr = ["leptos/ssr", "spodeian-leptos-ui/ssr"]
-hydrate = ["leptos/hydrate", "spodeian-leptos-ui/hydrate", "dep:gloo-net"]
+hydrate = ["leptos/hydrate", "spodeian-leptos-ui/hydrate", "dep:spodeian-site"]
 
 [dependencies]
-gloo-net = { version = "0.6", optional = true }
 leptos = { workspace = true }
 serde = "1"
 shared = { path = "../shared" }
+spodeian-site = { path = "../../../crates/spodeian-site", features = ["web"], optional = true }
 spodeian-leptos-ui = { path = "../../../crates/spodeian-leptos-ui", features = ["site"] }

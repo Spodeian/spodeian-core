@@ -9,7 +9,16 @@
 //! **Contexts: build | worker | native**
 
 mod abuse;
+#[cfg(feature = "accounts")]
+mod accounts;
 mod enquiry;
+#[cfg(feature = "accounts")]
+mod moderation;
+#[cfg(feature = "accounts")]
+mod profiles;
+mod publish;
+#[cfg(feature = "accounts")]
+mod uploads;
 
 use std::{future::Future, pin::Pin};
 
@@ -146,6 +155,31 @@ fn respond(status: StatusCode, content_type: &'static str, body: &serde_json::Va
     response
 }
 
+/// Who a [`Auth::Session`] request comes from. Handlers read it from the request's
+/// extensions.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedIn {
+    /// The account's id.
+    pub user: String,
+    /// The account's handle.
+    pub handle: String,
+    /// The public id of this session, not its secret.
+    pub session: String,
+}
+
+/// Recognises signed-in visitors.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+pub trait Sessions {
+    /// The account behind this request's cookie, if it has a live session.
+    fn signed_in<'a>(
+        &'a self,
+        request: &'a Request,
+    ) -> LocalFuture<'a, Result<Option<SignedIn>, Problem>>;
+}
+
 type AdminCheck = Box<dyn Fn(&Request) -> bool>;
 type Handler = Box<dyn Fn(Request) -> Pin<Box<dyn Future<Output = Result<Response, Problem>>>>>;
 
@@ -159,6 +193,8 @@ pub struct Router {
     admin: Option<AdminCheck>,
     limiter: Option<Box<dyn RateLimit>>,
     replays: Option<Box<dyn Replays>>,
+    sessions: Option<Box<dyn Sessions>>,
+    served: Vec<(&'static str, Box<dyn PublishStore>)>,
 }
 
 impl Router {
@@ -172,7 +208,74 @@ impl Router {
             admin: None,
             limiter: None,
             replays: None,
+            sessions: None,
+            served: Vec::new(),
         }
+    }
+
+    /// Serves published files (`GET` and `HEAD`) under `prefix`, such as `"/u/"`, from `store`:
+    /// the generic route of plan §15.9, with no logic and no database. It is not in
+    /// `SITE.api`; point the Worker's `run_worker_first` at the prefix. Paths outside the
+    /// plain character set answer 404. Published files are served in every [`ApiMode`].
+    // shortcut: a short `max-age` instead of a purge when a file changes; upgrade to the
+    // Cache API purge when a site's traffic makes the origin reads matter.
+    #[must_use]
+    ///
+    /// # Panics
+    /// If a route of `SITE.api` lies under `prefix`: this route would answer before it.
+    pub fn serve(mut self, prefix: &'static str, store: impl PublishStore + 'static) -> Self {
+        assert!(
+            self.routes.iter().all(|r| !r.path.starts_with(prefix)),
+            "an API route lies under the served prefix {prefix}"
+        );
+        self.served.push((prefix, Box::new(store)));
+        self
+    }
+
+    async fn serve_published(&self, request: &Request) -> Option<Result<Response, Problem>> {
+        let path = request.uri().path();
+        let (_, store) = self
+            .served
+            .iter()
+            .find(|(prefix, _)| path.starts_with(prefix))?;
+        let head = request.method() == http::Method::HEAD;
+        if !head && request.method() != http::Method::GET {
+            return Some(Err(Problem::new(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method not allowed here.",
+            )));
+        }
+        let missing = || Problem::new(StatusCode::NOT_FOUND, "Nothing is published here.");
+        if !publish::safe_path(path) {
+            return Some(Err(missing()));
+        }
+        let found = match store.get(path).await {
+            Ok(Some(found)) => found,
+            Ok(None) => return Some(Err(missing())),
+            Err(error) => {
+                // The store's own message may name internals; visitors get a fixed one.
+                let _ = error;
+                return Some(Err(Problem::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Published files are unavailable. Try again shortly.",
+                )));
+            }
+        };
+        let mut response = Response::new(if head { Vec::new() } else { found.body });
+        let headers = response.headers_mut();
+        // A stored content type is ours, but a header value can still be refused.
+        if let Ok(value) = HeaderValue::from_str(&found.content_type) {
+            headers.insert(header::CONTENT_TYPE, value);
+        }
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=60"),
+        );
+        headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        Some(Ok(response))
     }
 
     /// Sets the handler of the route with this [`ApiRoute::id`]. An id that is not in
@@ -211,6 +314,13 @@ impl Router {
         self
     }
 
+    /// How [`Auth::Session`] routes recognise visitors. Without it they refuse everyone.
+    #[must_use]
+    pub fn sessions(mut self, sessions: impl Sessions + 'static) -> Self {
+        self.sessions = Some(Box::new(sessions));
+        self
+    }
+
     /// Answers one request.
     pub async fn handle(&self, request: Request) -> Response {
         // A plain `<form>` post (no wasm) asks for a page, so errors must be readable (§15.5).
@@ -228,10 +338,14 @@ impl Router {
         })
     }
 
-    async fn dispatch(&self, request: Request) -> Result<Response, Problem> {
+    async fn dispatch(&self, mut request: Request) -> Result<Response, Problem> {
         let path = request.uri().path();
         if path == HEALTH_PATH && request.method() == http::Method::GET {
             return Ok(self.health());
+        }
+        // Published files are not the API: they are served in every mode.
+        if let Some(answer) = self.serve_published(&request).await {
+            return answer;
         }
         if self.mode == ApiMode::Off {
             return Err(Problem::new(
@@ -239,7 +353,7 @@ impl Router {
                 "The API is not available in this deployment.",
             ));
         }
-
+        let path = request.uri().path();
         let mut on_path = self.routes.iter().filter(|r| r.path == path).peekable();
         if on_path.peek().is_none() {
             return Err(Problem::new(StatusCode::NOT_FOUND, "No such route."));
@@ -250,9 +364,10 @@ impl Router {
                 Problem::new(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed here.")
             })?;
 
-        // Webhooks verify the sender's signature instead (§15.6).
+        // Webhooks verify the sender's signature instead (§15.6). A cookie is sent by the
+        // browser itself, so a session route is checked whatever else it says.
         if route.method != Method::Get
-            && !route.why.contains(&Trust::Inbound)
+            && (route.auth == Auth::Session || !route.why.contains(&Trust::Inbound))
             && !same_origin(&request)
         {
             return Err(Problem::new(
@@ -261,11 +376,8 @@ impl Router {
             ));
         }
         match route.auth {
-            Auth::Public => {}
-            // shortcut: no accounts yet, so session routes refuse everyone; P12c adds sessions.
-            Auth::Session => {
-                return Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."));
-            }
+            // Sessions are looked up after the rate limit: it costs a database read.
+            Auth::Public | Auth::Session => {}
             Auth::Admin => {
                 if !self.admin.as_ref().is_some_and(|check| check(&request)) {
                     return Err(Problem::new(StatusCode::FORBIDDEN, "Staff only."));
@@ -283,20 +395,30 @@ impl Router {
         match &self.limiter {
             Some(limiter) => {
                 let key = format!("{}|{ip}", route.id);
-                match limiter.allow(&key, route.limit.per_minute).await {
-                    Some(true) => {}
-                    Some(false) => {
-                        return Err(Problem::new(
-                            StatusCode::TOO_MANY_REQUESTS,
-                            "Too many requests. Please wait a minute.",
-                        ));
-                    }
-                    None => return Err(not_configured()),
-                }
+                within(limiter.allow(&key, route.limit.per_minute).await)?;
             }
             None if self.mode == ApiMode::Live => return Err(not_configured()),
             None => {}
         }
+
+        let mut who = String::new();
+        if route.auth == Auth::Session {
+            let signed_in = match &self.sessions {
+                Some(sessions) => sessions.signed_in(&request).await?,
+                None => None,
+            };
+            let signed_in = signed_in
+                .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."))?;
+            who.clone_from(&signed_in.user);
+            // The same rate again per account, so one account can't spread over addresses.
+            if let Some(limiter) = &self.limiter {
+                let key = format!("{}|account:{who}", route.id);
+                within(limiter.allow(&key, route.limit.per_minute).await)?;
+            }
+            request.extensions_mut().insert(signed_in);
+        }
+        // Borrowed again: the request has just been changed.
+        let ip = client_ip(&request).unwrap_or("unknown");
 
         let (_, handler) = self
             .handlers
@@ -318,7 +440,7 @@ impl Router {
                     })?;
                 self.replays
                     .as_ref()
-                    .map(|store| (store, format!("idem:{}|{ip}|{key}", route.id)))
+                    .map(|store| (store, format!("idem:{}|{ip}|{who}|{key}", route.id)))
             }
             _ => None,
         };
@@ -339,7 +461,8 @@ impl Router {
         let keep = result
             .as_ref()
             .ok()
-            .filter(|r| r.status().is_success())
+            // A stored answer has no cookie, so replaying a sign-in would not sign in.
+            .filter(|r| r.status().is_success() && !r.headers().contains_key(header::SET_COOKIE))
             .map(|r| Stored {
                 status: r.status().as_u16(),
                 content_type: r
@@ -378,6 +501,18 @@ impl Router {
             StatusCode::OK,
             &serde_json::json!({ "mode": self.mode.as_str(), "routes": routes }),
         )
+    }
+}
+
+/// What a rate limiter's answer means for the request.
+fn within(allowed: Option<bool>) -> Result<(), Problem> {
+    match allowed {
+        Some(true) => Ok(()),
+        Some(false) => Err(Problem::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests. Please wait a minute.",
+        )),
+        None => Err(not_configured()),
     }
 }
 
@@ -442,9 +577,14 @@ fn same_origin(request: &Request) -> bool {
         .headers()
         .get(header::ORIGIN)
         .and_then(|o| o.to_str().ok())
-        .and_then(|o| o.split_once("://"))
-        .map(|(_, authority)| authority);
-    matches!((host, origin), (Some(host), Some(origin)) if host.eq_ignore_ascii_case(origin))
+        .and_then(|o| o.split_once("://"));
+    // A plain-HTTP page must not write to the HTTPS site of the same name.
+    let https = request.uri().scheme_str() == Some("https");
+    matches!(
+        (host, origin),
+        (Some(host), Some((scheme, origin)))
+            if host.eq_ignore_ascii_case(origin) && (!https || scheme.eq_ignore_ascii_case("https"))
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -517,12 +657,40 @@ pub use abuse::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use abuse::{CloudflareRateLimit, CloudflareTurnstile, KvReplays};
+#[cfg(all(feature = "accounts", target_arch = "wasm32"))]
+pub use accounts::D1Accounts;
+#[cfg(feature = "accounts")]
+pub use accounts::{
+    ACCOUNTS_SCHEMA, Account, AccountStore, DELETE_ACCOUNT, END_SESSION, EXPORT, LINK_FINISH,
+    LINK_START, ME, MemoryAccounts, Passkeys, REGISTER_FINISH, REGISTER_START, SESSIONS,
+    SIGN_IN_FINISH, SIGN_IN_START, SIGN_OUT, Session, User, UserData,
+};
 pub use enquiry::{
     ByMode, Email, Enquiry, EnquiryConfig, Mailer, MemoryOutbox, OUTBOX_ROUTE, Outbox,
     PreviewMailer, enquiry, outbox,
 };
 #[cfg(target_arch = "wasm32")]
 pub use enquiry::{CloudflareMailer, KvOutbox};
+#[cfg(all(feature = "accounts", target_arch = "wasm32"))]
+pub use moderation::D1Moderation;
+#[cfg(feature = "accounts")]
+pub use moderation::{
+    BLOCK, MUTE, MemoryModeration, Moderation, ModerationStore, Outcome, QUEUE, RELATIONS, REPORT,
+    RESOLVE, Relation, Report, UNBLOCK, UNMUTE,
+};
+#[cfg(all(feature = "accounts", target_arch = "wasm32"))]
+pub use profiles::D1Profiles;
+#[cfg(feature = "accounts")]
+pub use profiles::{
+    MemoryProfiles, PROFILE_EDIT, PROFILES_REPUBLISH, Profile, ProfileStore, Profiles,
+};
+#[cfg(target_arch = "wasm32")]
+pub use publish::R2Published;
+pub use publish::{MemoryPublished, PageFields, PublishStore, Published, fill, safe_path};
+#[cfg(feature = "accounts")]
+pub use uploads::{
+    Image, Kind, Limits, UPLOAD, Uploads, check as check_image, sniff as sniff_image,
+};
 
 #[cfg(test)]
 mod tests {
@@ -649,6 +817,8 @@ mod tests {
         for origin in [
             "https://evil.test",
             "https://example.test.evil.test",
+            // The same host over plain HTTP.
+            "http://example.test",
             "null",
         ] {
             assert_eq!(
@@ -722,6 +892,55 @@ mod tests {
             status(&router(ApiMode::Live).rate_limit(Quota(1.into()))),
             200
         );
+    }
+
+    /// Everyone is `ann`.
+    struct Ann;
+
+    impl Sessions for Ann {
+        fn signed_in<'a>(
+            &'a self,
+            _: &'a Request,
+        ) -> LocalFuture<'a, Result<Option<SignedIn>, Problem>> {
+            Box::pin(async {
+                Ok(Some(SignedIn {
+                    user: "ann".into(),
+                    handle: "ann".into(),
+                    session: "s".into(),
+                }))
+            })
+        }
+    }
+
+    /// Allows one request per key.
+    #[derive(Default)]
+    struct Once(std::cell::RefCell<std::collections::HashSet<String>>);
+
+    impl RateLimit for Once {
+        fn allow<'a>(&'a self, key: &'a str, _: u32) -> LocalFuture<'a, Option<bool>> {
+            let new = self.0.borrow_mut().insert(key.to_string());
+            Box::pin(async move { Some(new) })
+        }
+    }
+
+    #[test]
+    fn an_account_is_limited_across_addresses() {
+        let router = Router::new(&SITE, ApiMode::Preview)
+            .sessions(Ann)
+            .rate_limit(Once::default())
+            .on("me", |_| async {
+                Ok(json(StatusCode::OK, &serde_json::json!({})))
+            });
+        let from = |ip: &str| {
+            let request = http::Request::get("https://example.test/api/v1/me")
+                .header("origin", "https://example.test")
+                .header("cf-connecting-ip", ip)
+                .body(Vec::new())
+                .unwrap();
+            block(router.handle(request)).status().as_u16()
+        };
+        assert_eq!(from("192.0.2.1"), 200);
+        assert_eq!(from("192.0.2.2"), 429);
     }
 
     #[test]

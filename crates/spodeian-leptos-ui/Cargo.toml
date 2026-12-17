@@ -1,6 +1,6 @@
 [package]
 name = "spodeian-leptos-ui"
-version = "0.1.0"
+version = "0.2.0"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,10 @@ site = ["dep:leptos", "dep:leptos_meta", "dep:spodeian-site"]
 ssr = ["site", "leptos/ssr", "leptos_meta/ssr", "dep:any_spawner", "dep:futures", "dep:hydration_context"]
 hydrate = ["site", "leptos/hydrate"]
 csr = ["site", "leptos/csr"]
+
+# docs.rs builds with `ssr` only, since `csr` and `hydrate` cannot be on together.
+[package.metadata.docs.rs]
+features = ["ssr"]
 
 [lints]
 workspace = true

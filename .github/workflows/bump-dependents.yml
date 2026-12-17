@@ -33,7 +33,8 @@ jobs:
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os, tomllib
-          deps = tomllib.load(open("dependents.toml", "rb"))["dependent"]
+          listed = tomllib.load(open("dependents.toml", "rb"))
+          deps = listed["dependent"] + listed.get("tooling", [])
           only = os.environ.get("ONLY")
           if only:
               deps = [d for d in deps if d["repo"] == only]

@@ -8,7 +8,7 @@
 
 use leptos::prelude::*;
 use leptos_meta::{Link, Meta, Script, Title};
-use spodeian_site::manifest::{LinkGroup, Nav, NoticeKind, PageDef, SiteKind, SiteManifest};
+use spodeian_site::manifest::{Block, LinkGroup, Nav, NoticeKind, PageDef, SiteKind, SiteManifest};
 
 const DRAWER: &str = "sk-drawer";
 const MAIN: &str = "main-content";
@@ -196,6 +196,238 @@ pub fn SiteShell(
     }
 }
 
+/// A page body from content blocks, for projects that write no views. The page's `<h1>` stays
+/// the caller's, so [`Block::Heading`] is an `<h2>`.
+///
+/// An egui surface block is an [`EguiSurface`].
+#[component]
+pub fn Blocks(site: &'static SiteManifest, blocks: &'static [Block]) -> impl IntoView {
+    blocks
+        .iter()
+        .map(|block| match *block {
+            Block::Heading(text) => view! { <h2>{text}</h2> }.into_any(),
+            Block::Para(text) => view! { <p>{text}</p> }.into_any(),
+            Block::List(items) => view! {
+                <ul>{items.iter().map(|item| view! { <li>{*item}</li> }).collect_view()}</ul>
+            }
+            .into_any(),
+            Block::Image { src, alt } => {
+                view! { <img src=src alt=alt loading="lazy" decoding="async" /> }.into_any()
+            }
+            Block::Faq(questions) => questions
+                .iter()
+                .map(|&(question, answer)| {
+                    view! {
+                        <details>
+                            <summary>{question}</summary>
+                            <p>{answer}</p>
+                        </details>
+                    }
+                })
+                .collect_view()
+                .into_any(),
+            Block::Cta(link) => view! {
+                <p>
+                    <a class="sk-cta" href=link.href>
+                        {link.label}
+                    </a>
+                </p>
+            }
+            .into_any(),
+            Block::EguiSurface(name) => view! { <EguiSurface site=site name=name /> }.into_any(),
+        })
+        .collect_view()
+}
+
+/// The inline loader. Browsers read CRLF in a script as LF before checking its CSP hash, so a
+/// Windows checkout's line endings must not reach the page.
+fn surface_loader(name: &str) -> String {
+    include_str!("surface.js")
+        .replace("\r\n", "\n")
+        .replace("NAME", name)
+}
+
+/// The route paths the account script calls, by route id, and the inline script itself. Both
+/// components carry the paths; the script runs once per page whichever is present.
+fn account_attrs(site: &SiteManifest) -> String {
+    let routes: serde_json::Map<String, serde_json::Value> = site
+        .api
+        .iter()
+        .map(|r| (r.id.to_string(), r.path.into()))
+        .collect();
+    serde_json::Value::Object(routes).to_string()
+}
+
+fn account_script() -> String {
+    // CRLF would change the CSP hash (see `surface_loader`); `export` is not valid inline.
+    format!(
+        "{}\n{}",
+        spodeian_site::FORGET_ACCOUNT_JS.replace("export async", "async"),
+        include_str!("account.js")
+    )
+    .replace("\r\n", "\n")
+}
+
+/// The sign-in form: a name, a passkey to create or use, and an emailed link as the fallback.
+/// It needs the site's account routes in `SITE.api` (see `spodeian_site::server::Passkeys`)
+/// and a script, which the component adds. `children` go inside the form, before the buttons:
+/// put the Turnstile widget there (its `cf-turnstile-response` field is sent with the
+/// requests that need it). When a visitor opens an emailed link, the page shows a "Finish
+/// signing in" button (only for a token-shaped fragment). After signing in the document gets
+/// an `sk-account-changed` event. Without an `email-link-start` route the emailed-link part is
+/// left out.
+///
+/// For pages that are server-rendered or pre-rendered: the script wires up what is on the page
+/// when it loads, so components added later by client-side navigation are not wired. Its ids
+/// are fixed, so use it once per page. The site's `_headers` must allow Cloudflare Turnstile
+/// (`challenges.cloudflare.com` in `script-src` and `frame-src`) if the widget goes in
+/// `children`; a widget's token is single use, so after a failed attempt the visitor may have
+/// to reload.
+#[component]
+pub fn SignIn(
+    site: &'static SiteManifest,
+    #[prop(optional)] children: Option<Children>,
+) -> impl IntoView {
+    let mail = site.api.iter().any(|r| r.id == "email-link-start");
+    view! {
+        <form
+            class="sk-signin"
+            data-sk-signin
+            data-sk-site=site.id
+            data-sk-paths=account_attrs(site)
+            aria-label="Sign in"
+        >
+            <p>
+                <label for="sk-handle">"Name"</label>
+                <input
+                    id="sk-handle"
+                    name="handle"
+                    maxlength="32"
+                    autocomplete="username webauthn"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    aria-describedby="sk-handle-help"
+                />
+            </p>
+            <p id="sk-handle-help">"3 to 32 letters, numbers, - or _."</p>
+            {children.map(|c| c())}
+            <p>
+                <button type="button" data-action="create">
+                    "Create an account with a passkey"
+                </button>
+                <button type="button" data-action="sign-in">
+                    "Sign in with a passkey"
+                </button>
+            </p>
+            {mail
+                .then(|| {
+                    view! {
+                        <details>
+                            <summary>"Email me a link instead"</summary>
+                            <p>
+                                <label for="sk-email">"Email address"</label>
+                                <input id="sk-email" name="email" type="email" autocomplete="email" />
+                            </p>
+                            <p>
+                                <button type="button" data-action="link">
+                                    "Email me a link"
+                                </button>
+                            </p>
+                        </details>
+                    }
+                })}
+            <div data-sk-finish hidden>
+                <p>"You opened a sign-in link."</p>
+                <button type="button">"Finish signing in"</button>
+            </div>
+            <p role="status"></p>
+            <script type="module" inner_html=account_script()></script>
+        </form>
+    }
+}
+
+/// Who is signed in: a link to `sign_in_href` for nobody, and for a member a disclosure with
+/// export, sign-out and delete (the member types their own name first). It asks `me` itself,
+/// so the page stays static; it follows `sk-account-changed`, including from other tabs.
+/// Before an account's local data is removed the document gets `sk-account-ending`: stop
+/// saving then, and start again on the next `sk-account-changed` if the same member is still
+/// signed in (a sign-out can fail). Use it once per page and only on server-rendered or
+/// pre-rendered pages (see [`SignIn`]); the status line announces the result, and focus moves
+/// to the sign-in link after a sign-out or delete.
+#[component]
+pub fn AccountMenu(site: &'static SiteManifest, sign_in_href: &'static str) -> impl IntoView {
+    view! {
+        <div data-sk-account data-sk-site=site.id data-sk-paths=account_attrs(site)>
+            <a data-sk-out href=sign_in_href>
+                "Sign in"
+            </a>
+            <button
+                type="button"
+                data-sk-toggle
+                hidden
+                aria-expanded="false"
+                aria-controls="sk-account-panel"
+            >
+                "Account: " <span data-sk-handle></span>
+            </button>
+            <div id="sk-account-panel" data-sk-panel hidden>
+                <p>
+                    <button type="button" data-sk-export>
+                        "Export my data"
+                    </button>
+                    <button type="button" data-sk-sign-out>
+                        "Sign out"
+                    </button>
+                </p>
+                <p>
+                    <label for="sk-delete-name">"Type your account name to delete it"</label>
+                    <input id="sk-delete-name" data-sk-name autocomplete="off" />
+                    <button type="button" data-sk-delete disabled>
+                        "Delete account"
+                    </button>
+                </p>
+            </div>
+            <p role="status" data-sk-note></p>
+            <script type="module" inner_html=account_script()></script>
+        </div>
+    }
+}
+
+/// An egui canvas inside a page: space reserved, the manifest's fallback text over it, and the
+/// surface's own module (crate `egui-<name>`, exporting `start(canvas_id)`) loaded late.
+/// Tab and Escape leave it, and links before and after skip past it without JavaScript.
+/// Escape leaves unless an egui popup or modal is open, so a surface can't use the key for
+/// anything else.
+/// Place each surface at most once on a page.
+// shortcut: the inline loader runs on full page loads only; run it on mount when a
+// client-routed (hydrate or CSR) site first embeds a surface.
+#[component]
+pub fn EguiSurface(site: &'static SiteManifest, name: &'static str) -> impl IntoView {
+    let fallback = site
+        .egui
+        .iter()
+        .find(|s| s.name == name)
+        .map(|s| s.fallback);
+    let (before, after) = (format!("sk-before-{name}"), format!("sk-after-{name}"));
+    view! {
+        <p>
+            <a id=before.clone() href=format!("#{after}")>
+                "Skip the interactive area"
+            </a>
+        </p>
+        <div class="sk-surface" data-spodeian-surface=name>
+            <canvas id=format!("sk-canvas-{name}")></canvas>
+            <p class="sk-surface-fallback">{fallback}</p>
+        </div>
+        <p>
+            <a id=after href=format!("#{before}")>
+                "Back to before the interactive area"
+            </a>
+        </p>
+        <script type="module" inner_html=surface_loader(name)></script>
+    }
+}
+
 /// The absolute address of a path on the site.
 fn canonical(site: &SiteManifest, path: &str) -> String {
     format!("{}{path}", site.base_url.trim_end_matches('/'))
@@ -338,6 +570,40 @@ mod tests {
     };
 
     #[test]
+    fn renders_every_block_and_escapes_its_text() {
+        const BODY: &[Block] = &[
+            Block::Heading("Times"),
+            Block::Para("5 < 6 & more"),
+            Block::List(&["Monday"]),
+            Block::Image {
+                src: "/wheel.svg",
+                alt: "A wheel",
+            },
+            Block::Faq(&[("Bring?", "An apron.")]),
+            Block::Cta(FooterLink {
+                label: "Book",
+                href: "/book",
+            }),
+            Block::EguiSurface("missing"),
+        ];
+        let html = render_document(&SITE, "", || view! { <Blocks site=&SITE blocks=BODY /> });
+        assert!(!html.contains('\r'));
+        for part in [
+            "<h2>Times</h2>",
+            "5 &lt; 6 &amp; more",
+            "<li>Monday</li>",
+            "alt=\"A wheel\"",
+            "<summary>Bring?</summary>",
+            "href=\"/book\"",
+            "data-spodeian-surface=\"missing\"",
+            "import(\"/egui/missing/missing.js\")",
+            "href=\"#sk-after-missing\"",
+        ] {
+            assert!(html.contains(part), "{part} in {html}");
+        }
+    }
+
+    #[test]
     fn renders_a_whole_page() {
         let page = &SITE.pages[1];
         let html = render_document(&SITE, "", move || {
@@ -364,5 +630,34 @@ mod tests {
         let data = json_ld(&SITE, &SITE.pages[0]);
         assert!(!data.contains('<'), "{data}");
         assert!(data.contains("\"Organization\""));
+    }
+
+    #[test]
+    fn the_account_script_can_sit_inline() {
+        let script = account_script();
+        // CRLF would change the CSP hash, and `export` is a syntax error in an inline module.
+        assert!(!script.contains('\r'));
+        assert!(!script.lines().any(|l| l.starts_with("export ")));
+        assert!(script.contains("async function forgetAccount"));
+        assert!(script.contains("window.__skAccount"));
+    }
+
+    #[test]
+    fn the_components_get_their_route_paths_from_the_manifest() {
+        use spodeian_site::manifest::{ApiRoute, Auth, Limit, Method, Trust};
+        const API: &[ApiRoute] = &[ApiRoute {
+            id: "me",
+            method: Method::Get,
+            path: "/api/v1/me",
+            why: &[Trust::Private],
+            auth: Auth::Session,
+            effects: &[],
+            limit: Limit::per_minute(60),
+        }];
+        let site = SiteManifest {
+            api: API,
+            ..SiteManifest::DEFAULTS
+        };
+        assert_eq!(account_attrs(&site), r#"{"me":"/api/v1/me"}"#);
     }
 }

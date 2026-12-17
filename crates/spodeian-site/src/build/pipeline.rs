@@ -190,6 +190,19 @@ pub fn build_with<F>(project: &Project<'_>, render_page: F) -> Result<Report, Er
 where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
+    build_inner(project, render_page, true)
+}
+
+/// [`build_with`], optionally without the fmt and clippy steps, for a caller that just ran
+/// [`check`] on the same tree.
+pub(crate) fn build_inner<F>(
+    project: &Project<'_>,
+    render_page: F,
+    lint: bool,
+) -> Result<Report, Error>
+where
+    F: FnMut(&PageDef) -> Result<String, Error>,
+{
     let (shape, target) = metadata(project.root)?;
     let dist = project.root.join("dist");
     let public = dist.join("public");
@@ -226,10 +239,12 @@ where
     };
     write(&report)?;
     verdict(&report.findings)?;
-    run(
-        project,
-        &check_steps(project.root, shape.client, shape.worker),
-    )?;
+    if lint {
+        run(
+            project,
+            &check_steps(project.root, shape.client, shape.worker),
+        )?;
+    }
     if matches!(shape.client, Client::Islands | Client::Hydrate) {
         // Everything left here is copied into `dist/public`, so start empty.
         // shortcut: only under `target/`; another `site-root` may hold sources.

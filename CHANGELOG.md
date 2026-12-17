@@ -7,6 +7,121 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian-leptos-ui`: turning on both `csr` and `hydrate` is now a compile error with a clear message, and docs.rs builds with `ssr`.
+- `spodeian-tokens`: a `std` feature, on by default. Without it the crate is `no_std` with `alloc`, and `CliAccessibility::new` is left out.
+- One-page `AGENTS.md` (with `CLAUDE.md` pointing to it), shared by every repo; the copy refuses to overwrite a repo's own.
+- The files every repo shares live in `shared/`. The bump PR brings them with their checksums, and
+  `local-ci.sh` fails a repo that edited one in place.
+- `tools/repo.toml` with coverage of changed lines by class, quick runs that check only the changed
+  crates and their dependents, `local-ci.sh --with`, and limits that stop a run on a full disk.
+- `tools/merge.sh`, a `commit-msg` hook and a pull request template, shared by every repo (plan
+  §18.5). `merge.sh` is the way into `dev`, and never merges into `main`.
+
+### Fixed
+- `tools/local-ci.sh`: incremental builds and `rust-lld` linking make a warm one-crate quick run
+  in core take 54 s instead of 127 s; a change inside a fixture site no longer widens a quick run.
+- `tools/local-ci.sh`: a passed step is no longer reused after a change in `docs/` or `.github/`, and
+  `tools/coverage.sh` no longer fails a critical file that holds nothing to run (re-exports only).
+- `spodeian-site`: on sites sharing a cookie domain, the shared preferences cookie now wins over a
+  site's own `localStorage`, so a change made on one app is not undone by another.
+- `tools/local-ci.sh`: runs fewer build jobs when free memory is low, so a good commit no longer
+  fails for lack of it.
+- `spodeian-persist`: `OpenOptions::with_legacy_keys` no longer drops a database set by
+  `with_legacy_database`.
+- `spodeian-site` server: a request from a plain-`http` page on the same host no longer passes the
+  `Origin` check of an HTTPS site.
+- `scripts/bump-dependent.sh`: moves the version requirements along with the tag, and fails without
+  opening a PR when the dependencies do not resolve. The v4.4.0 bump broke three dependents this way.
+
+### Changed
+- `spodeian-export`: the Vorbis comment decoder reads its length words with checked reads instead of `unwrap`, so a cut-short block is an error as before.
+- `xtask ci` no longer runs `cargo fmt` and `clippy` a second time inside its build step.
+
+## [4.4.0] - 2026-12-12
+
+`spodeian-site` and `spodeian-leptos-ui` are 0.2, `spodeian-ui` 1.4 and `spodeian-web-utils`
+1.3.1. An implementation of `AccountStore` or `PublishStore` outside core needs the new methods.
+
+### Fixed
+
+- `xtask build --env production` no longer fails on `{{` or `{%` found in compiled wasm
+  (closure names and format strings), which stopped every egui app's production build.
+- The service worker precaches `dir/index.html` as `/dir/`, so an app served from a folder
+  (egui at `/app/`) opens offline.
+- `ReactiveFramePacer` no longer treats a focused window as input, so a focused egui app drops
+  to its idle repaint rate instead of redrawing continuously.
+- `install_accesskit` names eframe's hidden text box, so full-page egui apps no longer expose an
+  unlabelled field to screen readers (only embedded surfaces were covered).
+
+### Added
+
+- Publish on write (plan §15.9): `Router::serve(prefix, store)` hands out published files
+  (`GET`/`HEAD`, plain paths only, `nosniff`, 60-second cache) from a `PublishStore`
+  (`R2Published` in a Worker, `MemoryPublished` in tests); `fill` fills a page template
+  with escaped title, description, canonical and `<noscript>` text. `Profiles` (route id
+  `PROFILE_EDIT`, `ProfileStore` with `D1Profiles`/`MemoryProfiles`, migration
+  `0004_profiles.sql`) saves a member's bio and publishes `/u/{handle}` and
+  `/data/u/{handle}.json`; it is registered with `Passkeys::holds`, so export includes the
+  profile and deleting the account unpublishes both files. Fixture `site-accounts` shows it
+  on R2 and D1.
+- Image uploads (plan §15.9): `Uploads` (route id `UPLOAD`) checks type from the bytes (PNG,
+  JPEG, WebP; SVG and HTML refused), that the claimed type matches, size, and dimensions
+  (`Limits`), then stores under a random name in a per-member folder served by `Router::serve`
+  as the checked type with `nosniff`. Export lists a member's files and deleting the account
+  deletes them. `check_image` and `sniff_image` can be used on their own. `PublishStore` gains
+  `list(prefix)`; an implementation outside core must add it. Headers are read, not pixels.
+- Moderation (plan §15.9): `Moderation` with routes `REPORT`, `BLOCK`/`UNBLOCK`, `MUTE`/`UNMUTE`,
+  `RELATIONS` (the member's own lists) and, for staff, `QUEUE` and `RESOLVE`. Taking a profile
+  down (`Profiles::take_down`) deletes its files, keeps bulk republish from bringing it back and
+  stops the member editing it. `ModerationStore` with `D1Moderation` and `MemoryModeration`,
+  migration `0005_moderation.sql`; blocks and mutes are in the member's export and erased with
+  the account, and reports lose their reporter. Blocks are lists the client applies; there is
+  no content to hide yet.
+- `xtask republish --env preview|production [--url https://…]`: calls the site's
+  `profiles-republish` route with the Cloudflare Access service token in `CF_ACCESS_CLIENT_ID`
+  and `CF_ACCESS_CLIENT_SECRET` (given to `curl` on stdin, never on a command line).
+- `Profiles::republish_all` and the admin route `PROFILES_REPUBLISH`: rebuilds every published
+  profile file from D1, identical to the first publish (`ProfileStore::list` pages by account
+  id). A project calls it after changing its page template.
+- `spodeian_leptos_ui::site::SignIn` and `AccountMenu`: passkey sign-in with an emailed-link
+  fallback, and export, sign-out and delete, as plain markup plus one inline script (no wasm).
+  Events `sk-account-changed` and `sk-account-ending` tell the app and other tabs.
+  `spodeian_site::FORGET_ACCOUNT_JS`. Fixture `site-accounts`.
+- `spodeian_ui::site::account_menu`, with `Account` and `AccountAction`: sign in, or export,
+  sign out and delete (after typing the name), for the egui adapter.
+- Accounts: `EXPORT` (everything held about the signed-in member, as a download) and
+  `DELETE_ACCOUNT` (the member types their own name; their account, passkeys and sessions go
+  in one transaction). `Passkeys::holds` registers a `UserData` for other places that keep a
+  member's data, so export includes it and deletion erases it first. `AccountStore` gains
+  `account` and `delete_user`; an implementation outside core must add them.
+
+## [4.3.0] - 2026-12-12
+
+`spodeian-ui` is 1.3. Everything below is for the site kit and is new; nothing existing changes.
+
+### Added
+
+- `Blocks`: the content blocks drawn as a page body, for projects that write no views.
+- `spodeian_site::client`: `Endpoint` and `ApiClient`, a typed call to the site's Worker from
+  the browser, and with feature `native` from desktop and mobile apps (`ApiClient::at`).
+- `spodeian_site::web::bridge`: typed messages between a page and a surface.
+- Embedded egui surfaces: the `EguiSurface` component and `spodeian_ui::web::run_surface`
+  (feature `surface`). Tab and Escape leave a surface, and skip links pass it.
+- `spodeian-site` feature `accounts`: passkey register and sign-in (`server::Passkeys`,
+  `D1Accounts`, `ACCOUNTS_SCHEMA`). A project using it must patch `webauthn-rs-core`; see
+  `vendor/webauthn-rs-core/PATCH.md`.
+- Sessions: a `__Host-` cookie, `me`, session list, ending and sign-out routes, and
+  `web::accounts::forget_account`. `Auth::Session` routes now work.
+- Emailed one-time sign-in links (`Passkeys::email_links`), the fallback to passkeys.
+- Accounts: Turnstile on registering and on asking for a link (`Passkeys::new` takes one);
+  signed-in routes are rate-limited per account as well as per address.
+
+## [4.2.0] - 2026-12-11
+
+`spodeian-ui` is 1.2.
+
+### Added
+
 - `spodeian-ui`: the `site` feature (`site_top_bar`, `prefs_menu`, `about_window`,
   `apply_prefs`, `draft`, `storage_panel`) and the `accesskit` feature
   (`web::install_accesskit`).

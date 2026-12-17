@@ -41,3 +41,25 @@ branch = "dev"
 [[dependent]]
 repo = "Spodeian/efficient-leptos-template"
 branch = "dev"
+
+[[dependent]]
+repo = "Spodeian/Risky-Business"
+branch = "dev"
+
+# These take only the shared files (plan §18.8).
+
+[[tooling]]
+repo = "Spodeian/spodeian-labs"
+branch = "dev"
+
+[[tooling]]
+repo = "Spodeian/ai-tests"
+branch = "dev"
+
+[[tooling]]
+repo = "Spodeian/egui-web-accesskit"
+branch = "main"
+
+[[tooling]]
+repo = "Spodeian/egui-focus-recovery"
+branch = "main"

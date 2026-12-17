@@ -1,0 +1,15 @@
+# This repo's settings (ecosystem plan §18.8). Classes decide what changed lines need (§18.2):
+# the longest matching path wins, and anything not listed is standard.
+kind = "library"
+live_client_site = false
+coverage = 83 # total line coverage; a release may not fall more than a point below it
+
+[classes]
+critical = [
+  "crates/spodeian-persist/",
+  "crates/spodeian-site/src/server",
+  "crates/spodeian-provenance/",
+]
+standard = ["crates/"]
+surface = ["crates/spodeian-audit/src/bin/", "crates/spodeian-leptos-ui/examples/"]
+experiment = []

@@ -6,8 +6,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use leptos::prelude::*;
-use site::SITE;
-use spodeian_leptos_ui::site::{PageMeta, SiteShell, render_document};
+use site::{SITE, blocks_for};
+use spodeian_leptos_ui::site::{Blocks, PageMeta, SiteShell, render_document};
 use spodeian_site::build::pipeline::Error;
 use spodeian_site::build::xtask::{XtaskConfig, main_with};
 use spodeian_site::manifest::PageDef;
@@ -24,6 +24,7 @@ fn render(page: &PageDef) -> Result<String, Error> {
                     <PageMeta site=&SITE page=page />
                     <h1>{page.title}</h1>
                     <p>{page.description}</p>
+                    <Blocks site=&SITE blocks=blocks_for(page.id) />
                 </SiteShell>
             }
         })

@@ -233,7 +233,7 @@ impl Enquiry {
     }
 }
 
-fn plausible_email(address: &str) -> bool {
+pub(super) fn plausible_email(address: &str) -> bool {
     address.len() <= 254
         && !address.contains(char::is_whitespace)
         && !address.contains([',', ';', '<', '>'])

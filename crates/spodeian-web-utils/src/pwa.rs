@@ -131,14 +131,12 @@ pub fn precache_url(site_root: &Path, file: &Path) -> Option<String> {
         "index.html" => "/".to_string(),
         "404.html" => "/404.html".to_string(),
         other => match other.strip_suffix(".html") {
-            Some(page) => {
-                let normalized = page.strip_suffix("/index").unwrap_or(page);
-                if normalized.is_empty() {
-                    "/".to_string()
-                } else {
-                    format!("/{normalized}")
-                }
-            }
+            // A folder's index is served at the folder, with its slash: a page cached
+            // without it is never found again offline.
+            Some(page) => match page.strip_suffix("/index") {
+                Some(dir) => format!("/{dir}/"),
+                None => format!("/{page}"),
+            },
             None => format!("/{other}"),
         },
     })
@@ -403,6 +401,7 @@ mod tests {
         let url = |p: &str| precache_url(root, &root.join(p));
         assert_eq!(url("index.html").as_deref(), Some("/"));
         assert_eq!(url("about.html").as_deref(), Some("/about"));
+        assert_eq!(url("app/index.html").as_deref(), Some("/app/"));
         assert_eq!(url("404.html").as_deref(), Some("/404.html"));
         assert_eq!(
             url("pkg/web.abc.wasm").as_deref(),
