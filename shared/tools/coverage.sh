@@ -8,7 +8,8 @@
 #   bash tools/coverage.sh total <lcov>        no more than a point below repo.toml's coverage
 #
 # A line that can't sensibly be tested carries "// no-cover: reason". A changed critical file that
-# no test builds (wasm only, a feature off, build.rs) fails unless it says "// no-cover-file: reason".
+# no test builds (wasm only, a feature off, build.rs) fails unless it says "// no-cover-file: reason"
+# or has nothing to run (no function or closure: re-exports, types, constants).
 # shortcut: in a file that is partly built, lines left out of the build are not judged.
 set -euo pipefail
 toml=tools/repo.toml
@@ -91,10 +92,14 @@ case ${1:-} in
         for (p in class) if (index(f, p) == 1 && length(p) > best) { best = length(p); kind = class[p] }
         return kind
       }
-      function excused(f,   l, found) {
-        while ((getline l < f) > 0) if (l ~ /\/\/ no-cover-file: ./) found = 1
+      function excused(f,   l, found, runs) {
+        while ((getline l < f) > 0) {
+          if (l ~ /\/\/ no-cover-file: ./) found = 1
+          sub(/\/\/.*/, "", l)
+          if (l ~ /(^|[^A-Za-z0-9_])fn[ \t<(]|\|/) runs = 1
+        }
         close(f)
-        return found
+        return found || !runs
       }
       BEGIN {
         n = split(classes, rows, "\n")

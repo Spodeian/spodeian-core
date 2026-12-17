@@ -226,9 +226,10 @@ run_tests() {
   fi
 }
 
-# What a step's result depends on: the files, apart from text, and Cargo.lock by itself for a
-# repo that does not commit it, and the crates covered, so a narrowed pass never counts for all.
-_inputs=$(git ls-tree -r HEAD | grep -vE $'\t(CHANGELOG\\.md$|docs/|\\.github/)' | git hash-object --stdin
+# What a step's result depends on: the files, apart from the changelog, and Cargo.lock by itself
+# for a repo that does not commit it, and the crates covered, so a narrowed pass never counts for
+# all. docs/ and .github/ count, because a step may read them (a repo's file size check does).
+_inputs=$(git ls-tree -r HEAD | grep -vE $'\tCHANGELOG\\.md$' | git hash-object --stdin
   rustc -vV 2>/dev/null
   [ ! -f Cargo.lock ] || git hash-object Cargo.lock
   echo "${PKGS[*]}")
