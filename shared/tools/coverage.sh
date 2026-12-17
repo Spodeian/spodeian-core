@@ -9,7 +9,7 @@
 #
 # A line that can't sensibly be tested carries "// no-cover: reason". A changed critical file that
 # no test builds (wasm only, a feature off, build.rs) fails unless it says "// no-cover-file: reason"
-# or has nothing to run (no function or closure: re-exports, types, constants).
+# or has nothing to run (no function, closure or macro call: re-exports, types, constants).
 # shortcut: in a file that is partly built, lines left out of the build are not judged.
 set -euo pipefail
 toml=tools/repo.toml
@@ -92,14 +92,17 @@ case ${1:-} in
         for (p in class) if (index(f, p) == 1 && length(p) > best) { best = length(p); kind = class[p] }
         return kind
       }
-      function excused(f,   l, found, runs) {
+      function excused(f,   l, found, read, runs) {
         while ((getline l < f) > 0) {
+          read = 1
           if (l ~ /\/\/ no-cover-file: ./) found = 1
+          gsub(/"([^"\\]|\\.)*"/, "\"\"", l) # a "//" inside a string is not a comment
           sub(/\/\/.*/, "", l)
-          if (l ~ /(^|[^A-Za-z0-9_])fn[ \t<(]|\|/) runs = 1
+          # A function, a closure or a macro call (which can expand to either) is code to run.
+          if (l ~ /(^|[^A-Za-z0-9_])fn[ \t<(]|\||[A-Za-z_][A-Za-z0-9_]*![ \t]*[({[]/) runs = 1
         }
         close(f)
-        return found || !runs
+        return found || (read && !runs)
       }
       BEGIN {
         n = split(classes, rows, "\n")

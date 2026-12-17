@@ -59,7 +59,7 @@ grep -q '^PASS scope' "$tmp/out" || fail "a step may read docs/, so a change the
 git switch -q -C t origin/dev && mkdir -p fixtures/site/src b/src/m &&
   echo '// x' >fixtures/site/src/main.rs && echo '// x' >>b/src/lib.rs && echo '// x' >b/src/m/two.rs &&
   git add -A && git commit -qm fixture && run --quick || fail "a fixture site change passes"
-only "-p b" "a fixture site widens nothing, and two files of one crate name it once"
+only "-p b" "a fixture site widens nothing"
 
 # Dependents through a feature only, moved files, crates cargo cannot place, unknown --with.
 git switch -q dev
@@ -117,6 +117,8 @@ printf 'pub use crate::web::{\n    extra, // fn( in a comment\n};\n' >a/src/reex
 bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out" || fail "a critical file with nothing to run passes"
 echo 'static S: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| 1);' >>a/src/reexport.rs
 if bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out"; then fail "but not one with a closure"; fi
+printf 'pub use a::b;\nconst U: &str = "https://x";\nroutes! { get => h }\n' >a/src/reexport.rs
+if bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out"; then fail "nor one with a macro call"; fi
 git rm -qf a/src/reexport.rs
 printf '[classes]\n  critcal = ["a/"]\n' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "a misspelled class is refused"; fi
