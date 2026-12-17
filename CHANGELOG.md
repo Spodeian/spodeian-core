@@ -18,6 +18,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   §18.5). `merge.sh` is the way into `dev`, and never merges into `main`.
 
 ### Fixed
+- `tools/local-ci.sh`: incremental builds and `rust-lld` linking make a warm one-crate quick run
+  in core take 54 s instead of 127 s; a change inside a fixture site no longer widens a quick run.
+- `tools/local-ci.sh`: a passed step is no longer reused after a change in `docs/` or `.github/`, and
+  `tools/coverage.sh` no longer fails a critical file that holds nothing to run (re-exports only).
 - `spodeian-site`: on sites sharing a cookie domain, the shared preferences cookie now wins over a
   site's own `localStorage`, so a change made on one app is not undone by another.
 - `tools/local-ci.sh`: runs fewer build jobs when free memory is low, so a good commit no longer
