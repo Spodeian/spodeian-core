@@ -200,7 +200,8 @@ where
 pub struct BuildOptions {
     /// Leave out fmt and clippy, for a caller that already ran them on this tree.
     pub skip_check: bool,
-    /// Build for tests: dev profile, no LTO, `wasm-opt` or Worker size probe. [`Env`] still decides
+    /// Build for tests: the cheapest profile that still runs under `wrangler`, and no Worker
+    /// size probe. [`Env`] still decides
     /// the content checks and `cfg`s. The output is never deployable.
     pub test: bool,
 }
@@ -551,7 +552,13 @@ fn client_steps(project: &Project<'_>, client: Client, target: &Path, release: b
         Client::None => Vec::new(),
         Client::Islands | Client::Hydrate => {
             let args = ["leptos", "build", "--frontend-only"].map(OsString::from);
-            vec![step("cargo", root, optimised(args.to_vec()))]
+            let mut args = args.to_vec();
+            // Even under `--test`: cargo-leptos's dev builds erase component types in the
+            // browser only, so they cannot hydrate the pre-rendered pages.
+            if project.env != Env::Dev {
+                args.push("--release".into());
+            }
+            vec![step("cargo", root, args)]
         }
         Client::Csr => vec![trunk(root, "/")],
     };
@@ -622,13 +629,17 @@ const PREVIEW_PROFILE: [(&str, &str); 3] = [
     ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s"),
 ];
 
-/// The dev profile as `--test` needs it. Unoptimised egui wasm is over Cloudflare's 25 MiB
+/// The profiles as `--test` needs them. Unoptimised egui wasm is over Cloudflare's 25 MiB
 /// asset limit, and Leptos's debug-only hydration checks reject pages that release builds run.
-const TEST_PROFILE: [(&str, &str); 4] = [
+/// The release values are for cargo-leptos, which stays in release (see `client_steps`).
+const TEST_PROFILE: [(&str, &str); 7] = [
     ("CARGO_PROFILE_DEV_OPT_LEVEL", "1"),
     ("CARGO_PROFILE_DEV_DEBUG", "false"),
     ("CARGO_PROFILE_DEV_STRIP", "debuginfo"),
     ("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "false"),
+    ("CARGO_PROFILE_RELEASE_LTO", "false"),
+    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "256"),
+    ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "1"),
 ];
 
 pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
@@ -855,7 +866,11 @@ mod tests {
         assert!(build(&EMPTY, Client::None, true).is_empty());
         assert_eq!(
             build(&EMPTY, Client::Hydrate, false),
-            ["cargo leptos build --frontend-only"]
+            ["cargo leptos build --frontend-only --release"]
+        );
+        assert_eq!(
+            build(&EMPTY, Client::Csr, false),
+            ["trunk build --public-url / --dist r/dist/public/"]
         );
         assert_eq!(
             build(&SITE, Client::Csr, true),
