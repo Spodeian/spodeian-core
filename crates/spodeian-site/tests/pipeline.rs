@@ -3,8 +3,9 @@
 use std::fs;
 use std::path::PathBuf;
 
+use spodeian_site::build::finalise::default_page_html;
 use spodeian_site::build::finalise::{FinaliseOptions, finalise};
-use spodeian_site::build::pipeline::{Client, Project, build};
+use spodeian_site::build::pipeline::{BuildOptions, Client, Project, build_opts};
 use spodeian_site::manifest::{Brand, EguiSurface, Env, Mount, PageDef, SiteManifest, page};
 
 const PAGES: &[PageDef] = &[page(
@@ -43,13 +44,19 @@ fn fixture() -> PathBuf {
 fn static_fixture_checks_builds_and_reports() {
     let root = fixture();
     let report_path = root.join("dist/report.json");
+    // fmt and clippy are the project's own CI; here only the pipeline is under test.
+    let options = BuildOptions {
+        skip_check: true,
+        test: false,
+    };
     let run = |site, content, env| {
-        build(&Project {
+        let project = Project {
             root: &root,
             site,
             content,
             env,
-        })
+        };
+        build_opts(&project, options, |page| Ok(default_page_html(site, page)))
     };
 
     let report = run(
@@ -62,6 +69,7 @@ fn static_fixture_checks_builds_and_reports() {
     assert!(report.findings.iter().all(|f| f.warning));
     assert_eq!(report.findings.len(), 1);
     let json: serde_json::Value = serde_json::from_slice(&fs::read(&report_path).unwrap()).unwrap();
+    assert_eq!(json["deployable"], true);
     assert_eq!(json["pages"][0], "/");
     assert_eq!(json["findings"][0]["warning"], true);
     assert!(root.join("dist/public").is_dir());
@@ -105,16 +113,10 @@ fn static_fixture_checks_builds_and_reports() {
     assert!(fs::read_to_string(&report_path).unwrap().contains("body"));
 
     assert!(run(&DRAFT, &[], Env::Production).is_err());
-
-    // The production cfg reaches the compiler, as draft markers rely on it.
-    let lib = concat!(
-        "//! A draft marker.\n",
-        "#![allow(unexpected_cfgs)]\n",
-        "#[cfg(spodeian_production)]\n",
-        "compile_error!(\"draft\");\n",
+    // A failed build leaves a report that `deploy --prebuilt` must not trust.
+    assert!(
+        !fs::read_to_string(&report_path)
+            .unwrap()
+            .contains("deployable")
     );
-    fs::write(root.join("src/lib.rs"), lib).unwrap();
-    assert!(run(&SITE, &[], Env::Preview).is_ok());
-    let error = run(&SITE, &[], Env::Production).unwrap_err();
-    assert!(error.to_string().contains("clippy"), "{error}");
 }

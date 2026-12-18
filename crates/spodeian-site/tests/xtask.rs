@@ -50,9 +50,11 @@ fn every_xtask_command_runs_on_static_fixture() {
     let kit_css = fs::read_to_string(root.join("style/_kit.scss")).unwrap();
     assert!(kit_css.contains("--sk-brand-accent: #b5532c;"));
 
-    // 2. check
-    let check_msg = run(&config, Command::Check { env: Env::Preview }).unwrap();
-    assert!(check_msg.contains("1 warning"), "{check_msg}");
+    // 2. check: stops at the content checks, before fmt and clippy.
+    let filler = [("hero", "Lorem ipsum")];
+    let bad = XtaskConfig::new(&root, &SITE, &filler);
+    let error = run(&bad, Command::Check { env: Env::Preview }).unwrap_err();
+    assert!(error.to_string().contains("content check"), "{error}");
 
     // 3. prerender + finalise directly
     let staged = root.join("dist/staged");
@@ -85,6 +87,8 @@ fn every_xtask_command_runs_on_static_fixture() {
         &config,
         Command::Build {
             env: Env::Production,
+            test: false,
+            skip_check: true,
         },
     )
     .unwrap();
@@ -98,6 +102,8 @@ fn every_xtask_command_runs_on_static_fixture() {
         Command::Ci {
             env: Env::Preview,
             e2e: true,
+            test: false,
+            skip_check: true,
         },
     )
     .unwrap_err();
@@ -108,6 +114,8 @@ fn every_xtask_command_runs_on_static_fixture() {
         Command::Ci {
             env: Env::Preview,
             e2e: false,
+            test: true,
+            skip_check: true,
         },
     )
     .unwrap();

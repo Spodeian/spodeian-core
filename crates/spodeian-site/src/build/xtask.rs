@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use super::deploy;
 use super::finalise::{self, FinaliseOptions};
-use super::pipeline::{self, Client, Error, Project, build_id, metadata, step};
+use super::pipeline::{self, BuildOptions, Client, Error, Project, build_id, metadata, step};
 use crate::manifest::{Env, PageDef, SiteManifest};
 
 /// Settings passed by a project's `xtask` binary to [`run`] / [`run_with`].
@@ -71,6 +71,10 @@ pub enum Command {
     Build {
         /// Target environment (`SITE_ENV`).
         env: Env,
+        /// `--test`: unoptimised, for tests; never deployable.
+        test: bool,
+        /// `--skip-check`: fmt and clippy already ran on this tree.
+        skip_check: bool,
     },
     /// Content checks, manifest validation, fmt, and mode clippy.
     Check {
@@ -83,6 +87,10 @@ pub enum Command {
         env: Env,
         /// Also run Playwright in `e2e/`, whose `webServer` starts `xtask serve`.
         e2e: bool,
+        /// `--test`: unoptimised build; posts no status.
+        test: bool,
+        /// `--skip-check`: no fmt or clippy; posts no status.
+        skip_check: bool,
     },
     /// Renders every `Render::Build` page into `public/`.
     Prerender {
@@ -116,6 +124,8 @@ pub enum Command {
     Deploy {
         /// Target environment; required.
         env: Env,
+        /// `--prebuilt`: upload the finished `dist/` of this commit instead of building.
+        prebuilt: bool,
     },
     /// Serves `dist/` as deployed, with local bindings.
     Serve {
@@ -194,13 +204,20 @@ where
     match sub {
         "build" => {
             let mut env = Env::Preview;
+            let (mut test, mut skip_check) = (false, false);
             while let Some(arg) = iter.next() {
                 match arg {
                     "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
+                    "--test" => test = true,
+                    "--skip-check" => skip_check = true,
                     other => return Err(Error(format!("unexpected argument for build: {other}"))),
                 }
             }
-            Ok(Command::Build { env })
+            Ok(Command::Build {
+                env,
+                test,
+                skip_check,
+            })
         }
         "check" => {
             let mut env = Env::Preview;
@@ -214,15 +231,22 @@ where
         }
         "ci" => {
             let mut env = Env::Preview;
-            let mut e2e = false;
+            let (mut e2e, mut test, mut skip_check) = (false, false, false);
             while let Some(arg) = iter.next() {
                 match arg {
                     "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
                     "--e2e" => e2e = true,
+                    "--test" => test = true,
+                    "--skip-check" => skip_check = true,
                     other => return Err(Error(format!("unexpected argument for ci: {other}"))),
                 }
             }
-            Ok(Command::Ci { env, e2e })
+            Ok(Command::Ci {
+                env,
+                e2e,
+                test,
+                skip_check,
+            })
         }
         "prerender" => {
             let mut out = None;
@@ -278,17 +302,21 @@ where
             Ok(Command::NewPage { id, title })
         }
         "deploy" | "serve" | "seed" | "rollback" | "doctor" => {
-            let mut env = None;
+            let (mut env, mut prebuilt) = (None, false);
             while let Some(arg) = iter.next() {
                 match arg {
                     "--env" => env = Some(parse_env(&next_flag_value("--env", &mut iter)?)?),
+                    "--prebuilt" if sub == "deploy" => prebuilt = true,
                     other => return Err(Error(format!("unexpected argument for {sub}: {other}"))),
                 }
             }
             // What changes a deployment names its target; local tools default to dev.
             let named = || env.ok_or_else(|| Error(format!("{sub} needs --env")));
             Ok(match sub {
-                "deploy" => Command::Deploy { env: named()? },
+                "deploy" => Command::Deploy {
+                    env: named()?,
+                    prebuilt,
+                },
                 "rollback" => Command::Rollback { env: named()? },
                 "doctor" => Command::Doctor {
                     env: env.unwrap_or(Env::Preview),
@@ -363,12 +391,12 @@ fn validate_page_id(id: &str) -> Result<(), Error> {
     }
 }
 
-/// `target/ci/<sha>`: `pass`, `pass e2e` or `fail`; `unrecorded` if the run was not of a clean
+/// `target/ci/<sha>`: `pass`, `pass e2e`, `pass partial` or `fail`; `unrecorded` if the run was not of a clean
 /// commit, so nothing can mistake it for one.
 fn record_ci(
     root: &Path,
     commit: Option<&str>,
-    e2e: bool,
+    passed: &str,
     result: &Result<(), Error>,
 ) -> Result<PathBuf, Error> {
     let name = commit.map_or_else(|| build_id(root), str::to_string);
@@ -378,8 +406,7 @@ fn record_ci(
     }
     let body = match (commit, result) {
         (None, _) => "unrecorded: not a clean commit\n".to_string(),
-        (Some(_), Ok(())) if e2e => "pass e2e\n".to_string(),
-        (Some(_), Ok(())) => "pass\n".to_string(),
+        (Some(_), Ok(())) => format!("{passed}\n"),
         (Some(_), Err(err)) => format!("fail: {err}\n"),
     };
     fs::write(&stamp, body)?;
@@ -419,7 +446,13 @@ fn scaffold_page(root: &Path, id: &str, title: &str) -> Result<String, Error> {
 }
 
 /// `check`, tests, `build` and, with `e2e`, Playwright; records and posts the result.
-fn ci<F>(config: &XtaskConfig<'_>, env: Env, e2e: bool, render_page: F) -> Result<PathBuf, Error>
+fn ci<F>(
+    config: &XtaskConfig<'_>,
+    env: Env,
+    e2e: bool,
+    options: BuildOptions,
+    render_page: F,
+) -> Result<PathBuf, Error>
 where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
@@ -430,13 +463,19 @@ where
         if e2e && !suite.is_dir() {
             return Err(Error("ci --e2e: this project has no e2e/ suite".into()));
         }
-        pipeline::check(&project)?;
+        if !options.skip_check {
+            pipeline::check(&project)?;
+        }
         pipeline::run(
             &project,
             &[step("cargo", config.root, ["test", "--workspace"])],
         )?;
-        // `check` above already ran fmt and clippy on this tree.
-        pipeline::build_inner(&project, render_page, false)?;
+        // fmt and clippy ran above, or the caller says they already have.
+        let options = BuildOptions {
+            skip_check: true,
+            ..options
+        };
+        pipeline::build_opts(&project, options, render_page)?;
         if e2e {
             let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
             pipeline::run(&project, &[step(npx, &suite, ["playwright", "test"])])?;
@@ -445,10 +484,16 @@ where
     })();
     // The same commit, still clean: a checkout or an edit during the run voids the result.
     let commit = before.filter(|sha| deploy::checked_commit(config.root).as_ref() == Some(sha));
-    let stamp = record_ci(config.root, commit.as_deref(), e2e, &outcome)?;
+    // A partial run must not satisfy the status that guards `main`.
+    let partial = options.test || options.skip_check;
+    let passed = match (partial, e2e) {
+        (true, _) => "pass partial",
+        (false, true) => "pass e2e",
+        (false, false) => "pass",
+    };
+    let stamp = record_ci(config.root, commit.as_deref(), passed, &outcome)?;
     match &commit {
-        // A run without e2e must not satisfy the status that guards `main`.
-        Some(sha) if e2e || !config.root.join("e2e").is_dir() => {
+        Some(sha) if !partial && (e2e || !config.root.join("e2e").is_dir()) => {
             deploy::post_status(config.root, sha, outcome.is_ok());
         }
         Some(_) => {}
@@ -472,8 +517,13 @@ where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
     match cmd {
-        Command::Build { env } => {
-            let report = pipeline::build_with(&config.project(env), render_page)?;
+        Command::Build {
+            env,
+            test,
+            skip_check,
+        } => {
+            let options = BuildOptions { skip_check, test };
+            let report = pipeline::build_opts(&config.project(env), options, render_page)?;
             Ok(format!(
                 "built {} page(s) into {}/dist ({}, api={})",
                 report.pages.len(),
@@ -486,25 +536,36 @@ where
             let findings = pipeline::check(&config.project(env))?;
             Ok(format!("check passed ({} warning(s))", findings.len()))
         }
-        Command::Ci { env, e2e } => {
-            let stamp = ci(config, env, e2e, render_page)?;
+        Command::Ci {
+            env,
+            e2e,
+            test,
+            skip_check,
+        } => {
+            let options = BuildOptions { skip_check, test };
+            let stamp = ci(config, env, e2e, options, render_page)?;
             Ok(format!("ci passed (recorded at {})", stamp.display()))
         }
-        Command::Deploy { env } => {
+        Command::Deploy { env, prebuilt } => {
             if env == Env::Production {
                 deploy::production_gate(config.root)?;
             }
             let project = config.project(env);
-            let report = pipeline::build_with(&project, render_page)?;
-            let url = deploy::deploy(&project, &report)?;
-            Ok(format!("deployed {} to {url}", report.build_id))
+            let build_id = if prebuilt {
+                pipeline::prebuilt(&project)?
+            } else {
+                pipeline::build_with(&project, render_page)?.build_id
+            };
+            let url = deploy::deploy(&project, &build_id)?;
+            Ok(format!("deployed {build_id} to {url}"))
         }
         Command::Serve { env } => deploy::serve(&config.project(env)),
         Command::Seed { env } => deploy::seed(&config.project(env)),
         Command::Republish { env, url } => deploy::republish(&config.project(env), url.as_deref()),
         Command::Rollback { env } => deploy::rollback(&config.project(env)),
         Command::Release => deploy::release(config.root, || {
-            ci(config, Env::Production, true, render_page).map(|_| ())
+            let options = BuildOptions::default();
+            ci(config, Env::Production, true, options, render_page).map(|_| ())
         }),
         Command::Doctor { env } => deploy::doctor(&config.project(env)),
         Command::Prerender { out } => {
@@ -589,7 +650,9 @@ mod tests {
         assert_eq!(
             parse_args(["build", "--env", "production"]).unwrap(),
             Command::Build {
-                env: Env::Production
+                env: Env::Production,
+                test: false,
+                skip_check: false
             }
         );
         assert_eq!(
@@ -597,10 +660,12 @@ mod tests {
             Command::Check { env: Env::Preview }
         );
         assert_eq!(
-            parse_args(["ci", "--e2e", "--env", "dev"]).unwrap(),
+            parse_args(["ci", "--e2e", "--env", "dev", "--test", "--skip-check"]).unwrap(),
             Command::Ci {
                 env: Env::Dev,
-                e2e: true
+                e2e: true,
+                test: true,
+                skip_check: true
             }
         );
         assert_eq!(
@@ -620,8 +685,11 @@ mod tests {
         );
         assert_eq!(parse_args(["css"]).unwrap(), Command::Css { out: None });
         assert_eq!(
-            parse_args(["deploy", "--env", "preview"]).unwrap(),
-            Command::Deploy { env: Env::Preview }
+            parse_args(["deploy", "--env", "preview", "--prebuilt"]).unwrap(),
+            Command::Deploy {
+                env: Env::Preview,
+                prebuilt: true
+            }
         );
         assert_eq!(
             parse_args(["seed"]).unwrap(),
@@ -646,6 +714,7 @@ mod tests {
             &["deploy"][..],
             &["rollback"],
             &["doctor", "x"],
+            &["serve", "--prebuilt"],
             &["republish"],
             &["republish", "--env", "dev", "extra"],
         ] {

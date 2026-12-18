@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian-site`: `xtask build` and `xtask ci` take `--test` (unoptimised, never deployable) and
+  `--skip-check`; `xtask deploy --prebuilt` uploads the finished `dist/` of the commit, and
+  `project.yml` now builds once. Preview builds use thin LTO, 16 codegen units and `opt-level = "s"`.
+  **Breaking:** `Command::Build`, `Ci` and `Deploy` have new fields.
 - `spodeian-persist`: `OpenOptions::with_dir` chooses the folder a native `AppStore` keeps its state
   in; Android and iOS need it.
 - `spodeian-leptos-ui`: turning on both `csr` and `hydrate` is now a compile error with a clear message, and docs.rs builds with `ssr`.

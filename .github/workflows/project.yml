@@ -54,6 +54,14 @@ jobs:
         with:
           name: report-${{ github.job }}
           path: dist/report.json
+      # What passed is what ships: `deploy` uploads this instead of building again.
+      - uses: actions/upload-artifact@v6
+        if: inputs.deploy && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: dist
+          path: dist
+          include-hidden-files: true # dist/public/.well-known/
+          if-no-files-found: error
 
   deploy:
     if: inputs.deploy && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -64,21 +72,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - run: rustup show && rustup target add wasm32-unknown-unknown
+      - run: rustup show
       - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: ${{ inputs.tools }}
-      - id: wasm-bindgen
-        run: echo "version=$(cargo pkgid wasm-bindgen | sed 's/.*[@#]//')" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - uses: actions/setup-node@v6
         with:
           node-version: lts/*
       - run: npm ci
-      - run: cargo xtask deploy --env production
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: dist
+      - run: cargo xtask deploy --env production --prebuilt
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

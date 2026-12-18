@@ -11,7 +11,7 @@ use std::process::Command;
 use std::{fs, thread, time::Duration};
 
 use super::launch;
-use super::pipeline::{Error, Project, Report, Shape, metadata};
+use super::pipeline::{Error, Project, Shape, api_mode, metadata};
 use crate::manifest::Env;
 
 /// Node tools are `.cmd` shims on Windows, which `Command` only finds by their full name.
@@ -261,7 +261,7 @@ fn workers_dev_url(output: &str) -> Option<String> {
 }
 
 /// Stages 5–7 on a finished build. Returns the URL that was checked.
-pub(crate) fn deploy(project: &Project<'_>, report: &Report) -> Result<String, Error> {
+pub(crate) fn deploy(project: &Project<'_>, build_id: &str) -> Result<String, Error> {
     let root = project.root;
     let (shape, _) = metadata(root)?;
     let environment = wrangler_env(&shape, project.env);
@@ -301,7 +301,7 @@ pub(crate) fn deploy(project: &Project<'_>, report: &Report) -> Result<String, E
         workers_dev_url(&output)
             .ok_or_else(|| Error("wrangler named no workers.dev URL to check".into()))?
     };
-    smoke(project, &shape, report, &url)?;
+    smoke(project, &shape, build_id, &url)?;
     Ok(url)
 }
 
@@ -352,11 +352,11 @@ struct Expect<'a> {
 
 /// Stage 7: every sitemap page and `/api/health`, with the build, mode and `noindex` of the
 /// environment.
-fn smoke(project: &Project<'_>, shape: &Shape, report: &Report, url: &str) -> Result<(), Error> {
+fn smoke(project: &Project<'_>, shape: &Shape, build_id: &str, url: &str) -> Result<(), Error> {
     let production = project.env == Env::Production;
     let mut wanted = vec![Expect {
         path: "/.well-known/spodeian-app.json",
-        body: Some(format!("\"build\": \"{}\"", report.build_id)),
+        body: Some(format!("\"build\": \"{build_id}\"")),
     }];
     wanted.extend(
         project
@@ -372,7 +372,10 @@ fn smoke(project: &Project<'_>, shape: &Shape, report: &Report, url: &str) -> Re
     if shape.worker {
         wanted.push(Expect {
             path: "/api/health",
-            body: Some(format!("\"mode\":\"{}\"", report.api_mode)),
+            body: Some(format!(
+                "\"mode\":\"{}\"",
+                api_mode(shape.worker, project.env)
+            )),
         });
     }
     fs::create_dir_all(project.root.join("target"))?;
