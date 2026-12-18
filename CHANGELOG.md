@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian-persist`: `OpenOptions::with_dir` chooses the folder a native `AppStore` keeps its state
+  in; Android and iOS need it.
 - `spodeian-leptos-ui`: turning on both `csr` and `hydrate` is now a compile error with a clear message, and docs.rs builds with `ssr`.
 - `spodeian-tokens`: a `std` feature, on by default. Without it the crate is `no_std` with `alloc`, and `CliAccessibility::new` is left out.
 - One-page `AGENTS.md` (with `CLAUDE.md` pointing to it), shared by every repo; the copy refuses to overwrite a repo's own.
@@ -18,6 +20,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   §18.5). `merge.sh` is the way into `dev`, and never merges into `main`.
 
 ### Fixed
+- `spodeian-persist`: on iOS, `resolve_app_data_dir` is under `Library/Application Support`. It
+  pointed into the top of the app's container, where a device lets nothing be written.
 - `spodeian-site`, `spodeian-leptos-ui`: an emailed sign-in link now carries its address
   (`#{token}.{address}`), `SignIn` shows that address before it posts, and `email-link-finish`
   takes `{"token","email"}` and refuses any other address. Someone can no longer send a

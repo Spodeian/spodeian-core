@@ -30,6 +30,8 @@ use web_time::Instant;
 pub const DEFAULT_SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 
 const LEGACY_DB_PREFIX: &str = "idb:";
+#[cfg(not(target_arch = "wasm32"))]
+const DIR_PREFIX: &str = "dir:";
 
 #[cfg(target_arch = "wasm32")]
 const IDB_STORE_NAME: &str = "state";
@@ -73,6 +75,7 @@ pub struct OpenOptions {
     /// Application / site identifier (`SITE.id`), used to derive storage names.
     pub id: String,
     /// Legacy storage keys / filenames to probe and clean up if primary state is missing.
+    /// It also carries [`Self::with_legacy_database`] and `with_dir`, so set it through the builders.
     pub legacy_keys: Vec<String>,
     /// Minimum interval between debounced writes in [`AppStore::save_if_due`].
     pub debounce: Duration,
@@ -94,8 +97,8 @@ impl OpenOptions {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        // A database set by `with_legacy_database` stays, whichever call came first.
-        self.legacy_keys.retain(|k| k.starts_with(LEGACY_DB_PREFIX));
+        // What `with_legacy_database` and `with_dir` set stays, whichever call came first.
+        self.legacy_keys.retain(|k| is_option_entry(k));
         self.legacy_keys.extend(keys.into_iter().map(Into::into));
         self
     }
@@ -112,11 +115,33 @@ impl OpenOptions {
         self
     }
 
+    /// Keeps the state in `dir` instead of [`resolve_app_data_dir`]. Native only.
+    ///
+    /// Android and iOS need this: pass the app's internal data folder.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_dir(mut self, dir: impl AsRef<Path>) -> Self {
+        // Carried in `legacy_keys`, like the database above. A path that is not UTF-8
+        // would be altered, which the ones Android and iOS hand out never are.
+        self.legacy_keys.retain(|k| !k.starts_with(DIR_PREFIX));
+        self.legacy_keys
+            .push(format!("{DIR_PREFIX}{}", dir.as_ref().to_string_lossy()));
+        self
+    }
+
     /// Overrides the debounce interval used by [`AppStore::save_if_due`].
     pub fn with_debounce(mut self, debounce: Duration) -> Self {
         self.debounce = debounce;
         self
     }
+}
+
+/// Whether a `legacy_keys` entry carries another option rather than a key.
+fn is_option_entry(key: &str) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if key.starts_with(DIR_PREFIX) {
+        return true;
+    }
+    key.starts_with(LEGACY_DB_PREFIX)
 }
 
 /// Resolves the per-app native data directory for `id` without extra crate dependencies.
@@ -134,11 +159,12 @@ fn native_data_root() -> Option<PathBuf> {
             .or_else(|| std::env::var_os("APPDATA"))
             .map(PathBuf::from)
     }
-    #[cfg(target_os = "macos")]
+    // iOS too: an app may not write at the top of its container.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
     {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -191,8 +217,17 @@ impl<T: StoreState> AppStore<T> {
     pub async fn open_with(options: OpenOptions) -> Result<(Self, Option<T>), StorageError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let dir = resolve_app_data_dir(&options.id);
-            let refs: Vec<&str> = options.legacy_keys.iter().map(String::as_str).collect();
+            let dir = options
+                .legacy_keys
+                .iter()
+                .find_map(|k| k.strip_prefix(DIR_PREFIX))
+                .map_or_else(|| resolve_app_data_dir(&options.id), PathBuf::from);
+            let refs: Vec<&str> = options
+                .legacy_keys
+                .iter()
+                .map(String::as_str)
+                .filter(|k| !is_option_entry(k))
+                .collect();
             Self::open_in_dir_with(dir, &options.id, &refs, options.debounce).await
         }
         #[cfg(target_arch = "wasm32")]
