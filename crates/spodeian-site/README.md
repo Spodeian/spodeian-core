@@ -10,3 +10,5 @@ Android and iOS.
 
 The `build` feature adds `build::pipeline`, for a project's `xtask`. It reads
 `[workspace.metadata.spodeian]` from the workspace `Cargo.toml`.
+`xtask build --test` compiles unoptimised for tests, `--skip-check` leaves out fmt and clippy,
+and `xtask deploy --prebuilt` uploads the `dist/` already built from this commit.

@@ -190,15 +190,31 @@ pub fn build_with<F>(project: &Project<'_>, render_page: F) -> Result<Report, Er
 where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
-    build_inner(project, render_page, true)
+    build_opts(project, BuildOptions::default(), render_page)
 }
 
-/// [`build_with`], optionally without the fmt and clippy steps, for a caller that just ran
-/// [`check`] on the same tree.
-pub(crate) fn build_inner<F>(
+/// How [`build_opts`] departs from a full build.
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BuildOptions {
+    /// Leave out fmt and clippy, for a caller that already ran them on this tree.
+    pub skip_check: bool,
+    /// Build for tests: unoptimised, no `wasm-opt`, no Worker size probe. [`Env`] still decides
+    /// the content checks and `cfg`s. The output is never deployable.
+    pub test: bool,
+}
+
+/// [`build_with`] with [`BuildOptions`].
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// As [`build`].
+pub fn build_opts<F>(
     project: &Project<'_>,
+    options: BuildOptions,
     render_page: F,
-    lint: bool,
 ) -> Result<Report, Error>
 where
     F: FnMut(&PageDef) -> Result<String, Error>,
@@ -206,6 +222,13 @@ where
     let (shape, target) = metadata(project.root)?;
     let dist = project.root.join("dist");
     let public = dist.join("public");
+    let report_path = dist.join("report.json");
+    // An old report must not vouch for the files this build is about to replace.
+    if report_path.exists() {
+        fs::remove_file(&report_path)?;
+    }
+    let commit = super::deploy::checked_commit(project.root);
+    let release = !options.test && project.env != Env::Dev;
     for old in [&public, &dist.join("worker")] {
         if old.exists() {
             fs::remove_dir_all(old)?;
@@ -216,11 +239,7 @@ where
     let mut report = Report {
         build_id: build_id(project.root),
         env: env_name(project.env),
-        api_mode: match (shape.worker, project.env) {
-            (false, _) => "off",
-            (true, Env::Production) => "live",
-            (true, _) => "preview",
-        },
+        api_mode: api_mode(shape.worker, project.env),
         sizes: BTreeMap::new(),
         findings: content_findings(project, &shape),
         pages: project.site.pages.iter().map(|p| p.path).collect(),
@@ -232,14 +251,13 @@ where
             .collect(),
         unchecked_surfaces: Vec::new(),
     };
-    let report_path = dist.join("report.json");
     let write = |report: &Report| -> Result<(), Error> {
         fs::write(&report_path, serde_json::to_vec_pretty(report)?)?;
         Ok(())
     };
     write(&report)?;
     verdict(&report.findings)?;
-    if lint {
+    if !options.skip_check {
         run(
             project,
             &check_steps(project.root, shape.client, shape.worker),
@@ -254,9 +272,10 @@ where
             fs::remove_dir_all(project.root.join(site))?;
         }
     }
-    run(project, &client_steps(project, shape.client, &target))?;
+    let client = client_steps(project, shape.client, &target, release);
+    run(project, &client)?;
     if shape.worker {
-        run(project, &[worker_step(project)])?;
+        run(project, &[worker_step(project, release)])?;
     }
     // The project's own assets, then what cargo-leptos built; rendered pages go on top.
     copy_dir(&project.root.join("public"), &public)?;
@@ -285,7 +304,7 @@ where
     sizes(&public, &public, &mut report.sizes)?;
     write(&report)?;
     finalise_res?;
-    if shape.worker {
+    if shape.worker && !options.test {
         // wrangler needs the finished `dist/public` to bundle against.
         let kib = super::deploy::worker_size(project.root, &shape, project.env)?;
         report
@@ -293,7 +312,38 @@ where
             .insert("worker (gzip)".to_string(), (kib * 1024.0) as u64);
         write(&report)?;
     }
+    if !options.test {
+        // Only a finished, optimised build gets these, so `deploy --prebuilt` can trust them.
+        let mut json = serde_json::to_value(&report)?;
+        json["deployable"] = true.into();
+        json["clean"] =
+            (commit.is_some() && commit == super::deploy::checked_commit(project.root)).into();
+        fs::write(&report_path, serde_json::to_vec_pretty(&json)?)?;
+    }
     Ok(report)
+}
+
+/// The build ID of a finished `dist/` that `deploy --prebuilt` may upload as it is.
+pub(crate) fn prebuilt(project: &Project<'_>) -> Result<String, Error> {
+    let refuse = |why: &str| Err(Error(format!("--prebuilt refused: {why}")));
+    let Ok(bytes) = fs::read(project.root.join("dist/report.json")) else {
+        return refuse("there is no dist/report.json to reuse");
+    };
+    let json: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let id = build_id(project.root);
+    if json["deployable"] != true {
+        return refuse("dist/ is not from a finished, optimised build");
+    }
+    if json["env"] != env_name(project.env) {
+        return refuse("dist/ was built for another environment");
+    }
+    if json["build_id"] != id.as_str() {
+        return refuse("dist/ was built from another commit");
+    }
+    if project.env == Env::Production && json["clean"] != true {
+        return refuse("dist/ was built from a tree with uncommitted changes");
+    }
+    Ok(id)
 }
 
 /// Prints every finding and fails if any error has no exception.
@@ -415,12 +465,8 @@ pub(crate) fn step<S: Into<OsString>>(
 }
 
 /// Stage 3 for a project with a Worker: `crates/api` into `dist/worker`.
-fn worker_step(project: &Project<'_>) -> Step {
-    let profile = if project.env == Env::Dev {
-        "--dev"
-    } else {
-        "--release"
-    };
+fn worker_step(project: &Project<'_>, release: bool) -> Step {
+    let profile = if release { "--release" } else { "--dev" };
     step(
         "worker-build",
         &project.root.join("crates").join("api"),
@@ -479,10 +525,9 @@ fn check_steps(root: &Path, client: Client, worker: bool) -> Vec<Step> {
 
 /// Leptos bundles stay where cargo-leptos puts them, for the render stage; Trunk and
 /// wasm-bindgen output goes straight to `dist/public`.
-fn client_steps(project: &Project<'_>, client: Client, target: &Path) -> Vec<Step> {
+fn client_steps(project: &Project<'_>, client: Client, target: &Path, release: bool) -> Vec<Step> {
     let root = project.root;
     let public = root.join("dist").join("public");
-    let release = project.env != Env::Dev;
     let optimised = |mut args: Vec<OsString>| {
         if release {
             args.push("--release".into());
@@ -568,16 +613,28 @@ fn production_flags(var: impl Fn(&str) -> Option<String>, host: &str) -> Vec<(St
         .to_vec()
 }
 
+/// Preview trades some size for build time (plan §11.1). Set through Cargo's variables, so every
+/// builder obeys and no project has to declare a profile.
+const PREVIEW_PROFILE: [(&str, &str); 3] = [
+    ("CARGO_PROFILE_RELEASE_LTO", "thin"),
+    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16"),
+    ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s"),
+];
+
 pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
-    let flags = if project.env == Env::Production {
-        let version = output(Command::new("rustc").arg("-vV"))?;
-        let host = version
-            .lines()
-            .find_map(|l| l.strip_prefix("host: "))
-            .ok_or_else(|| Error("rustc -vV names no host".to_string()))?;
-        production_flags(|name| env::var(name).ok(), host)
-    } else {
-        Vec::new()
+    let vars = match project.env {
+        Env::Production => {
+            let version = output(Command::new("rustc").arg("-vV"))?;
+            let host = version
+                .lines()
+                .find_map(|l| l.strip_prefix("host: "))
+                .ok_or_else(|| Error("rustc -vV names no host".to_string()))?;
+            production_flags(|name| env::var(name).ok(), host)
+        }
+        Env::Preview => PREVIEW_PROFILE
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .to_vec(),
+        Env::Dev => Vec::new(),
     };
     for s in steps {
         let line = format!("{} {:?}", s.program, s.args);
@@ -586,7 +643,7 @@ pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
             .args(&s.args)
             .current_dir(&s.dir)
             .env("SITE_ENV", env_name(project.env))
-            .envs(flags.iter().map(|(k, v)| (k, v)))
+            .envs(vars.iter().map(|(k, v)| (k, v)))
             .status()
             .map_err(|e| Error(format!("could not start {line}: {e}")))?;
         if !status.success() {
@@ -628,6 +685,15 @@ pub(crate) fn build_id(root: &Path) -> String {
             .current_dir(root),
     )
     .map_or_else(|_| "unknown".to_string(), |id| id.trim().to_string())
+}
+
+/// What `/api/health` must report.
+pub(crate) const fn api_mode(worker: bool, env: Env) -> &'static str {
+    match (worker, env) {
+        (false, _) => "off",
+        (true, Env::Production) => "live",
+        (true, _) => "preview",
+    }
 }
 
 const fn env_name(env: Env) -> &'static str {
@@ -726,8 +792,12 @@ mod tests {
             env: Env::Preview,
         };
         assert_eq!(
-            lines(&[worker_step(&project)]),
+            lines(&[worker_step(&project, true)]),
             ["worker-build --release --out-dir ../../dist/worker"]
+        );
+        assert_eq!(
+            lines(&[worker_step(&project, false)]),
+            ["worker-build --dev --out-dir ../../dist/worker"]
         );
         let html = with_prefs_scripts("<html><head><title>a</title>", project.site).unwrap();
         assert!(html.starts_with("<html><head><script>"), "{html}");
@@ -758,16 +828,18 @@ mod tests {
             content: &[],
             env,
         };
-        let build =
-            |site, client, env| lines(&client_steps(&project(site, env), client, Path::new("t")));
+        let build = |site, client, release| {
+            let project = project(site, Env::Production);
+            lines(&client_steps(&project, client, Path::new("t"), release))
+        };
         const EMPTY: SiteManifest = SiteManifest::DEFAULTS;
-        assert!(build(&EMPTY, Client::None, Env::Preview).is_empty());
+        assert!(build(&EMPTY, Client::None, true).is_empty());
         assert_eq!(
-            build(&EMPTY, Client::Hydrate, Env::Dev),
+            build(&EMPTY, Client::Hydrate, false),
             ["cargo leptos build --frontend-only"]
         );
         assert_eq!(
-            build(&SITE, Client::Csr, Env::Production),
+            build(&SITE, Client::Csr, true),
             [
                 "trunk build --public-url / --dist r/dist/public/ --release",
                 "trunk build --public-url /app/ --dist r/dist/public/app --release",
@@ -777,6 +849,64 @@ mod tests {
                  t/wasm32-unknown-unknown/release/egui_chart.wasm",
             ]
         );
+    }
+
+    /// The compiler really gets the cfg, as draft markers rely on it.
+    #[test]
+    fn production_cfg_reaches_the_compiler() {
+        let root = env::temp_dir().join(format!("spodeian-cfg-{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        let toml =
+            "[package]\nname = \"cfg\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n";
+        fs::write(root.join("Cargo.toml"), toml).unwrap();
+        let lib =
+            "#![allow(unexpected_cfgs)]\n#[cfg(spodeian_production)]\ncompile_error!(\"draft\");\n";
+        fs::write(root.join("src/lib.rs"), lib).unwrap();
+        let check = |env| {
+            let project = Project {
+                root: &root,
+                site: &SiteManifest::DEFAULTS,
+                content: &[],
+                env,
+            };
+            run(&project, &[step("cargo", &root, ["check"])])
+        };
+        assert!(check(Env::Preview).is_ok());
+        assert!(check(Env::Production).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn prebuilt_takes_only_a_finished_build_of_this_commit() {
+        let root = env::temp_dir().join(format!("spodeian-prebuilt-{}", std::process::id()));
+        fs::create_dir_all(root.join("dist")).unwrap();
+        let project = |env| Project {
+            root: &root,
+            site: &SiteManifest::DEFAULTS,
+            content: &[],
+            env,
+        };
+        let id = build_id(&root);
+        let report = |env: &str, id: &str, deployable: bool, clean: bool| {
+            let json = serde_json::json!({
+                "env": env, "build_id": id, "deployable": deployable, "clean": clean,
+            });
+            fs::write(root.join("dist/report.json"), json.to_string()).unwrap();
+        };
+        let refused = |env| prebuilt(&project(env)).unwrap_err().to_string();
+        assert!(refused(Env::Preview).contains("no dist/report.json"));
+        report("preview", &id, false, true);
+        assert!(refused(Env::Preview).contains("finished"));
+        report("preview", &id, true, false);
+        assert_eq!(prebuilt(&project(Env::Preview)).unwrap(), id);
+        assert!(refused(Env::Production).contains("another environment"));
+        report("preview", "0000", true, true);
+        assert!(refused(Env::Preview).contains("another commit"));
+        report("production", &id, true, false);
+        assert!(refused(Env::Production).contains("uncommitted"));
+        report("production", &id, true, true);
+        assert!(prebuilt(&project(Env::Production)).is_ok());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
