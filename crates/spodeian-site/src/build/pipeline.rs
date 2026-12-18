@@ -200,7 +200,7 @@ where
 pub struct BuildOptions {
     /// Leave out fmt and clippy, for a caller that already ran them on this tree.
     pub skip_check: bool,
-    /// Build for tests: unoptimised, no `wasm-opt`, no Worker size probe. [`Env`] still decides
+    /// Build for tests: dev profile, no LTO, `wasm-opt` or Worker size probe. [`Env`] still decides
     /// the content checks and `cfg`s. The output is never deployable.
     pub test: bool,
 }
@@ -272,11 +272,12 @@ where
             fs::remove_dir_all(project.root.join(site))?;
         }
     }
-    let client = client_steps(project, shape.client, &target, release);
-    run(project, &client)?;
+    let mut steps = client_steps(project, shape.client, &target, release);
     if shape.worker {
-        run(project, &[worker_step(project, release)])?;
+        steps.push(worker_step(project, release));
     }
+    let profile: &[_] = if options.test { &TEST_PROFILE } else { &[] };
+    run_with_vars(project, &steps, profile)?;
     // The project's own assets, then what cargo-leptos built; rendered pages go on top.
     copy_dir(&project.root.join("public"), &public)?;
     if matches!(shape.client, Client::Islands | Client::Hydrate) {
@@ -621,7 +622,24 @@ const PREVIEW_PROFILE: [(&str, &str); 3] = [
     ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s"),
 ];
 
+/// The dev profile as `--test` needs it. Unoptimised egui wasm is over Cloudflare's 25 MiB
+/// asset limit, and Leptos's debug-only hydration checks reject pages that release builds run.
+const TEST_PROFILE: [(&str, &str); 4] = [
+    ("CARGO_PROFILE_DEV_OPT_LEVEL", "1"),
+    ("CARGO_PROFILE_DEV_DEBUG", "false"),
+    ("CARGO_PROFILE_DEV_STRIP", "debuginfo"),
+    ("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "false"),
+];
+
 pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
+    run_with_vars(project, steps, &[])
+}
+
+fn run_with_vars(
+    project: &Project<'_>,
+    steps: &[Step],
+    extra: &[(&str, &str)],
+) -> Result<(), Error> {
     let vars = match project.env {
         Env::Production => {
             let version = output(Command::new("rustc").arg("-vV"))?;
@@ -644,6 +662,7 @@ pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
             .current_dir(&s.dir)
             .env("SITE_ENV", env_name(project.env))
             .envs(vars.iter().map(|(k, v)| (k, v)))
+            .envs(extra.iter().copied())
             .status()
             .map_err(|e| Error(format!("could not start {line}: {e}")))?;
         if !status.success() {
