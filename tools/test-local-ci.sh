@@ -82,6 +82,40 @@ if LOCAL_CI_FREE_KB=1000 run; then fail "a nearly full disk refuses to start"; f
 grep -q '15 GB' "$tmp/out" || fail "and says why"
 LOCAL_CI_FREE_KB=20000000 run --quick && grep -q '30 GB' "$tmp/out" || fail "a filling disk is noted"
 
+# The folder that stays built: used once there is a _worktrees folder, for committed work only.
+mkdir "$tmp/_worktrees"
+warm="$tmp/_worktrees/work--checks"
+checked() { [ "$(git -C "$warm" rev-parse HEAD)" = "$(git rev-parse "$1")" ] || fail "$2"; }
+git switch -q -C t origin/dev
+printf '#[test]\nfn t() { assert_eq!(1, 2); }\n' >b/src/lib.rs && git commit -qam "a failing test"
+printf '#[test]\nfn t() { assert_eq!(1, 1); }\n' >b/src/lib.rs && git commit -qam "passes now"
+run --quick --with tests || fail "a commit passes in the warm folder"
+grep -q '^checking in .*work--checks' "$tmp/out" && grep -q '^PASS tests' "$tmp/out" || fail "and was checked there"
+checked t "at the commit asked for"
+[ -f ".git/local-ci/quick/$(git rev-parse t)" ] && [ ! -d .git/local-ci/checks.lock ] || fail "its result is recorded and the lock given back"
+echo broken >>"$warm/b/src/lib.rs" && touch "$warm/b/src/extra.rs"
+git checkout -q --detach t~1
+if run --quick --with tests; then fail "an older commit's failure is not hidden by the newer build"; fi
+grep -q '^FAIL tests' "$tmp/out" || fail "because its test fails"
+checked t~1 "in the warm folder"
+[ -z "$(git -C "$warm" status --porcelain)" ] || fail "changes left in the warm folder are discarded"
+git switch -q t
+GIT_DIR="$(git rev-parse --absolute-git-dir)" run --quick --with tests || fail "a run from a git hook passes"
+checked t "and switches the warm folder"
+[ "$(git branch --show-current)" = t ] && [ -z "$(git status --porcelain)" ] || fail "never the caller's"
+mkdir .git/local-ci/checks.lock && echo 999999 >.git/local-ci/checks.lock/pid
+run --quick || fail "a dead run's lock is taken over"
+echo '// x' >>b/src/lib.rs && run --quick || fail "uncommitted work passes"
+if grep -q '^checking in' "$tmp/out"; then fail "and is checked where it is"; fi
+git checkout -q b/src/lib.rs
+rm -rf "$warm" && run --quick || fail "a deleted warm folder is made again"
+checked t "at the right commit"
+git worktree remove --force "$warm" && mkdir "$warm" && echo mine >"$warm/file"
+run --quick || fail "a folder that is not this repo's is left alone"
+grep -q '^note: could not use' "$tmp/out" && grep -qx mine "$warm/file" || fail "and the checks run in place"
+rm -rf "$tmp/_worktrees"
+git switch -q dev
+
 # The coverage gate, on a hand-written report.
 printf 'kind = "library"\n\n[classes]\ncritical = [\n  "a/",\n]\nstandard = ["b/"]\n' >tools/repo.toml
 bash tools/coverage.sh check >"$tmp/out" || fail "known keys pass"
