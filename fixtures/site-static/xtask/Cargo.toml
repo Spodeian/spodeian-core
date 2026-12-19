@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+leptos = "0.8"
+spodeian-leptos-ui = { path = "../../../crates/spodeian-leptos-ui", features = ["ssr"] }
+spodeian-site = { path = "../../../crates/spodeian-site", features = ["build"] }

@@ -1,14 +1,15 @@
-# Weekly, grouped, into `dev` (plan section 12.2). spodeian-* and sml-* are moved by the core bump PRs.
+# Monthly, grouped, into `dev` (plan section 12.2). spodeian-* and sml-* are moved by the core bump PRs.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     target-branch: dev
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       rust-minor-and-patch:
         update-types: [minor, patch]
+        exclude-patterns: ["egui*", "eframe", "leptos*", "wasm-bindgen*"]
     ignore:
       - dependency-name: "spodeian-*"
       - dependency-name: "sml-*"
@@ -16,10 +17,11 @@ updates:
     directory: /
     target-branch: dev
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       actions:
         patterns: ["*"]
+        update-types: [minor, patch]
     ignore:
       # Its tag is the toolchain version, which moves with the whole ecosystem.
       - dependency-name: "dtolnay/rust-toolchain"

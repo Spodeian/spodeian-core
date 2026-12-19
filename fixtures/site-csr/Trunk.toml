@@ -1,0 +1,3 @@
+# As the app templates lay it out: the shell lives with the browser crate.
+[build]
+target = "web/index.html"

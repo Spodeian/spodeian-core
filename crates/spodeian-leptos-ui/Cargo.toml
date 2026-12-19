@@ -1,11 +1,22 @@
 [package]
 name = "spodeian-leptos-ui"
-version = "0.1.0"
+version = "0.3.0"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Web & Leptos UI view models, DOM theme and dyslexia accessibility bridges, modal focus trapping, telemetry summaries, and error-boundary recovery helpers"
 repository.workspace = true
+
+[features]
+# The `site` module. A project picks one of `ssr`, `hydrate` or `csr`, each of which implies it.
+site = ["dep:leptos", "dep:leptos_meta", "dep:spodeian-site"]
+ssr = ["site", "leptos/ssr", "leptos_meta/ssr", "dep:any_spawner", "dep:futures", "dep:hydration_context"]
+hydrate = ["site", "leptos/hydrate"]
+csr = ["site", "leptos/csr"]
+
+# docs.rs builds with `ssr` only, since `csr` and `hydrate` cannot be on together.
+[package.metadata.docs.rs]
+features = ["ssr"]
 
 [lints]
 workspace = true
@@ -17,6 +28,21 @@ spodeian-tokens = { workspace = true }
 spodeian-telemetry = { workspace = true }
 spodeian-persist = { workspace = true }
 spodeian-web-utils = { workspace = true }
+spodeian-site = { workspace = true, optional = true }
+leptos = { version = "0.8", optional = true }
+leptos_meta = { version = "0.8", optional = true }
+any_spawner = { version = "0.3", features = ["futures-executor"], optional = true }
+futures = { version = "0.3", optional = true }
+hydration_context = { version = "0.3", optional = true }
+
+[[example]]
+name = "site_leptos"
+required-features = ["ssr"]
+
+[dev-dependencies]
+# So that `cargo test --workspace` covers the components without `--all-features`.
+spodeian-leptos-ui = { path = ".", features = ["ssr"] }
+spodeian-site = { workspace = true, features = ["build"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }

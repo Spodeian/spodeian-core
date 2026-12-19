@@ -4,6 +4,8 @@
 //!
 //! **Contexts: build**
 
+mod deploy;
 pub mod finalise;
+mod launch;
 pub mod pipeline;
 pub mod xtask;

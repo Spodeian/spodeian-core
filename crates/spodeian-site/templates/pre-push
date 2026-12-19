@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# A project's .githooks/pre-push: refuses to push to `main`, or a release tag, unless that
+# commit passed `cargo xtask ci --e2e`. Other branches are never held up.
+# Turn on per clone:  git config core.hooksPath .githooks
+set -u
+while read -r _ sha remote_ref _; do
+  case $remote_ref in
+    refs/heads/main | refs/tags/v[0-9]*) ;;
+    *) continue ;;
+  esac
+  if [ -z "${sha//0/}" ]; then
+    [ "$remote_ref" = refs/heads/main ] || continue # deleting a tag releases nothing
+    echo "pre-push: refusing to delete main" >&2
+    exit 1
+  fi
+  sha=$(git rev-parse --verify -q "$sha^{commit}") || exit 1 # an annotated tag names a tag object
+  record="target/ci/$sha"
+  if [ "$(head -n 1 "$record" 2>/dev/null)" != "pass e2e" ] && [ "$sha" = "$(git rev-parse HEAD)" ]; then
+    echo "pre-push: no passing e2e result for $sha, running the checks" >&2
+    cargo xtask ci --e2e >&2 </dev/null
+  fi
+  if [ "$(head -n 1 "$record" 2>/dev/null)" != "pass e2e" ]; then
+    echo "pre-push: $sha has not passed; check it out and run: cargo xtask ci --e2e" >&2
+    exit 1
+  fi
+done

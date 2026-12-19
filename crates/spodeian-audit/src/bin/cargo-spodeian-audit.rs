@@ -1,0 +1,101 @@
+#![forbid(unsafe_code)]
+
+#[cfg(not(target_arch = "wasm32"))]
+use spodeian_audit::{AuditConfig, FindingSeverity, audit_workspace};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+fn print_help() {
+    println!(
+        "cargo-spodeian-audit — Static Spodeian Ecosystem & Business Practice Auditor\n\
+         \nUSAGE:\n  cargo spodeian-audit [--root <DIR>] [--config <spodeian-audit.toml>]\n"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "spodeian-audit") {
+        let _ = args.next();
+    }
+
+    let mut root = PathBuf::from(".");
+    let mut config_path: Option<PathBuf> = None;
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--help" | "-h" => {
+                print_help();
+                return ExitCode::SUCCESS;
+            }
+            "--root" => {
+                let Some(val) = args.next() else {
+                    eprintln!("error: --root requires a directory path");
+                    return ExitCode::FAILURE;
+                };
+                root = PathBuf::from(val);
+            }
+            "--config" => {
+                let Some(val) = args.next() else {
+                    eprintln!("error: --config requires a file path");
+                    return ExitCode::FAILURE;
+                };
+                config_path = Some(PathBuf::from(val));
+            }
+            other => {
+                eprintln!("unknown argument: {other}");
+                print_help();
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let cfg_path = config_path.unwrap_or_else(|| root.join("spodeian-audit.toml"));
+    let config = if cfg_path.exists() {
+        match std::fs::read_to_string(&cfg_path)
+            .map_err(spodeian_audit::AuditError::from)
+            .and_then(|s| AuditConfig::from_toml_str(&s))
+        {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("failed to load {}: {e}", cfg_path.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        AuditConfig::commercial_default()
+    };
+
+    match audit_workspace(&root, &config) {
+        Ok(report) => {
+            println!(
+                "spodeian-audit: scanned {} files under scope {:?}",
+                report.files_scanned, report.scope
+            );
+            for f in &report.findings {
+                let tag = match f.severity {
+                    FindingSeverity::Error => "ERROR",
+                    FindingSeverity::Warning => "WARN",
+                };
+                eprintln!("[{tag}] {} ({}): {}", f.rule_id, f.path, f.message);
+            }
+            if report.passed() {
+                println!("spodeian-audit: PASS (0 errors)");
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            eprintln!("spodeian-audit failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() -> ExitCode {
+    print_help();
+    ExitCode::SUCCESS
+}

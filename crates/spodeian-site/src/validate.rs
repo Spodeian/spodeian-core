@@ -10,7 +10,8 @@ impl SiteManifest {
     ///
     /// # Panics
     /// Panics (at compile time, in a `const`) naming the first broken rule and the entry:
-    /// duplicate page or route ids and paths; a page path without `/`; no `/` page; a
+    /// duplicate page or route ids and paths; a page path without `/`; no `/` page; an alias that is
+    /// malformed, repeated or a page's path; a
     /// description outside 50–160 characters; a `Primary` page with no `nav_label`; a draft
     /// page when built with `--cfg spodeian_production`; an egui surface mounted on a page's
     /// path; a route with no `Trust` reason, a `GET` justified only by `SharedWrite`, or a
@@ -24,6 +25,30 @@ impl SiteManifest {
                 fail("page path must start with '/': ", page.id);
             }
             has_root |= same(page.path, "/");
+            // Each alias becomes a `_redirects` line, which wins over the page files.
+            let mut a = 0;
+            while a < page.aliases.len() {
+                let alias = page.aliases[a];
+                if !is_path(alias) {
+                    fail("alias must start with '/' and have no spaces: ", page.id);
+                }
+                let mut j = 0;
+                while j < self.pages.len() {
+                    let other = &self.pages[j];
+                    if same(alias, other.path) {
+                        fail("alias is a page's path: ", alias);
+                    }
+                    let mut k = if j == i { a + 1 } else { 0 };
+                    while j >= i && k < other.aliases.len() {
+                        if same(alias, other.aliases[k]) {
+                            fail("duplicate alias: ", alias);
+                        }
+                        k += 1;
+                    }
+                    j += 1;
+                }
+                a += 1;
+            }
             let len = chars(page.description);
             if len < 50 || len > 160 {
                 fail("page description must be 50-160 characters: ", page.id);
@@ -96,6 +121,19 @@ impl SiteManifest {
     }
 }
 
+/// Starts with `/` and has no space or control character.
+const fn is_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] <= b' ' {
+            return false;
+        }
+        i += 1;
+    }
+    matches!(bytes, [b'/', ..])
+}
+
 const fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
@@ -143,5 +181,37 @@ const fn fail(what: &str, which: &str) -> ! {
         Ok(message) => panic!("{}", message),
         // Only if truncation split a character.
         Err(_) => panic!("{}", what),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::manifest::{PageDef, SiteManifest, page};
+
+    const DESCRIPTION: &str = "A description that is comfortably longer than fifty characters.";
+
+    #[test]
+    #[should_panic(expected = "alias is a page's path")]
+    fn an_alias_may_not_shadow_a_page() {
+        const PAGES: &[PageDef] = &[page("home", "/", "Home", DESCRIPTION).aliases(&["/"])];
+        SiteManifest {
+            pages: PAGES,
+            ..SiteManifest::DEFAULTS
+        }
+        .validate();
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate alias")]
+    fn an_alias_is_used_once() {
+        const PAGES: &[PageDef] = &[
+            page("home", "/", "Home", DESCRIPTION).aliases(&["/old"]),
+            page("b", "/b", "B", DESCRIPTION).aliases(&["/old"]),
+        ];
+        SiteManifest {
+            pages: PAGES,
+            ..SiteManifest::DEFAULTS
+        }
+        .validate();
     }
 }

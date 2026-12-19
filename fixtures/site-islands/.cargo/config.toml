@@ -1,0 +1,6 @@
+[alias]
+xtask = "run -p xtask --"
+
+# cargo-leptos names the file `web.wasm`; this tells the renderer, which it does not build.
+[env]
+LEPTOS_OUTPUT_NAME = "web"

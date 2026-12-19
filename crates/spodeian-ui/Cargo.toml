@@ -1,10 +1,10 @@
 [package]
 name = "spodeian-ui"
-version = "1.0.2"
+version = "1.4.0"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Universal egui shell components: responsive layout ScreenConstraints, WCAG AAA theme engine, and accessibility presets"
+description = "Universal egui shell components: responsive layout ScreenConstraints, display-Hz ReactiveFramePacer, WCAG AAA theme engine, and accessibility presets"
 repository.workspace = true
 readme = "README.md"
 
@@ -17,6 +17,16 @@ spodeian-telemetry = { workspace = true }
 spodeian-web-utils = { workspace = true }
 spodeian-persist = { workspace = true }
 web-time = { workspace = true }
+spodeian-site = { workspace = true, optional = true }
+egui-focus-recovery = { version = "0.38", optional = true }
+
+[features]
+# The site kit's egui adapter.
+site = ["dep:spodeian-site"]
+# `web::install_accesskit`.
+accesskit = ["dep:egui-focus-recovery", "dep:egui-web-accesskit", "dep:wasm-bindgen", "dep:web-sys"]
+# `web::run_surface`, an egui canvas inside a page.
+surface = ["accesskit", "site", "dep:eframe", "dep:wasm-bindgen", "dep:web-sys"]
 
 [lints]
 workspace = true
@@ -27,6 +37,13 @@ workspace = true
 # another crate as removed, so these two lints only warn for this crate.
 module_missing = "warn"
 struct_missing = "warn"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow"], optional = true }
+egui-web-accesskit = { version = "0.38", optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+spodeian-site = { workspace = true, optional = true, features = ["web"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

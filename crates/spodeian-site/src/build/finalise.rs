@@ -75,6 +75,7 @@ struct AppManifest<'a> {
     tagline: &'a str,
     url: &'a str,
     version: &'static str,
+    build: &'a str,
 }
 
 /// Renders every `Render::Build` page into `public`, strips per-render nonces, and asserts the
@@ -196,6 +197,22 @@ fn run_finalise(
         generate_sitemap_xml(site.base_url, &routes),
     )?;
 
+    let redirects = super::launch::redirects(site.pages);
+    if !redirects.is_empty() {
+        let path = public.join("_redirects");
+        // Rules the project keeps by hand stay first: the first match wins.
+        let mut all = if path.exists() {
+            fs::read_to_string(&path)?
+        } else {
+            String::new()
+        };
+        if !all.is_empty() && !all.ends_with('\n') {
+            all.push('\n');
+        }
+        all.push_str(&redirects);
+        fs::write(path, all)?;
+    }
+
     // 3. robots.txt.
     let robots = if options.env == Env::Production {
         generate_robots_txt(site.base_url)
@@ -213,6 +230,7 @@ fn run_finalise(
         tagline: site.brand.tagline,
         url: site.base_url,
         version: env!("CARGO_PKG_VERSION"),
+        build: &options.build_id,
     };
     fs::write(
         well_known.join("spodeian-app.json"),
@@ -239,7 +257,12 @@ fn run_finalise(
         DEFAULT_HEADERS.to_string()
     };
     let sources: Vec<String> = hashes.iter().map(|h| format!("'sha256-{h}'")).collect();
-    let mut headers = raw_headers.replace(CSP_PLACEHOLDER, &sources.join(" "));
+    let mut sources = sources.join(" ");
+    // Browsers refuse to compile wasm under a `script-src` that doesn't say so.
+    if options.client != Client::None || !site.egui.is_empty() {
+        sources = format!("'wasm-unsafe-eval' {sources}");
+    }
+    let mut headers = raw_headers.replace(CSP_PLACEHOLDER, &sources);
     if options.env != Env::Production {
         headers = guard::apply_noindex_header(&headers);
     }
@@ -266,7 +289,15 @@ fn run_finalise(
         for file in &files {
             if file.extension().is_some_and(|e| e == "wasm") {
                 let rel = rel_path(public, file);
-                let in_egui = !site.egui.is_empty() && rel.starts_with("egui/");
+                // Embedded surfaces go under `egui/`, a page-mounted one under its own path.
+                let in_egui = site.egui.iter().any(|s| match s.mount {
+                    Mount::Embedded => rel.starts_with("egui/"),
+                    // The `/` stops `/app` also allowing `apple/`.
+                    Mount::Page(url) => match url.trim_matches('/') {
+                        "" => true,
+                        dir => rel.starts_with(&format!("{dir}/")),
+                    },
+                });
                 if !in_egui {
                     output.findings.push(error_finding(
                         rel,
@@ -353,7 +384,11 @@ fn run_finalise(
             }
             "wasm" => {
                 let bytes = fs::read(file)?;
-                let text = extract_wasm_strings(&bytes);
+                // Compiled Rust names closures `{{closure}}`, so template syntax means
+                // nothing in a binary; the copy checks still apply.
+                let text = extract_wasm_strings(&bytes)
+                    .replace("{{", "  ")
+                    .replace("{%", "  ");
                 scan_guard_text(&text, &rel, site, strict_copy, &mut output.findings);
             }
             _ if name == "_headers" => {
@@ -725,6 +760,21 @@ mod tests {
         );
         let prev_sitemap = fs::read_to_string(prev_dir.join("sitemap.xml")).unwrap();
         assert!(prev_sitemap.contains("/draft"));
+
+        // Only a build that ships wasm may compile it.
+        let allows = |client| {
+            let options = FinaliseOptions {
+                client,
+                ..opts(Env::Preview, false)
+            };
+            fs::remove_file(prev_dir.join("_headers")).unwrap();
+            finalise(&prev_dir, &WITH_DRAFT, &options).unwrap();
+            fs::read_to_string(prev_dir.join("_headers"))
+                .unwrap()
+                .contains("'wasm-unsafe-eval'")
+        };
+        assert!(!allows(Client::None));
+        assert!(allows(Client::Hydrate));
     }
 
     #[test]
@@ -836,6 +886,12 @@ mod tests {
                 .iter()
                 .any(|f| f.location == "app.wasm" && f.problem.contains("lorem"))
         );
+        fs::write(wasm_dir.join("app.wasm"), b"\0app::{{closure}} {% x\0").unwrap();
+        let csr = FinaliseOptions {
+            client: Client::Csr,
+            ..opts(Env::Production, false)
+        };
+        finalise(&wasm_dir, &GUARDED, &csr).unwrap();
 
         // 3. Broken internal link fails even in Preview.
         let link_dir = temp_dir("scan-links");

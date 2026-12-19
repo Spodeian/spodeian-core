@@ -11,11 +11,55 @@
 //! - **Directory Walking (`dir_walk`)**: Lazy UTF-8 directory crawling & deterministic tree serialization.
 //! - **Serde Compat (`serde_compat`)**: `u64`/`i64` bit-preserving wire compatibility for BSON.
 
+#[cfg(all(feature = "audio-wav", feature = "json"))]
+pub mod audio_meta;
 pub mod dir_walk;
+#[cfg(feature = "jsonl")]
+pub mod jsonl;
+#[cfg(feature = "png-card")]
+pub mod png_card;
 pub mod serde_compat;
+#[cfg(feature = "zip-archive")]
+pub mod zip_archive;
 
+#[cfg(all(feature = "audio-wav", feature = "json"))]
+pub use audio_meta::{
+    AiContentMark, AudioCreditEntry, AudioMetadata, IPTC_TRAINED_ALGORITHMIC_MEDIA,
+    build_c2pa_jumbf_manifest, decode_id3v24_tag, decode_vorbis_comment_block, embed_wav_metadata,
+    encode_id3v24_tag, encode_vorbis_comment_block, extract_wav_metadata,
+    parse_c2pa_jumbf_manifest,
+};
 pub use dir_walk::{Directory, LazyFile};
+#[cfg(feature = "jsonl")]
+pub use jsonl::{export_to_jsonl, import_from_jsonl_bounded};
+#[cfg(feature = "png-card")]
+pub use png_card::{
+    embed_chara_card_json, embed_png_text_chunk, extract_chara_card_json, extract_png_text_chunks,
+    read_png_dimensions, verify_png_dimensions,
+};
 pub use serde_compat::u64_i64_compat;
+#[cfg(feature = "zip-archive")]
+pub use zip_archive::{pack_zip_entries, unpack_zip_bounded};
+
+/// Strict decompression and entry-count bounds preventing archive/zlib bombs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArchiveUnpackLimits {
+    pub max_compression_ratio: f64,
+    pub max_total_bytes: u64,
+    pub max_entry_bytes: u64,
+    pub max_entries: usize,
+}
+
+impl Default for ArchiveUnpackLimits {
+    fn default() -> Self {
+        Self {
+            max_compression_ratio: 64.0,
+            max_total_bytes: 128 * 1024 * 1024,
+            max_entry_bytes: 32 * 1024 * 1024,
+            max_entries: 1024,
+        }
+    }
+}
 
 use serde::{Serialize, de::DeserializeOwned};
 use thiserror::Error;
@@ -48,6 +92,26 @@ pub enum ExportError {
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("Decompression limit exceeded: {0}")]
+    DecompressionLimitExceeded(String),
+
+    #[error("Invalid archive structure: {0}")]
+    InvalidArchive(String),
+
+    #[error("Unsafe archive entry path: {0}")]
+    UnsafeArchivePath(String),
+
+    #[error("Invalid PNG structure: {0}")]
+    InvalidPng(String),
+
+    #[error("Image dimensions {width}x{height} exceed limit {max_width}x{max_height}")]
+    ImageDimensionsExceeded {
+        width: u32,
+        height: u32,
+        max_width: u32,
+        max_height: u32,
+    },
 }
 
 // ============================================================================
@@ -252,13 +316,38 @@ pub fn export_to_compressed_bson<T: Serialize>(data: &T) -> Result<Vec<u8>, Expo
     Ok(miniz_oxide::deflate::compress_to_vec_zlib(&bson_bytes, 6))
 }
 
+/// Imports compressed (or raw) BSON enforcing max_output_bytes against zlib bombs.
 #[cfg(feature = "bson")]
-/// Imports and restores any deserializable data structure from a compressed (or raw) BSON slice.
+pub fn import_from_compressed_bson_with_limit<T: DeserializeOwned>(
+    bytes: &[u8],
+    max_output_bytes: usize,
+) -> Result<T, ExportError> {
+    let bson_bytes =
+        match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, max_output_bytes) {
+            Ok(v) => v,
+            Err(e) if e.status == miniz_oxide::inflate::TINFLStatus::HasMoreOutput => {
+                return Err(ExportError::DecompressionLimitExceeded(format!(
+                    "compressed BSON exceeds {max_output_bytes} byte limit"
+                )));
+            }
+            Err(_) => {
+                if bytes.len() > max_output_bytes {
+                    return Err(ExportError::DecompressionLimitExceeded(format!(
+                        "raw BSON exceeds {max_output_bytes} byte limit"
+                    )));
+                }
+                bytes.to_vec()
+            }
+        };
+    bson::from_slice::<T>(&bson_bytes).map_err(ExportError::BsonDe)
+}
+
+#[cfg(feature = "bson")]
+/// Imports and restores any deserializable data structure from a compressed (or raw) BSON slice
+/// under the default 64 MiB safety limit.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 pub fn import_from_compressed_bson<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ExportError> {
-    let bson_bytes =
-        miniz_oxide::inflate::decompress_to_vec_zlib(bytes).unwrap_or_else(|_| bytes.to_vec());
-    bson::from_slice::<T>(&bson_bytes).map_err(ExportError::BsonDe)
+    import_from_compressed_bson_with_limit(bytes, 64 * 1024 * 1024)
 }
 
 // ============================================================================
@@ -507,5 +596,95 @@ mod tests {
             "&lt;script&gt;alert(&quot;x&amp;y&#39;z&quot;)&lt;/script&gt;"
         );
         assert_eq!(escape_html("plain text 123"), "plain text 123");
+    }
+}
+
+#[cfg(test)]
+mod codec_hardening_tests {
+    use super::*;
+
+    fn minimal_png_1x1() -> Vec<u8> {
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        let push = |buf: &mut Vec<u8>, kind: [u8; 4], data: &[u8]| {
+            buf.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            buf.extend_from_slice(&kind);
+            buf.extend_from_slice(data);
+            let mut h = crc32fast::Hasher::new();
+            h.update(&kind);
+            h.update(data);
+            buf.extend_from_slice(&h.finalize().to_be_bytes());
+        };
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        push(&mut out, *b"IHDR", &ihdr);
+        let idat = miniz_oxide::deflate::compress_to_vec_zlib(&[0, 255, 0, 0, 255], 6);
+        push(&mut out, *b"IDAT", &idat);
+        push(&mut out, *b"IEND", &[]);
+        out
+    }
+
+    #[cfg(feature = "zip-archive")]
+    #[test]
+    fn zip_pack_unpack_and_bomb_and_traversal_guards() {
+        let packed = pack_zip_entries(
+            &[
+                ("card.json", br#"{"name":"Lyra"}"#),
+                ("lore/01.txt", b"River town"),
+            ],
+            true,
+        )
+        .unwrap();
+        let unpacked = unpack_zip_bounded(&packed, &ArchiveUnpackLimits::default()).unwrap();
+        assert_eq!(unpacked.len(), 2);
+        assert_eq!(unpacked[0].0, "card.json");
+
+        assert!(matches!(
+            pack_zip_entries(&[("../evil.txt", b"x")], false),
+            Err(ExportError::UnsafeArchivePath(_))
+        ));
+
+        // Zip bomb: 1 MiB of zeroes compresses tiny (> 64x ratio & exceeds tiny max_entry_bytes)
+        let zeros = vec![0u8; 512 * 1024];
+        let bomb = pack_zip_entries(&[("bomb.bin", &zeros)], true).unwrap();
+        assert!(matches!(
+            unpack_zip_bounded(&bomb, &ArchiveUnpackLimits::default()),
+            Err(ExportError::DecompressionLimitExceeded(_))
+        ));
+    }
+
+    #[cfg(feature = "png-card")]
+    #[test]
+    fn png_card_lossless_embed_and_dimension_guard() {
+        let png = minimal_png_1x1();
+        assert_eq!(verify_png_dimensions(&png, 4096, 4096).unwrap(), (1, 1));
+        assert!(matches!(
+            verify_png_dimensions(&png, 0, 4096),
+            Err(ExportError::ImageDimensionsExceeded { .. })
+        ));
+        let json = r#"{"spec":"chara_card_v3","name":"Bram"}"#;
+        let with_card = embed_chara_card_json(&png, "ccv3", json).unwrap();
+        assert_eq!(
+            extract_chara_card_json(&with_card, 65_536)
+                .unwrap()
+                .as_deref(),
+            Some(json)
+        );
+    }
+
+    #[cfg(feature = "jsonl")]
+    #[test]
+    fn jsonl_bounded_roundtrip() {
+        let items = vec![1u32, 2, 3];
+        let encoded = export_to_jsonl(&items).unwrap();
+        assert_eq!(
+            import_from_jsonl_bounded::<u32>(&encoded, 128, 10).unwrap(),
+            items
+        );
+        assert!(matches!(
+            import_from_jsonl_bounded::<u32>(&encoded, 128, 2),
+            Err(ExportError::DecompressionLimitExceeded(_))
+        ));
     }
 }

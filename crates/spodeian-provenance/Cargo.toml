@@ -1,10 +1,10 @@
 [package]
 name = "spodeian-provenance"
-version = "0.1.0"
+version = "0.2.0"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Whole-token license verification, unified media provenance ledger, and ATTRIBUTIONS.txt generation"
+description = "Whole-token and compound SPDX license verification, multi-modal asset/model-weight provenance ledger, and deterministic ATTRIBUTIONS.txt generation"
 repository.workspace = true
 
 [lints]

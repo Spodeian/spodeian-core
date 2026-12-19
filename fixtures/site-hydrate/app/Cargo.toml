@@ -1,0 +1,14 @@
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+ssr = ["leptos/ssr", "spodeian-leptos-ui/ssr"]
+hydrate = ["leptos/hydrate", "spodeian-leptos-ui/hydrate"]
+
+[dependencies]
+leptos = "0.8"
+spodeian-leptos-ui = { path = "../../../crates/spodeian-leptos-ui", features = ["site"] }
+spodeian-site = { path = "../../../crates/spodeian-site" }

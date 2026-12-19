@@ -1,0 +1,27 @@
+# This repo's settings (ecosystem plan §18.8). Classes decide what changed lines need (§18.2):
+# the longest matching path wins, and anything not listed is standard.
+kind = "library"
+live_client_site = false
+coverage = 83 # total line coverage; a release may not fall more than a point below it
+
+[classes]
+critical = [
+  "crates/spodeian-persist/",
+  "crates/spodeian-site/src/server",
+  "crates/spodeian-provenance/",
+]
+standard = ["crates/"]
+surface = ["crates/spodeian-audit/src/bin/", "crates/spodeian-leptos-ui/examples/"]
+experiment = []
+
+# Checks this machine cannot run, accepted by the owner on 2026-12-18 (plan §18.6). release.sh
+# refuses one that is not listed here, or whose review date has passed.
+[[gap]]
+check = "wasm browser tests"
+reason = "no ChromeDriver on this machine"
+review = "2027-01-15"
+
+[[gap]]
+check = "android check"
+reason = "no Android NDK on this machine"
+review = "2027-01-15"

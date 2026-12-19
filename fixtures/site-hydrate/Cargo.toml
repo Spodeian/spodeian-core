@@ -1,0 +1,22 @@
+[workspace]
+members = ["app", "web", "xtask"]
+resolver = "3"
+
+[workspace.metadata.spodeian]
+client = "hydrate"
+
+[[workspace.metadata.leptos]]
+name = "web"
+output-name = "web"
+bin-package = "xtask"
+lib-package = "web"
+lib-features = ["hydrate"]
+lib-default-features = false
+site-root = "target/site"
+site-pkg-dir = "pkg"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

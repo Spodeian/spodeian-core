@@ -1,5 +1,5 @@
 //! One publish pipeline for every project type: stages 1–4 (`check`, client build, pre-render,
-//! finalise) and `dist/report.json`. Deploy, serve and rollback are later stages.
+//! finalise) and `dist/report.json`. Stages 5–7 run from the `xtask` commands.
 //!
 //! **Stability: Experimental**
 //!
@@ -51,6 +51,19 @@ pub struct Shape {
     /// Wrangler environment per `SITE_ENV`; `""` is the top level.
     #[serde(default)]
     pub wrangler_envs: BTreeMap<String, String>,
+    /// Names of the Worker secrets production needs.
+    #[serde(default)]
+    pub secrets: Vec<String>,
+    /// Domain that sends email; the site's host if unset.
+    #[serde(default)]
+    pub mail_domain: Option<String>,
+    /// DKIM selector of the sending domain; Cloudflare Email Routing's if unset.
+    #[serde(default)]
+    pub dkim_selector: Option<String>,
+    /// Largest compressed Worker `deploy` accepts, in KiB; 2048 if unset (the free plan
+    /// stops at 3 MB).
+    #[serde(default)]
+    pub worker_budget_kb: Option<u32>,
 }
 
 /// The Leptos browser runtime of a [`Shape`].
@@ -144,7 +157,10 @@ pub fn check(project: &Project<'_>) -> Result<Vec<Finding>, Error> {
     let (shape, _) = metadata(project.root)?;
     let findings = content_findings(project, &shape);
     verdict(&findings)?;
-    run(project, &check_steps(project.root, shape.client))?;
+    run(
+        project,
+        &check_steps(project.root, shape.client, shape.worker),
+    )?;
     Ok(findings)
 }
 
@@ -174,9 +190,46 @@ pub fn build_with<F>(project: &Project<'_>, render_page: F) -> Result<Report, Er
 where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
+    build_opts(project, BuildOptions::default(), render_page)
+}
+
+/// How [`build_opts`] departs from a full build.
+///
+/// **Stability: Experimental** · **Contexts: build**
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BuildOptions {
+    /// Leave out fmt and clippy, for a caller that already ran them on this tree.
+    pub skip_check: bool,
+    /// Build for tests: the cheapest profile that still runs under `wrangler`, and no Worker
+    /// size probe. [`Env`] still decides
+    /// the content checks and `cfg`s. The output is never deployable.
+    pub test: bool,
+}
+
+/// [`build_with`] with [`BuildOptions`].
+///
+/// **Stability: Experimental** · **Contexts: build**
+///
+/// # Errors
+/// As [`build`].
+pub fn build_opts<F>(
+    project: &Project<'_>,
+    options: BuildOptions,
+    render_page: F,
+) -> Result<Report, Error>
+where
+    F: FnMut(&PageDef) -> Result<String, Error>,
+{
     let (shape, target) = metadata(project.root)?;
     let dist = project.root.join("dist");
     let public = dist.join("public");
+    let report_path = dist.join("report.json");
+    // An old report must not vouch for the files this build is about to replace.
+    if report_path.exists() {
+        fs::remove_file(&report_path)?;
+    }
+    let commit = super::deploy::checked_commit(project.root);
+    let release = !options.test && project.env != Env::Dev;
     for old in [&public, &dist.join("worker")] {
         if old.exists() {
             fs::remove_dir_all(old)?;
@@ -187,11 +240,7 @@ where
     let mut report = Report {
         build_id: build_id(project.root),
         env: env_name(project.env),
-        api_mode: match (shape.worker, project.env) {
-            (false, _) => "off",
-            (true, Env::Production) => "live",
-            (true, _) => "preview",
-        },
+        api_mode: api_mode(shape.worker, project.env),
         sizes: BTreeMap::new(),
         findings: content_findings(project, &shape),
         pages: project.site.pages.iter().map(|p| p.path).collect(),
@@ -203,16 +252,45 @@ where
             .collect(),
         unchecked_surfaces: Vec::new(),
     };
-    let report_path = dist.join("report.json");
     let write = |report: &Report| -> Result<(), Error> {
         fs::write(&report_path, serde_json::to_vec_pretty(report)?)?;
         Ok(())
     };
     write(&report)?;
     verdict(&report.findings)?;
-    run(project, &check_steps(project.root, shape.client))?;
-    run(project, &client_steps(project, shape.client, &target))?;
+    if !options.skip_check {
+        run(
+            project,
+            &check_steps(project.root, shape.client, shape.worker),
+        )?;
+    }
+    if matches!(shape.client, Client::Islands | Client::Hydrate) {
+        // Everything left here is copied into `dist/public`, so start empty.
+        // shortcut: only under `target/`; another `site-root` may hold sources.
+        let site = leptos_site_root(project.root)?;
+        let site = Path::new(&site);
+        if site.starts_with("target") && project.root.join(site).exists() {
+            fs::remove_dir_all(project.root.join(site))?;
+        }
+    }
+    let mut steps = client_steps(project, shape.client, &target, release);
+    if shape.worker {
+        steps.push(worker_step(project, release));
+    }
+    let profile: &[_] = if options.test { &TEST_PROFILE } else { &[] };
+    run_with_vars(project, &steps, profile)?;
+    // The project's own assets, then what cargo-leptos built; rendered pages go on top.
+    copy_dir(&project.root.join("public"), &public)?;
+    if matches!(shape.client, Client::Islands | Client::Hydrate) {
+        copy_dir(&project.root.join(leptos_site_root(project.root)?), &public)?;
+    }
     finalise::prerender(&public, project.site, render_page)?;
+    if shape.client == Client::Csr {
+        // Trunk's shell is hand-written; pre-rendered pages already carry these.
+        let shell = public.join("index.html");
+        let html = fs::read_to_string(&shell)?;
+        fs::write(&shell, with_prefs_scripts(&html, project.site)?)?;
+    }
     let (finalise_out, finalise_res) = finalise::finalise_with_report(
         &public,
         project.site,
@@ -228,7 +306,46 @@ where
     sizes(&public, &public, &mut report.sizes)?;
     write(&report)?;
     finalise_res?;
+    if shape.worker && !options.test {
+        // wrangler needs the finished `dist/public` to bundle against.
+        let kib = super::deploy::worker_size(project.root, &shape, project.env)?;
+        report
+            .sizes
+            .insert("worker (gzip)".to_string(), (kib * 1024.0) as u64);
+        write(&report)?;
+    }
+    if !options.test {
+        // Only a finished, optimised build gets these, so `deploy --prebuilt` can trust them.
+        let mut json = serde_json::to_value(&report)?;
+        json["deployable"] = true.into();
+        json["clean"] =
+            (commit.is_some() && commit == super::deploy::checked_commit(project.root)).into();
+        fs::write(&report_path, serde_json::to_vec_pretty(&json)?)?;
+    }
     Ok(report)
+}
+
+/// The build ID of a finished `dist/` that `deploy --prebuilt` may upload as it is.
+pub(crate) fn prebuilt(project: &Project<'_>) -> Result<String, Error> {
+    let refuse = |why: &str| Err(Error(format!("--prebuilt refused: {why}")));
+    let Ok(bytes) = fs::read(project.root.join("dist/report.json")) else {
+        return refuse("there is no dist/report.json to reuse");
+    };
+    let json: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let id = build_id(project.root);
+    if json["deployable"] != true {
+        return refuse("dist/ is not from a finished, optimised build");
+    }
+    if json["env"] != env_name(project.env) {
+        return refuse("dist/ was built for another environment");
+    }
+    if json["build_id"] != id.as_str() {
+        return refuse("dist/ was built from another commit");
+    }
+    if project.env == Env::Production && json["clean"] != true {
+        return refuse("dist/ was built from a tree with uncommitted changes");
+    }
+    Ok(id)
 }
 
 /// Prints every finding and fails if any error has no exception.
@@ -349,9 +466,33 @@ pub(crate) fn step<S: Into<OsString>>(
     }
 }
 
-/// Leptos projects follow the templates' layout: `app` has the `ssr` and `hydrate` features and
-/// `web` is the browser crate.
-fn check_steps(root: &Path, client: Client) -> Vec<Step> {
+/// Stage 3 for a project with a Worker: `crates/api` into `dist/worker`.
+fn worker_step(project: &Project<'_>, release: bool) -> Step {
+    let profile = if release { "--release" } else { "--dev" };
+    step(
+        "worker-build",
+        &project.root.join("crates").join("api"),
+        // `--out-dir` is relative to the crate.
+        [profile, "--out-dir", "../../dist/worker"],
+    )
+}
+
+/// The theme and menu scripts, as the first things in a shell's `<head>`.
+fn with_prefs_scripts(html: &str, site: &SiteManifest) -> Result<String, Error> {
+    let scripts = format!(
+        "<head><script>{}</script><script>{}</script>",
+        crate::prefs::head_script(site),
+        crate::prefs::controls_script(site),
+    );
+    if !html.contains("<head>") {
+        return Err(Error("index.html has no <head> tag".to_string()));
+    }
+    Ok(html.replacen("<head>", &scripts, 1))
+}
+
+/// Leptos projects follow the templates' layout: `app` has the `ssr` and `hydrate` features,
+/// `web` is the browser crate and `crates/api` is the Worker (package `api`).
+fn check_steps(root: &Path, client: Client, worker: bool) -> Vec<Step> {
     let clippy = |extra: &[&str]| {
         let args = [&["clippy"], extra, &["--", "-D", "warnings"]].concat();
         step("cargo", root, args)
@@ -361,7 +502,8 @@ fn check_steps(root: &Path, client: Client) -> Vec<Step> {
         Client::None => steps.push(clippy(&["--workspace", "--all-targets"])),
         Client::Csr => steps.extend([
             clippy(&["--workspace", "--all-targets"]),
-            clippy(&["--workspace", "--target", WASM]),
+            // `xtask` only ever runs on the host.
+            clippy(&["--workspace", "--exclude", "xtask", "--target", WASM]),
         ]),
         Client::Islands | Client::Hydrate => steps.extend([
             clippy(&["--workspace", "--all-targets", "--features", "app/ssr"]),
@@ -377,15 +519,17 @@ fn check_steps(root: &Path, client: Client) -> Vec<Step> {
             ]),
         ]),
     }
+    if worker {
+        steps.push(clippy(&["-p", "api", "--target", WASM]));
+    }
     steps
 }
 
 /// Leptos bundles stay where cargo-leptos puts them, for the render stage; Trunk and
 /// wasm-bindgen output goes straight to `dist/public`.
-fn client_steps(project: &Project<'_>, client: Client, target: &Path) -> Vec<Step> {
+fn client_steps(project: &Project<'_>, client: Client, target: &Path, release: bool) -> Vec<Step> {
     let root = project.root;
     let public = root.join("dist").join("public");
-    let release = project.env != Env::Dev;
     let optimised = |mut args: Vec<OsString>| {
         if release {
             args.push("--release".into());
@@ -408,7 +552,13 @@ fn client_steps(project: &Project<'_>, client: Client, target: &Path) -> Vec<Ste
         Client::None => Vec::new(),
         Client::Islands | Client::Hydrate => {
             let args = ["leptos", "build", "--frontend-only"].map(OsString::from);
-            vec![step("cargo", root, optimised(args.to_vec()))]
+            let mut args = args.to_vec();
+            // Even under `--test`: cargo-leptos's dev builds erase component types in the
+            // browser only, so they cannot hydrate the pre-rendered pages.
+            if project.env != Env::Dev {
+                args.push("--release".into());
+            }
+            vec![step("cargo", root, args)]
         }
         Client::Csr => vec![trunk(root, "/")],
     };
@@ -471,16 +621,49 @@ fn production_flags(var: impl Fn(&str) -> Option<String>, host: &str) -> Vec<(St
         .to_vec()
 }
 
+/// Preview trades some size for build time (plan §11.1). Set through Cargo's variables, so every
+/// builder obeys and no project has to declare a profile.
+const PREVIEW_PROFILE: [(&str, &str); 3] = [
+    ("CARGO_PROFILE_RELEASE_LTO", "thin"),
+    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16"),
+    ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s"),
+];
+
+/// The profiles as `--test` needs them. Unoptimised egui wasm is over Cloudflare's 25 MiB
+/// asset limit, and Leptos's debug-only hydration checks reject pages that release builds run.
+/// The release values are for cargo-leptos, which stays in release (see `client_steps`).
+const TEST_PROFILE: [(&str, &str); 7] = [
+    ("CARGO_PROFILE_DEV_OPT_LEVEL", "1"),
+    ("CARGO_PROFILE_DEV_DEBUG", "false"),
+    ("CARGO_PROFILE_DEV_STRIP", "debuginfo"),
+    ("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "false"),
+    ("CARGO_PROFILE_RELEASE_LTO", "false"),
+    ("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "256"),
+    ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "1"),
+];
+
 pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
-    let flags = if project.env == Env::Production {
-        let version = output(Command::new("rustc").arg("-vV"))?;
-        let host = version
-            .lines()
-            .find_map(|l| l.strip_prefix("host: "))
-            .ok_or_else(|| Error("rustc -vV names no host".to_string()))?;
-        production_flags(|name| env::var(name).ok(), host)
-    } else {
-        Vec::new()
+    run_with_vars(project, steps, &[])
+}
+
+fn run_with_vars(
+    project: &Project<'_>,
+    steps: &[Step],
+    extra: &[(&str, &str)],
+) -> Result<(), Error> {
+    let vars = match project.env {
+        Env::Production => {
+            let version = output(Command::new("rustc").arg("-vV"))?;
+            let host = version
+                .lines()
+                .find_map(|l| l.strip_prefix("host: "))
+                .ok_or_else(|| Error("rustc -vV names no host".to_string()))?;
+            production_flags(|name| env::var(name).ok(), host)
+        }
+        Env::Preview => PREVIEW_PROFILE
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .to_vec(),
+        Env::Dev => Vec::new(),
     };
     for s in steps {
         let line = format!("{} {:?}", s.program, s.args);
@@ -489,7 +672,8 @@ pub(crate) fn run(project: &Project<'_>, steps: &[Step]) -> Result<(), Error> {
             .args(&s.args)
             .current_dir(&s.dir)
             .env("SITE_ENV", env_name(project.env))
-            .envs(flags.iter().map(|(k, v)| (k, v)))
+            .envs(vars.iter().map(|(k, v)| (k, v)))
+            .envs(extra.iter().copied())
             .status()
             .map_err(|e| Error(format!("could not start {line}: {e}")))?;
         if !status.success() {
@@ -533,12 +717,56 @@ pub(crate) fn build_id(root: &Path) -> String {
     .map_or_else(|_| "unknown".to_string(), |id| id.trim().to_string())
 }
 
+/// What `/api/health` must report.
+pub(crate) const fn api_mode(worker: bool, env: Env) -> &'static str {
+    match (worker, env) {
+        (false, _) => "off",
+        (true, Env::Production) => "live",
+        (true, _) => "preview",
+    }
+}
+
 const fn env_name(env: Env) -> &'static str {
     match env {
         Env::Dev => "dev",
         Env::Preview => "preview",
         Env::Production => "production",
     }
+}
+
+/// Where cargo-leptos puts the site: `site-root` of `[…metadata.leptos]`.
+fn leptos_site_root(root: &Path) -> Result<String, Error> {
+    let manifest: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)
+        .map_err(|e| Error(format!("Cargo.toml: {e}")))?;
+    Ok(site_root(&manifest).to_string())
+}
+
+fn site_root(manifest: &toml::Value) -> &str {
+    ["workspace", "package"]
+        .iter()
+        .find_map(|table| manifest.get(table)?.get("metadata")?.get("leptos"))
+        // A workspace lists its projects; a lone package has one table.
+        .and_then(|leptos| leptos.as_array().map_or(Some(leptos), |a| a.first()))
+        .and_then(|leptos| leptos.get("site-root")?.as_str())
+        .unwrap_or("target/site")
+}
+
+/// Copies a folder's files over `to`; a missing folder copies nothing.
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 fn sizes(public: &Path, dir: &Path, into: &mut BTreeMap<String, u64>) -> io::Result<()> {
@@ -570,6 +798,44 @@ mod tests {
     }
 
     #[test]
+    fn site_root_is_read_from_either_table() {
+        let read = |text: &str| site_root(&toml::from_str(text).unwrap()).to_string();
+        assert_eq!(
+            read("[[workspace.metadata.leptos]]\nsite-root = \"a/b\""),
+            "a/b"
+        );
+        assert_eq!(read("[package.metadata.leptos]\nsite-root = \"c\""), "c");
+        assert_eq!(read("[workspace]"), "target/site");
+    }
+
+    #[test]
+    fn worker_and_shell_extras() {
+        let steps = lines(&check_steps(Path::new("r"), Client::None, true));
+        assert_eq!(
+            steps.last().unwrap(),
+            "cargo clippy -p api --target wasm32-unknown-unknown -- -D warnings"
+        );
+        let project = Project {
+            root: Path::new("r"),
+            site: &SiteManifest::DEFAULTS,
+            content: &[],
+            env: Env::Preview,
+        };
+        assert_eq!(
+            lines(&[worker_step(&project, true)]),
+            ["worker-build --release --out-dir ../../dist/worker"]
+        );
+        assert_eq!(
+            lines(&[worker_step(&project, false)]),
+            ["worker-build --dev --out-dir ../../dist/worker"]
+        );
+        let html = with_prefs_scripts("<html><head><title>a</title>", project.site).unwrap();
+        assert!(html.starts_with("<html><head><script>"), "{html}");
+        assert!(html.ends_with("</script><title>a</title>"), "{html}");
+        assert!(with_prefs_scripts("<html>", project.site).is_err());
+    }
+
+    #[test]
     fn client_build_per_mode_and_surface() {
         const SITE: SiteManifest = SiteManifest {
             egui: &[
@@ -592,16 +858,22 @@ mod tests {
             content: &[],
             env,
         };
-        let build =
-            |site, client, env| lines(&client_steps(&project(site, env), client, Path::new("t")));
+        let build = |site, client, release| {
+            let project = project(site, Env::Production);
+            lines(&client_steps(&project, client, Path::new("t"), release))
+        };
         const EMPTY: SiteManifest = SiteManifest::DEFAULTS;
-        assert!(build(&EMPTY, Client::None, Env::Preview).is_empty());
+        assert!(build(&EMPTY, Client::None, true).is_empty());
         assert_eq!(
-            build(&EMPTY, Client::Hydrate, Env::Dev),
-            ["cargo leptos build --frontend-only"]
+            build(&EMPTY, Client::Hydrate, false),
+            ["cargo leptos build --frontend-only --release"]
         );
         assert_eq!(
-            build(&SITE, Client::Csr, Env::Production),
+            build(&EMPTY, Client::Csr, false),
+            ["trunk build --public-url / --dist r/dist/public/"]
+        );
+        assert_eq!(
+            build(&SITE, Client::Csr, true),
             [
                 "trunk build --public-url / --dist r/dist/public/ --release",
                 "trunk build --public-url /app/ --dist r/dist/public/app --release",
@@ -611,6 +883,64 @@ mod tests {
                  t/wasm32-unknown-unknown/release/egui_chart.wasm",
             ]
         );
+    }
+
+    /// The compiler really gets the cfg, as draft markers rely on it.
+    #[test]
+    fn production_cfg_reaches_the_compiler() {
+        let root = env::temp_dir().join(format!("spodeian-cfg-{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        let toml =
+            "[package]\nname = \"cfg\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n";
+        fs::write(root.join("Cargo.toml"), toml).unwrap();
+        let lib =
+            "#![allow(unexpected_cfgs)]\n#[cfg(spodeian_production)]\ncompile_error!(\"draft\");\n";
+        fs::write(root.join("src/lib.rs"), lib).unwrap();
+        let check = |env| {
+            let project = Project {
+                root: &root,
+                site: &SiteManifest::DEFAULTS,
+                content: &[],
+                env,
+            };
+            run(&project, &[step("cargo", &root, ["check"])])
+        };
+        assert!(check(Env::Preview).is_ok());
+        assert!(check(Env::Production).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn prebuilt_takes_only_a_finished_build_of_this_commit() {
+        let root = env::temp_dir().join(format!("spodeian-prebuilt-{}", std::process::id()));
+        fs::create_dir_all(root.join("dist")).unwrap();
+        let project = |env| Project {
+            root: &root,
+            site: &SiteManifest::DEFAULTS,
+            content: &[],
+            env,
+        };
+        let id = build_id(&root);
+        let report = |env: &str, id: &str, deployable: bool, clean: bool| {
+            let json = serde_json::json!({
+                "env": env, "build_id": id, "deployable": deployable, "clean": clean,
+            });
+            fs::write(root.join("dist/report.json"), json.to_string()).unwrap();
+        };
+        let refused = |env| prebuilt(&project(env)).unwrap_err().to_string();
+        assert!(refused(Env::Preview).contains("no dist/report.json"));
+        report("preview", &id, false, true);
+        assert!(refused(Env::Preview).contains("finished"));
+        report("preview", &id, true, false);
+        assert_eq!(prebuilt(&project(Env::Preview)).unwrap(), id);
+        assert!(refused(Env::Production).contains("another environment"));
+        report("preview", "0000", true, true);
+        assert!(refused(Env::Preview).contains("another commit"));
+        report("production", &id, true, false);
+        assert!(refused(Env::Production).contains("uncommitted"));
+        report("production", &id, true, true);
+        assert!(prebuilt(&project(Env::Production)).is_ok());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

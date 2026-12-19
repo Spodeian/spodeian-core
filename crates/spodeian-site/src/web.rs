@@ -184,3 +184,102 @@ pub mod prefs {
 }
 
 pub use prefs::{apply_for_site, apply_to_document, load_web, save_web, system_preferences};
+
+/// Accounts in the browser.
+///
+/// **Stability: Experimental** · **Contexts: browser**
+#[cfg(target_arch = "wasm32")]
+pub mod accounts {
+    use wasm_bindgen::prelude::wasm_bindgen;
+
+    #[wasm_bindgen(module = "/src/forget.js")]
+    extern "C" {
+        /// Call after signing out, so a shared computer keeps nothing of the account's. It
+        /// removes the account's data, then marks it signed out, so other tabs'
+        /// [`save_for_account`] stop.
+        #[wasm_bindgen(catch, js_name = forgetAccount)]
+        pub async fn forget_account(site: &str, user: &str) -> Result<(), wasm_bindgen::JsValue>;
+
+        /// Calls `write` and answers `true`, unless the member signed out of `site` in this
+        /// browser at or after `since`: then it answers `false` and calls nothing (the
+        /// `JsValue` is a boolean; `as_bool`). `since` is `Date.now()` taken just before the
+        /// tab asked who is signed in. Every write under `{site}.u.{user}` goes through this,
+        /// so a tab left open cannot write the account's data back after a sign-out elsewhere.
+        ///
+        /// `write` returns a promise that settles once the write is finished (for IndexedDB,
+        /// at the transaction's `complete`): from Rust, a `Closure` returning
+        /// `wasm_bindgen_futures::future_to_promise` of the write. It must not call this or
+        /// [`forget_account`] itself, since a sign-out waits for it. Keep the data in IndexedDB
+        /// or Cache Storage: `localStorage` reaches other tabs late.
+        #[wasm_bindgen(catch, js_name = saveForAccount)]
+        pub async fn save_for_account(
+            site: &str,
+            user: &str,
+            since: f64,
+            write: &js_sys::Function,
+        ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
+    }
+}
+
+/// Typed messages between a page and an embedded egui surface, as events on the surface's
+/// element. Both sides call the same two functions; neither reaches into the other's state.
+///
+/// Put the message types in the project's `shared` crate, one enum per direction: both sides
+/// hear every message, and one that doesn't parse as the subscribed type is ignored. A surface
+/// loads late and misses what was sent before, so have it announce itself.
+///
+/// **Stability: Experimental** · **Contexts: browser**
+#[cfg(target_arch = "wasm32")]
+pub mod bridge {
+    use serde::{Serialize, de::DeserializeOwned};
+    use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
+
+    /// The DOM event that carries messages, as JSON in `detail`.
+    pub const EVENT: &str = "sk-message";
+
+    fn element(surface: &str) -> Result<web_sys::Element, JsValue> {
+        web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| {
+                let selector = format!("[data-spodeian-surface=\"{surface}\"]");
+                d.query_selector(&selector).ok().flatten()
+            })
+            .ok_or_else(|| JsValue::from_str("no such surface on this page"))
+    }
+
+    /// Sends `message` to whoever listens on the surface named `surface`. It arrives after the
+    /// current call returns, so a handler can reply without re-entering itself.
+    pub fn send<T: Serialize>(surface: &str, message: &T) -> Result<(), JsValue> {
+        let json = serde_json::to_string(message).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let init = web_sys::CustomEventInit::new();
+        init.set_detail(&JsValue::from_str(&json));
+        let event = web_sys::CustomEvent::new_with_event_init_dict(EVENT, &init)?;
+        let target = element(surface)?;
+        let deliver = Closure::once(move |_: JsValue| {
+            let _ = target.dispatch_event(&event);
+        });
+        let _ = js_sys::Promise::resolve(&JsValue::NULL).then(&deliver);
+        // Runs once, so this frees it afterwards.
+        deliver.forget();
+        Ok(())
+    }
+
+    /// Calls `on` for each message of type `T` on the surface named `surface`, for the life of
+    /// the page.
+    pub fn subscribe<T: DeserializeOwned>(
+        surface: &str,
+        mut on: impl FnMut(T) + 'static,
+    ) -> Result<(), JsValue> {
+        let listener =
+            Closure::<dyn FnMut(web_sys::CustomEvent)>::new(move |e: web_sys::CustomEvent| {
+                let message = e.detail().as_string();
+                if let Some(message) = message.and_then(|json| serde_json::from_str(&json).ok()) {
+                    on(message);
+                }
+            });
+        element(surface)?
+            .add_event_listener_with_callback(EVENT, listener.as_ref().unchecked_ref())?;
+        listener.forget();
+        Ok(())
+    }
+}

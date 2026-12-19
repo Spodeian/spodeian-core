@@ -24,6 +24,8 @@ pub mod app_store;
 #[cfg(not(target_arch = "wasm32"))]
 pub use app_store::resolve_app_data_dir;
 pub use app_store::{AppStore, OpenOptions, StoreState};
+pub mod store_handle;
+pub use store_handle::StoreHandle;
 
 pub mod undo;
 #[doc = "**Stability: Stable** — moved here from `spodeian-ui` in v0.1.3"]
@@ -34,6 +36,14 @@ pub mod web_state;
 #[cfg(target_arch = "wasm32")]
 #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
 pub use web_state::{LegacyLocations, SaveOutcome, WebStateStore};
+
+pub mod dag;
+pub mod profile;
+pub use dag::{CommitBody, DagCommitStore, DagError, HealOutcome, StateCommit};
+pub use profile::{
+    PROFILE_BUNDLE_SCHEMA_VERSION, ProfileBundle, ReceiptRecord, StorageQuotaInfo,
+    estimate_storage_quota, export_profile_blob, import_profile_blob, request_storage_persistence,
+};
 
 pub use spodeian_web_utils::{
     trigger_binary_download, trigger_text_download, try_trigger_binary_download,
@@ -445,24 +455,56 @@ pub fn save_state_multi_tier(
             cas_namespace
         };
         let cas_dir = std::env::temp_dir().join(safe_ns);
-        // One named reference per key, with superseded copies swept, so repeated saves
-        // replace the state instead of adding a file each time.
-        let saved = ContentAddressedStorage::new(&cas_dir).and_then(|cas| {
-            cas.put_named(key, json_str.as_bytes())?;
-            if let Err(e) = cas.collect_garbage() {
-                warn!(
-                    "Could not remove superseded saves in {}: {e}",
-                    cas_dir.display()
-                );
-            }
-            Ok(())
-        });
-        match saved {
-            Ok(()) => Ok(StorageBackend::NativeCas),
-            Err(e) => {
-                warn!("Native CAS save failed for [{key}]: {e}");
-                Ok(StorageBackend::MemoryOnly)
-            }
+        save_native_cas(&cas_dir, key, json_str)
+    }
+}
+
+/// Persists raw serialized JSON using OS durable app-data storage (`resolve_app_data_dir(app_slug)`)
+/// on native targets rather than the OS temporary directory.
+pub fn save_state_durable_multi_tier(
+    key: &str,
+    json_str: &str,
+    app_slug: &str,
+    disk_fallback_path: Option<&Path>,
+) -> Result<StorageBackend, StorageError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        save_state_multi_tier(key, json_str, app_slug, disk_fallback_path)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(path) = disk_fallback_path {
+            write_atomic_str(path, json_str)?;
+            return Ok(StorageBackend::DiskFile);
+        }
+        let cas_dir = resolve_app_data_dir(app_slug);
+        save_native_cas(&cas_dir, key, json_str)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save_native_cas(
+    cas_dir: &Path,
+    key: &str,
+    json_str: &str,
+) -> Result<StorageBackend, StorageError> {
+    // One named reference per key, with superseded copies swept, so repeated saves
+    // replace the state instead of adding a file each time.
+    let saved = ContentAddressedStorage::new(cas_dir).and_then(|cas| {
+        cas.put_named(key, json_str.as_bytes())?;
+        if let Err(e) = cas.collect_garbage() {
+            warn!(
+                "Could not remove superseded saves in {}: {e}",
+                cas_dir.display()
+            );
+        }
+        Ok(())
+    });
+    match saved {
+        Ok(()) => Ok(StorageBackend::NativeCas),
+        Err(e) => {
+            warn!("Native CAS save failed for [{key}]: {e}");
+            Ok(StorageBackend::MemoryOnly)
         }
     }
 }

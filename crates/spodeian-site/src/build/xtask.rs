@@ -1,5 +1,5 @@
 //! The shared `xtask` CLI front end (§11.1): `check`, `css`, `prerender`, `finalise`,
-//! `build`, `ci`, and `new-page`.
+//! `build`, `ci`, `new-page`, `deploy`, `serve`, `seed`, `rollback`, `release` and `doctor`.
 //!
 //! Each project's `xtask` parses its CLI into [`Command`] and calls [`run`] or [`run_with`]
 //! against its [`SiteManifest`].
@@ -12,8 +12,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::deploy;
 use super::finalise::{self, FinaliseOptions};
-use super::pipeline::{self, Client, Error, Project, build_id, metadata, step};
+use super::pipeline::{self, BuildOptions, Client, Error, Project, build_id, metadata, step};
 use crate::manifest::{Env, PageDef, SiteManifest};
 
 /// Settings passed by a project's `xtask` binary to [`run`] / [`run_with`].
@@ -37,6 +38,12 @@ impl<'a> XtaskConfig<'a> {
     /// **Stability: Experimental** · **Contexts: build**
     #[must_use]
     pub fn new(root: &'a Path, site: &'a SiteManifest, content: &'a [(&'a str, &'a str)]) -> Self {
+        // `<crate>/..`, as an `xtask` names its workspace: Trunk compares paths literally.
+        let root = if root.ends_with("..") {
+            root.parent().and_then(Path::parent).unwrap_or(root)
+        } else {
+            root
+        };
         Self {
             root,
             site,
@@ -64,6 +71,10 @@ pub enum Command {
     Build {
         /// Target environment (`SITE_ENV`).
         env: Env,
+        /// `--test`: unoptimised, for tests; never deployable.
+        test: bool,
+        /// `--skip-check`: fmt and clippy already ran on this tree.
+        skip_check: bool,
     },
     /// Content checks, manifest validation, fmt, and mode clippy.
     Check {
@@ -74,8 +85,12 @@ pub enum Command {
     Ci {
         /// Target environment.
         env: Env,
-        /// Also serve `dist/` and run Playwright e2e (lands in P3k).
+        /// Also run Playwright in `e2e/`, whose `webServer` starts `xtask serve`.
         e2e: bool,
+        /// `--test`: unoptimised build; posts no status.
+        test: bool,
+        /// `--skip-check`: no fmt or clippy; posts no status.
+        skip_check: bool,
     },
     /// Renders every `Render::Build` page into `public/`.
     Prerender {
@@ -104,6 +119,43 @@ pub enum Command {
         id: String,
         /// Human-readable page title.
         title: String,
+    },
+    /// `build`, then migrations, `wrangler deploy` and the smoke check.
+    Deploy {
+        /// Target environment; required.
+        env: Env,
+        /// `--prebuilt`: upload the finished `dist/` of this commit instead of building.
+        prebuilt: bool,
+    },
+    /// Serves `dist/` as deployed, with local bindings.
+    Serve {
+        /// `preview` or `dev`.
+        env: Env,
+    },
+    /// Loads `fixtures/seed/` into local or preview bindings.
+    Seed {
+        /// `dev` is local; `preview` is the preview bindings.
+        env: Env,
+    },
+    /// Asks the Worker to rebuild every published profile file from its database (the
+    /// `profiles-republish` route), for after a page template changes.
+    Republish {
+        /// `preview` or `production`.
+        env: Env,
+        /// The Worker's address; defaults to the site's `base_url` (needed for preview).
+        url: Option<String>,
+    },
+    /// Restores the version recorded by the last deploy.
+    Rollback {
+        /// Target environment; required.
+        env: Env,
+    },
+    /// `ci --e2e` on `dev`, then the `dev` → `main` PR.
+    Release,
+    /// Checks this machine's tools and clone; with `production`, the domain and email too.
+    Doctor {
+        /// `production` adds the live domain checks.
+        env: Env,
     },
 }
 
@@ -143,7 +195,8 @@ where
     let mut iter = collected.iter().map(String::as_str);
     let Some(sub) = iter.next() else {
         return Err(Error(
-            "expected subcommand: build | check | ci | prerender | finalise | css | new-page"
+            "expected subcommand: build | check | ci | prerender | finalise | css | new-page | \
+             deploy | serve | seed | rollback | release | doctor"
                 .to_string(),
         ));
     };
@@ -151,13 +204,20 @@ where
     match sub {
         "build" => {
             let mut env = Env::Preview;
+            let (mut test, mut skip_check) = (false, false);
             while let Some(arg) = iter.next() {
                 match arg {
                     "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
+                    "--test" => test = true,
+                    "--skip-check" => skip_check = true,
                     other => return Err(Error(format!("unexpected argument for build: {other}"))),
                 }
             }
-            Ok(Command::Build { env })
+            Ok(Command::Build {
+                env,
+                test,
+                skip_check,
+            })
         }
         "check" => {
             let mut env = Env::Preview;
@@ -171,15 +231,22 @@ where
         }
         "ci" => {
             let mut env = Env::Preview;
-            let mut e2e = false;
+            let (mut e2e, mut test, mut skip_check) = (false, false, false);
             while let Some(arg) = iter.next() {
                 match arg {
                     "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
                     "--e2e" => e2e = true,
+                    "--test" => test = true,
+                    "--skip-check" => skip_check = true,
                     other => return Err(Error(format!("unexpected argument for ci: {other}"))),
                 }
             }
-            Ok(Command::Ci { env, e2e })
+            Ok(Command::Ci {
+                env,
+                e2e,
+                test,
+                skip_check,
+            })
         }
         "prerender" => {
             let mut out = None;
@@ -234,6 +301,50 @@ where
             }
             Ok(Command::NewPage { id, title })
         }
+        "deploy" | "serve" | "seed" | "rollback" | "doctor" => {
+            let (mut env, mut prebuilt) = (None, false);
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--env" => env = Some(parse_env(&next_flag_value("--env", &mut iter)?)?),
+                    "--prebuilt" if sub == "deploy" => prebuilt = true,
+                    other => return Err(Error(format!("unexpected argument for {sub}: {other}"))),
+                }
+            }
+            // What changes a deployment names its target; local tools default to dev.
+            let named = || env.ok_or_else(|| Error(format!("{sub} needs --env")));
+            Ok(match sub {
+                "deploy" => Command::Deploy {
+                    env: named()?,
+                    prebuilt,
+                },
+                "rollback" => Command::Rollback { env: named()? },
+                "doctor" => Command::Doctor {
+                    env: env.unwrap_or(Env::Preview),
+                },
+                "serve" => Command::Serve {
+                    env: env.unwrap_or(Env::Preview),
+                },
+                _ => Command::Seed {
+                    env: env.unwrap_or(Env::Dev),
+                },
+            })
+        }
+        "republish" => {
+            let (mut env, mut url) = (None, None);
+            while let Some(arg) = iter.next() {
+                match arg {
+                    "--env" => env = Some(parse_env(&next_flag_value("--env", &mut iter)?)?),
+                    "--url" => url = Some(next_flag_value("--url", &mut iter)?),
+                    other => return Err(Error(format!("unexpected argument for {sub}: {other}"))),
+                }
+            }
+            let env = env.ok_or_else(|| Error("republish needs --env".into()))?;
+            Ok(Command::Republish { env, url })
+        }
+        "release" => match iter.next() {
+            Some(extra) => Err(Error(format!("unexpected argument for {sub}: {extra}"))),
+            None => Ok(Command::Release),
+        },
         other => Err(Error(format!("unknown subcommand: {other}"))),
     }
 }
@@ -244,13 +355,16 @@ where
 #[must_use]
 pub fn emit_kit_scss(site: &SiteManifest) -> String {
     let mut out = String::from(
-        "// Generated by `xtask css` from spodeian-tokens + SiteManifest; do not hand-edit.\n\n",
+        // A CSS comment, so the file also works as a plain stylesheet.
+        "/* Generated by `xtask css` from spodeian-tokens + SiteManifest; do not hand-edit. */\n\n",
     );
     out.push_str(&spodeian_tokens::theme_stylesheet("sk-"));
     out.push('\n');
     out.push_str(&spodeian_tokens::MotionPreference::system_preference_css(
         "sk-",
     ));
+    out.push('\n');
+    out.push_str(include_str!("shell.css"));
     if !site.brand.accent.is_empty() {
         let _ = writeln!(
             out,
@@ -277,15 +391,23 @@ fn validate_page_id(id: &str) -> Result<(), Error> {
     }
 }
 
-fn record_ci(root: &Path, result: &Result<(), Error>) -> Result<PathBuf, Error> {
-    let sha = build_id(root);
-    let stamp = root.join("target/ci").join(&sha);
+/// `target/ci/<sha>`: `pass`, `pass e2e`, `pass partial` or `fail`; `unrecorded` if the run was not of a clean
+/// commit, so nothing can mistake it for one.
+fn record_ci(
+    root: &Path,
+    commit: Option<&str>,
+    passed: &str,
+    result: &Result<(), Error>,
+) -> Result<PathBuf, Error> {
+    let name = commit.map_or_else(|| build_id(root), str::to_string);
+    let stamp = root.join("target/ci").join(&name);
     if let Some(parent) = stamp.parent() {
         fs::create_dir_all(parent)?;
     }
-    let body = match result {
-        Ok(()) => format!("pass {sha}\n"),
-        Err(err) => format!("fail {sha}: {err}\n"),
+    let body = match (commit, result) {
+        (None, _) => "unrecorded: not a clean commit\n".to_string(),
+        (Some(_), Ok(())) => format!("{passed}\n"),
+        (Some(_), Err(err)) => format!("fail: {err}\n"),
     };
     fs::write(&stamp, body)?;
     Ok(stamp)
@@ -323,6 +445,63 @@ fn scaffold_page(root: &Path, id: &str, title: &str) -> Result<String, Error> {
     ))
 }
 
+/// `check`, tests, `build` and, with `e2e`, Playwright; records and posts the result.
+fn ci<F>(
+    config: &XtaskConfig<'_>,
+    env: Env,
+    e2e: bool,
+    options: BuildOptions,
+    render_page: F,
+) -> Result<PathBuf, Error>
+where
+    F: FnMut(&PageDef) -> Result<String, Error>,
+{
+    let project = config.project(env);
+    let before = deploy::checked_commit(config.root);
+    let outcome: Result<(), Error> = (|| {
+        let suite = config.root.join("e2e");
+        if e2e && !suite.is_dir() {
+            return Err(Error("ci --e2e: this project has no e2e/ suite".into()));
+        }
+        if !options.skip_check {
+            pipeline::check(&project)?;
+        }
+        pipeline::run(
+            &project,
+            &[step("cargo", config.root, ["test", "--workspace"])],
+        )?;
+        // fmt and clippy ran above, or the caller says they already have.
+        let options = BuildOptions {
+            skip_check: true,
+            ..options
+        };
+        pipeline::build_opts(&project, options, render_page)?;
+        if e2e {
+            let npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
+            pipeline::run(&project, &[step(npx, &suite, ["playwright", "test"])])?;
+        }
+        Ok(())
+    })();
+    // The same commit, still clean: a checkout or an edit during the run voids the result.
+    let commit = before.filter(|sha| deploy::checked_commit(config.root).as_ref() == Some(sha));
+    // A partial run must not satisfy the status that guards `main`.
+    let partial = options.test || options.skip_check;
+    let passed = match (partial, e2e) {
+        (true, _) => "pass partial",
+        (false, true) => "pass e2e",
+        (false, false) => "pass",
+    };
+    let stamp = record_ci(config.root, commit.as_deref(), passed, &outcome)?;
+    match &commit {
+        Some(sha) if !partial && (e2e || !config.root.join("e2e").is_dir()) => {
+            deploy::post_status(config.root, sha, outcome.is_ok());
+        }
+        Some(_) => {}
+        None => println!("note: local-ci status not posted (not a clean commit)"),
+    }
+    outcome.map(|()| stamp)
+}
+
 /// Runs an `xtask` [`Command`] with a custom page renderer for `Render::Build` pages.
 ///
 /// **Stability: Experimental** · **Contexts: build**
@@ -338,8 +517,13 @@ where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
     match cmd {
-        Command::Build { env } => {
-            let report = pipeline::build_with(&config.project(env), render_page)?;
+        Command::Build {
+            env,
+            test,
+            skip_check,
+        } => {
+            let options = BuildOptions { skip_check, test };
+            let report = pipeline::build_opts(&config.project(env), options, render_page)?;
             Ok(format!(
                 "built {} page(s) into {}/dist ({}, api={})",
                 report.pages.len(),
@@ -352,27 +536,38 @@ where
             let findings = pipeline::check(&config.project(env))?;
             Ok(format!("check passed ({} warning(s))", findings.len()))
         }
-        Command::Ci { env, e2e } => {
-            if e2e {
-                // shortcut: e2e `serve` + Playwright orchestration lands in P3k, upgrade in P3k
-                return Err(Error(
-                    "ci --e2e requires xtask serve, which lands in P3k".to_string(),
-                ));
-            }
-            let project = config.project(env);
-            let outcome: Result<(), Error> = (|| {
-                pipeline::check(&project)?;
-                pipeline::run(
-                    &project,
-                    &[step("cargo", config.root, ["test", "--workspace"])],
-                )?;
-                pipeline::build_with(&project, render_page)?;
-                Ok(())
-            })();
-            let stamp = record_ci(config.root, &outcome)?;
-            outcome?;
+        Command::Ci {
+            env,
+            e2e,
+            test,
+            skip_check,
+        } => {
+            let options = BuildOptions { skip_check, test };
+            let stamp = ci(config, env, e2e, options, render_page)?;
             Ok(format!("ci passed (recorded at {})", stamp.display()))
         }
+        Command::Deploy { env, prebuilt } => {
+            if env == Env::Production {
+                deploy::production_gate(config.root)?;
+            }
+            let project = config.project(env);
+            let build_id = if prebuilt {
+                pipeline::prebuilt(&project)?
+            } else {
+                pipeline::build_with(&project, render_page)?.build_id
+            };
+            let url = deploy::deploy(&project, &build_id)?;
+            Ok(format!("deployed {build_id} to {url}"))
+        }
+        Command::Serve { env } => deploy::serve(&config.project(env)),
+        Command::Seed { env } => deploy::seed(&config.project(env)),
+        Command::Republish { env, url } => deploy::republish(&config.project(env), url.as_deref()),
+        Command::Rollback { env } => deploy::rollback(&config.project(env)),
+        Command::Release => deploy::release(config.root, || {
+            let options = BuildOptions::default();
+            ci(config, Env::Production, true, options, render_page).map(|_| ())
+        }),
+        Command::Doctor { env } => deploy::doctor(&config.project(env)),
         Command::Prerender { out } => {
             let public = out.unwrap_or_else(|| config.root.join("dist/public"));
             let written = finalise::prerender(&public, config.site, &mut render_page)?;
@@ -455,7 +650,9 @@ mod tests {
         assert_eq!(
             parse_args(["build", "--env", "production"]).unwrap(),
             Command::Build {
-                env: Env::Production
+                env: Env::Production,
+                test: false,
+                skip_check: false
             }
         );
         assert_eq!(
@@ -463,10 +660,12 @@ mod tests {
             Command::Check { env: Env::Preview }
         );
         assert_eq!(
-            parse_args(["ci", "--e2e", "--env", "dev"]).unwrap(),
+            parse_args(["ci", "--e2e", "--env", "dev", "--test", "--skip-check"]).unwrap(),
             Command::Ci {
                 env: Env::Dev,
-                e2e: true
+                e2e: true,
+                test: true,
+                skip_check: true
             }
         );
         assert_eq!(
@@ -486,6 +685,42 @@ mod tests {
         );
         assert_eq!(parse_args(["css"]).unwrap(), Command::Css { out: None });
         assert_eq!(
+            parse_args(["deploy", "--env", "preview", "--prebuilt"]).unwrap(),
+            Command::Deploy {
+                env: Env::Preview,
+                prebuilt: true
+            }
+        );
+        assert_eq!(
+            parse_args(["seed"]).unwrap(),
+            Command::Seed { env: Env::Dev }
+        );
+        assert_eq!(parse_args(["release"]).unwrap(), Command::Release);
+        assert_eq!(
+            parse_args([
+                "republish",
+                "--env",
+                "production",
+                "--url",
+                "https://x.test"
+            ])
+            .unwrap(),
+            Command::Republish {
+                env: Env::Production,
+                url: Some("https://x.test".into())
+            }
+        );
+        for bad in [
+            &["deploy"][..],
+            &["rollback"],
+            &["doctor", "x"],
+            &["serve", "--prebuilt"],
+            &["republish"],
+            &["republish", "--env", "dev", "extra"],
+        ] {
+            assert!(parse_args(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
             parse_args(["new-page", "pricing", "Pricing"]).unwrap(),
             Command::NewPage {
                 id: "pricing".to_string(),
@@ -495,6 +730,13 @@ mod tests {
         for bad in [&[][..], &["unknown"][..], &["build", "--nope"][..]] {
             assert!(parse_args(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_root_written_from_the_xtask_crate_is_tidied() {
+        let given = Path::new("work/xtask/..");
+        let config = XtaskConfig::new(given, &SiteManifest::DEFAULTS, &[]);
+        assert_eq!(config.root, Path::new("work"));
     }
 
     #[test]

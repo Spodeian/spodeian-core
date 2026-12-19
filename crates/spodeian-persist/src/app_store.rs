@@ -29,6 +29,10 @@ use web_time::Instant;
 /// Default debounce window for frequent state updates (ecosystem plan §7.2).
 pub const DEFAULT_SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 
+const LEGACY_DB_PREFIX: &str = "idb:";
+#[cfg(not(target_arch = "wasm32"))]
+const DIR_PREFIX: &str = "dir:";
+
 #[cfg(target_arch = "wasm32")]
 const IDB_STORE_NAME: &str = "state";
 #[cfg(target_arch = "wasm32")]
@@ -71,6 +75,7 @@ pub struct OpenOptions {
     /// Application / site identifier (`SITE.id`), used to derive storage names.
     pub id: String,
     /// Legacy storage keys / filenames to probe and clean up if primary state is missing.
+    /// It also carries [`Self::with_legacy_database`] and `with_dir`, so set it through the builders.
     pub legacy_keys: Vec<String>,
     /// Minimum interval between debounced writes in [`AppStore::save_if_due`].
     pub debounce: Duration,
@@ -92,7 +97,34 @@ impl OpenOptions {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.legacy_keys = keys.into_iter().map(Into::into).collect();
+        // What `with_legacy_database` and `with_dir` set stays, whichever call came first.
+        self.legacy_keys.retain(|k| is_option_entry(k));
+        self.legacy_keys.extend(keys.into_iter().map(Into::into));
+        self
+    }
+
+    /// Also migrates the record `key` of an earlier IndexedDB database (as written by
+    /// `WebStateStore`), ahead of any `localStorage` key. Browser only.
+    ///
+    /// The database is deleted once it holds nothing else. If the record cannot be read,
+    /// opening fails and it is left alone; open without this option to start fresh.
+    pub fn with_legacy_database(mut self, db_name: &str, key: &str) -> Self {
+        // Carried in `legacy_keys`: a new public field would be a breaking change.
+        self.legacy_keys
+            .push(format!("{LEGACY_DB_PREFIX}{db_name}/{key}"));
+        self
+    }
+
+    /// Keeps the state in `dir` instead of [`resolve_app_data_dir`]. Native only.
+    ///
+    /// Android and iOS need this: pass the app's internal data folder.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_dir(mut self, dir: impl AsRef<Path>) -> Self {
+        // Carried in `legacy_keys`, like the database above. A path that is not UTF-8
+        // would be altered, which the ones Android and iOS hand out never are.
+        self.legacy_keys.retain(|k| !k.starts_with(DIR_PREFIX));
+        self.legacy_keys
+            .push(format!("{DIR_PREFIX}{}", dir.as_ref().to_string_lossy()));
         self
     }
 
@@ -101,6 +133,15 @@ impl OpenOptions {
         self.debounce = debounce;
         self
     }
+}
+
+/// Whether a `legacy_keys` entry carries another option rather than a key.
+fn is_option_entry(key: &str) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if key.starts_with(DIR_PREFIX) {
+        return true;
+    }
+    key.starts_with(LEGACY_DB_PREFIX)
 }
 
 /// Resolves the per-app native data directory for `id` without extra crate dependencies.
@@ -118,11 +159,12 @@ fn native_data_root() -> Option<PathBuf> {
             .or_else(|| std::env::var_os("APPDATA"))
             .map(PathBuf::from)
     }
-    #[cfg(target_os = "macos")]
+    // iOS too: an app may not write at the top of its container.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios")))]
     {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -175,8 +217,17 @@ impl<T: StoreState> AppStore<T> {
     pub async fn open_with(options: OpenOptions) -> Result<(Self, Option<T>), StorageError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let dir = resolve_app_data_dir(&options.id);
-            let refs: Vec<&str> = options.legacy_keys.iter().map(String::as_str).collect();
+            let dir = options
+                .legacy_keys
+                .iter()
+                .find_map(|k| k.strip_prefix(DIR_PREFIX))
+                .map_or_else(|| resolve_app_data_dir(&options.id), PathBuf::from);
+            let refs: Vec<&str> = options
+                .legacy_keys
+                .iter()
+                .map(String::as_str)
+                .filter(|k| !is_option_entry(k))
+                .collect();
             Self::open_in_dir_with(dir, &options.id, &refs, options.debounce).await
         }
         #[cfg(target_arch = "wasm32")]
@@ -206,10 +257,31 @@ impl<T: StoreState> AppStore<T> {
             return Ok((store, Some(state)));
         }
 
+        for (name, key) in options
+            .legacy_keys
+            .iter()
+            .filter_map(|k| legacy_database(k))
+        {
+            let old = IndexedDbStore::open(name, IDB_STORE_NAME).await?;
+            let Some(bytes) = old.get_bytes(key).await? else {
+                old.close();
+                continue;
+            };
+            // Unreadable is an error, not "nothing saved": the app must not start over it.
+            let content = String::from_utf8(bytes)
+                .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?;
+            let migrated = decode_snapshot_str::<T>(&content)?;
+            let json = StateMigrator::serialize_versioned(&migrated, T::SCHEMA, unix_secs())?;
+            store.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await?;
+            retire_legacy_database(old, name, key).await;
+            remove_legacy_local_storage::<T>(&options.legacy_keys);
+            return Ok((store, Some(migrated)));
+        }
+
         if let Some(migrated) = load_legacy_local_storage::<T>(&options.legacy_keys) {
             let json = StateMigrator::serialize_versioned(&migrated, T::SCHEMA, unix_secs())?;
             store.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await?;
-            remove_legacy_local_storage(&options.legacy_keys);
+            remove_legacy_local_storage::<T>(&options.legacy_keys);
             return Ok((store, Some(migrated)));
         }
 
@@ -250,7 +322,7 @@ impl<T: StoreState> AppStore<T> {
 
         if let Some(migrated) = load_legacy_files::<T>(dir, legacy_keys)? {
             save_state_atomic_file(&store.primary_path, &migrated, T::SCHEMA, unix_secs())?;
-            remove_legacy_files(dir, legacy_keys);
+            remove_legacy_files::<T>(dir, legacy_keys);
             return Ok((store, Some(migrated)));
         }
 
@@ -366,9 +438,36 @@ fn parse_and_migrate<T: StoreState>(val: serde_json::Value) -> Result<T, Storage
     if let Ok(snapshot) =
         serde_json::from_value::<VersionedSnapshot<serde_json::Value>>(val.clone())
     {
+        if snapshot.schema_version > T::SCHEMA {
+            // Loading it would drop the new fields at the next save.
+            return Err(StorageError::DeserializationFailed(format!(
+                "saved by a newer version (schema {})",
+                snapshot.schema_version
+            )));
+        }
         return T::migrate(snapshot.schema_version, snapshot.payload);
     }
     T::migrate(0, val)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn legacy_database(legacy_key: &str) -> Option<(&str, &str)> {
+    legacy_key.strip_prefix(LEGACY_DB_PREFIX)?.split_once('/')
+}
+
+/// The copy is already safe, so a failure here is logged rather than returned.
+#[cfg(target_arch = "wasm32")]
+async fn retire_legacy_database(old: IndexedDbStore, name: &str, key: &str) {
+    if let Err(e) = old.delete(key).await {
+        tracing::warn!("Could not clear the old record in {name}: {e}");
+    }
+    let empty = old.keys().await.is_ok_and(|keys| keys.is_empty());
+    old.close();
+    // Deleting the database also stops a tab still on the old version from saving into it,
+    // where nothing would ever read the changes: its saves fail and it says so.
+    if empty && let Some(Ok(Some(factory))) = web_sys::window().map(|w| w.indexed_db()) {
+        let _ = factory.delete_database(name);
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -385,12 +484,17 @@ fn load_legacy_local_storage<T: StoreState>(legacy_keys: &[String]) -> Option<T>
 }
 
 #[cfg(target_arch = "wasm32")]
-fn remove_legacy_local_storage(legacy_keys: &[String]) {
+fn remove_legacy_local_storage<T: StoreState>(legacy_keys: &[String]) {
     let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
         return;
     };
+    // Only what can be read: an unread key (say RON) may be the newer copy.
     for key in legacy_keys {
-        let _ = storage.remove_item(key);
+        if let Ok(Some(content)) = storage.get_item(key)
+            && decode_snapshot_str::<T>(&content).is_ok()
+        {
+            let _ = storage.remove_item(key);
+        }
     }
 }
 
@@ -404,20 +508,33 @@ fn remove_if_exists(path: &Path) -> Result<(), StorageError> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn is_newer<T: StoreState>(content: &str) -> bool {
+    serde_json::from_str::<VersionedSnapshot<serde_json::Value>>(content)
+        .is_ok_and(|snapshot| snapshot.schema_version > T::SCHEMA)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn load_migrated_atomic<T: StoreState>(path: &Path) -> Result<Option<T>, StorageError> {
     let bak = crate::companion_path(path, ".bak");
+    let mut unreadable = None;
     for candidate in [path, bak.as_path()] {
-        if let Ok(content) = std::fs::read_to_string(candidate) {
-            match decode_snapshot_str::<T>(&content) {
-                Ok(state) => return Ok(Some(state)),
-                Err(e) => tracing::warn!(
-                    "Failed to decode state candidate {}: {e}",
-                    candidate.display()
-                ),
+        let read = match std::fs::read_to_string(candidate) {
+            Ok(content) if is_newer::<T>(&content) => {
+                return decode_snapshot_str(&content).map(Some);
+            }
+            Ok(content) => decode_snapshot_str::<T>(&content),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => Err(StorageError::Io(e)),
+        };
+        match read {
+            Ok(state) => return Ok(Some(state)),
+            Err(e) => {
+                tracing::warn!("Failed to read state {}: {e}", candidate.display());
+                unreadable.get_or_insert(e);
             }
         }
     }
-    Ok(None)
+    unreadable.map_or(Ok(None), Err)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -450,10 +567,31 @@ fn load_legacy_files<T: StoreState>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn remove_legacy_files(dir: &Path, legacy_keys: &[&str]) {
+fn remove_legacy_files<T: StoreState>(dir: &Path, legacy_keys: &[&str]) {
     for &key in legacy_keys {
         for path in legacy_candidates(dir, key) {
-            let _ = std::fs::remove_file(path);
+            if std::fs::read_to_string(&path)
+                .is_ok_and(|content| decode_snapshot_str::<T>(&content).is_ok())
+            {
+                let _ = std::fs::remove_file(path);
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod legacy_option_tests {
+    use super::*;
+
+    #[test]
+    fn setting_keys_keeps_the_legacy_database() {
+        let options = OpenOptions::new("app")
+            .with_legacy_keys(["old"])
+            .with_legacy_database("db", "key")
+            .with_legacy_keys(["new"]);
+        assert_eq!(
+            options.legacy_keys,
+            [format!("{LEGACY_DB_PREFIX}db/key"), "new".to_owned()]
+        );
     }
 }

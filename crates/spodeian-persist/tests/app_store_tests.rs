@@ -160,3 +160,42 @@ fn save_returns_failed_outcome_when_destination_is_a_directory() {
     let opts = OpenOptions::new("bad").with_legacy_keys(["old"]);
     assert_eq!(opts.legacy_keys, vec!["old".to_owned()]);
 }
+
+#[test]
+fn options_keep_the_legacy_database_and_take_a_debounce() {
+    use spodeian_persist::OpenOptions;
+    let debounce = std::time::Duration::from_secs(3);
+    let options = OpenOptions::new("site")
+        .with_legacy_database("old-db", "state")
+        .with_legacy_keys(["a"])
+        .with_legacy_keys(["b"])
+        .with_debounce(debounce);
+    assert_eq!(options.id, "site");
+    assert_eq!(options.debounce, debounce);
+    assert_eq!(options.legacy_keys, ["idb:old-db/state", "b"]);
+}
+
+#[test]
+fn with_dir_saves_there_and_recovers_a_corrupt_file_from_the_backup() {
+    let dir = tempdir().unwrap();
+    // Either order of the builders, and the last folder wins.
+    let options = || {
+        OpenOptions::new("chosen")
+            .with_dir("unused")
+            .with_legacy_keys(["old"])
+            .with_dir(dir.path())
+    };
+    let doc = |revision| SampleDocV2 {
+        title: "kept".into(),
+        revision,
+    };
+    let (mut store, loaded) = block_on(AppStore::<SampleDocV2>::open_with(options())).unwrap();
+    assert_eq!(loaded, None);
+    assert_eq!(store.primary_path(), dir.path().join("chosen.state.json"));
+    assert!(block_on(store.save(&doc(1))).is_saved());
+    assert!(block_on(store.save(&doc(2))).is_saved());
+
+    std::fs::write(store.primary_path(), "{corrupt").unwrap();
+    let (_, restored) = block_on(AppStore::<SampleDocV2>::open_with(options())).unwrap();
+    assert_eq!(restored, Some(doc(1)));
+}

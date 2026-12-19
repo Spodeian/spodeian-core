@@ -1,0 +1,11 @@
+[package]
+name = "web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+console_error_panic_hook = "0.1"
+leptos = { version = "0.8", features = ["csr"] }
+shared = { path = "../shared" }
+spodeian-leptos-ui = { path = "../../../crates/spodeian-leptos-ui", features = ["csr"] }

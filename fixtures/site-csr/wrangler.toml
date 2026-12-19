@@ -1,0 +1,11 @@
+name = "spodeian-fixture-csr"
+compatibility_date = "2026-11-23"
+workers_dev = true
+
+[assets]
+directory = "dist/public"
+not_found_handling = "single-page-application"
+
+[env.preview]
+name = "spodeian-fixture-csr-preview"
+workers_dev = true
