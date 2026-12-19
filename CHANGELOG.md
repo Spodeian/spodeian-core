@@ -5,11 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
-### Changed
+## [5.0.0] - 2026-12-19
 
-- `tools/release.sh` no longer takes `--accept-gaps`. It lets a check this machine cannot run through
-  only while `tools/repo.toml` lists it under `[[gap]]` with a reason and a review date that has not
-  passed.
+`spodeian-site` and `spodeian-leptos-ui` are 0.3, `spodeian-tokens` 1.2, `spodeian-persist` 0.2.1
+and `spodeian-export` 2.1.1. Breaking changes are marked below.
 
 ### Added
 
@@ -19,7 +18,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   **Breaking:** `Command::Build`, `Ci` and `Deploy` have new fields.
 - `spodeian-persist`: `OpenOptions::with_dir` chooses the folder a native `AppStore` keeps its state
   in; Android and iOS need it.
-- `spodeian-leptos-ui`: turning on both `csr` and `hydrate` is now a compile error with a clear message, and docs.rs builds with `ssr`.
+- `spodeian-leptos-ui`: turning on both `csr` and `hydrate` is now a compile error with a clear message, and
+  docs.rs builds with `ssr`. **Breaking** for a build that turned on both.
 - `spodeian-tokens`: a `std` feature, on by default. Without it the crate is `no_std` with `alloc`, and `CliAccessibility::new` is left out.
 - One-page `AGENTS.md` (with `CLAUDE.md` pointing to it), shared by every repo; the copy refuses to overwrite a repo's own.
 - The files every repo shares live in `shared/`. The bump PR brings them with their checksums, and
@@ -29,7 +29,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `tools/merge.sh`, a `commit-msg` hook and a pull request template, shared by every repo (plan
   §18.5). `merge.sh` is the way into `dev`, and never merges into `main`.
 
+### Changed
+
+- `tools/release.sh` no longer takes `--accept-gaps`. It lets a check this machine cannot run through
+  only while `tools/repo.toml` lists it under `[[gap]]` with a reason and a review date that has not
+  passed. **Breaking** for a script that still passes the flag.
+- `spodeian-export`: the Vorbis comment decoder reads its length words with checked reads instead of `unwrap`, so a cut-short block is an error as before.
+- `xtask ci` no longer runs `cargo fmt` and `clippy` a second time inside its build step.
+
 ### Fixed
+
 - `spodeian-site`: a member's public profile no longer comes back when the account is deleted or the
   profile taken down while `Profiles::republish_all` runs, or when something publishes it in the
   middle of the deletion. A handle claimed meanwhile keeps its new owner's files. Republishing now
@@ -38,7 +47,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   pointed into the top of the app's container, where a device lets nothing be written.
 - `spodeian-site`, `spodeian-leptos-ui`: an emailed sign-in link now carries its address
   (`#{token}.{address}`), `SignIn` shows that address before it posts, and `email-link-finish`
-  takes `{"token","email"}` and refuses any other address. Someone can no longer send a
+  takes `{"token","email"}` and refuses any other address. **Breaking:** the server and the
+  pages must be rebuilt together, and links sent before the upgrade no longer work. Someone can no longer send a
   signed-out visitor their own link and have it pass as the visitor's (P12-3). Links go only
   to printable-ASCII addresses, so none can look like another on the page; a member with an
   internationalised address can no longer ask for one.
@@ -61,10 +71,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `Origin` check of an HTTPS site.
 - `scripts/bump-dependent.sh`: moves the version requirements along with the tag, and fails without
   opening a PR when the dependencies do not resolve. The v4.4.0 bump broke three dependents this way.
-
-### Changed
-- `spodeian-export`: the Vorbis comment decoder reads its length words with checked reads instead of `unwrap`, so a cut-short block is an error as before.
-- `xtask ci` no longer runs `cargo fmt` and `clippy` a second time inside its build step.
 
 ## [4.4.0] - 2026-12-12
 
