@@ -14,6 +14,10 @@ bash tools/local-ci.sh                   # everything; what `main` requires
 
 `tools/release.sh` takes `dev` to `main`. Only the owner runs it.
 
+Commit before you check. Committed work is checked in `_worktrees/<repo>--local-ci`, which stays built,
+so it is much faster than a first build in a new worktree, and you can keep editing meanwhile.
+Don't work in that folder: the script discards any change made there.
+
 ## Rules
 
 - **Branch** off `dev` (off `main` where there is no `dev`), in your own worktree. Pull requests go

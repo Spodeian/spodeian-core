@@ -11,7 +11,8 @@
 # the commit. Each step that passes is also remembered for the tree it ran on, so a full run
 # after a quick one, a retry after a failure, or a run on a merge commit with the same files
 # repeats only what has not passed yet. Records live in .git, shared by all worktrees; logs
-# are per worktree. Several runs may go at once: see _take_slot.
+# are per worktree. Several runs may go at once: see _take_slot. A committed change is checked
+# in a folder that stays built, not in yours: see _use_warm_folder.
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 # Every repo's dev profile says the same, so checks and everyday builds share their output.
@@ -22,9 +23,12 @@ export RUSTC_WRAPPER=""
 # Without a wrapper, incremental builds are what make rebuilding one changed crate quick; a
 # global cargo config may have turned them off for sccache's sake.
 export CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_INCREMENTAL=true CARGO_PROFILE_TEST_INCREMENTAL=true
-# rust-lld links much faster than link.exe. It comes with the toolchain, but not on PATH.
+# rust-lld links much faster than link.exe; rustc finds its own copy by this name. Everyday
+# builds need the same value in a cargo config, because cargo rebuilds everything, dependencies
+# included, each time the linker setting changes.
 _lld="$(rustc --print sysroot 2>/dev/null)/lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe"
-[ ! -f "$_lld" ] || export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$_lld"
+[ ! -f "$_lld" ] || export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=rust-lld.exe
+_args=("$@")
 _quick=0 _with= _slow=
 _with_names=()
 while [ $# -gt 0 ]; do
@@ -59,6 +63,8 @@ _later=()
 # its own port for browser tests ($E2E_PORT), so one run can never test another's site.
 _slots=${LOCAL_CI_SLOT_DIR:-$HOME/.cache/local-ci/slots}
 _slot=
+_held=() # locks to give back at the end
+trap '[ ${#_held[@]} = 0 ] || rm -rf "${_held[@]}"' EXIT
 _cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 _holder_alive() { # slot directory
   local pid
@@ -82,7 +88,7 @@ _take_slot() {
         echo $$ >"$_slots/$i/pid"
         _slot=$i
         export LOCAL_CI_SLOT=$i
-        trap 'rm -rf "${_slots:?}/${_slot:?}"' EXIT
+        _held+=("$_slots/$i")
         return
       fi
       _holder_alive "$_slots/$i" || rm -rf "${_slots:?}/$i"
@@ -169,6 +175,78 @@ _sha=$(git rev-parse HEAD)
 _was_clean=0
 _clean && _was_clean=1
 _unchanged() { [ $_was_clean = 1 ] && _clean && [ "$(git rev-parse HEAD)" = "$_sha" ]; }
+
+# --- The folder that stays built -------------------------------------------------------
+# A new worktree compiles every dependency before its first check, which takes far longer than
+# the tests do. So where there is a _worktrees folder beside or above the main checkout, a commit
+# is checked in _worktrees/<repo>--checks: one folder per repo, switched to the commit, where
+# only what differs from the last check is compiled. It belongs to this script, which discards
+# any change made there. Uncommitted work, Actions and a run inside another run stay in place.
+# Don't share a target folder between checkouts instead: cargo goes by file dates, so it can
+# take an older file it never built for one that has passed.
+# Makes the folder match a fresh checkout of $_sha, apart from what cargo reuses: anything else
+# left by another commit, ignored files included, could make this one pass.
+# shortcut: cargo does not notice that a file was deleted from a folder a build script reads
+# without declaring it; have such a script print rerun-if-changed for the folder.
+_clean_switch() { # folder, its git directory
+  rm -f "$2/index.lock" # left by a killed run; no other is here, as we hold the lock
+  # Git does not rewrite unchanged files when only their line-ending rules change.
+  git -C "$1" diff --quiet HEAD "$_sha" -- ':(glob)**/.gitattributes' ||
+    git -C "$1" read-tree --empty || return
+  # longpaths: builds nest deeply, and Windows git fails on paths over 260 characters without it.
+  # MSYS_NO_PATHCONV: Git Bash would turn /target/ into a Windows path.
+  git -C "$1" checkout -q --force --detach "$_sha" &&
+    MSYS_NO_PATHCONV=1 git -C "$1" -c core.longpaths=true clean -qffdx -e /target/ || return
+  [ -d "$1/target" ] || return 0
+  # In target too: tests and site builds write there. Cargo puts finished programs back itself.
+  rm -rf "$1/target/site" "$1/target/tmp" &&
+    find "$1/target" -type d \( -name .fingerprint -o -name build -o -name deps -o -name examples \
+      -o -name incremental \) -prune -o ! -type d -exec rm -f {} +
+}
+_use_warm_folder() {
+  local main home dir lock own told=0
+  [ -z "${GITHUB_ACTIONS:-}${LOCAL_CI_SLOT:-}" ] || return 0
+  # A git hook sets GIT_DIR and others, which would aim the commands below at the caller's files.
+  unset $(git rev-parse --local-env-vars)
+  main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+  home=$(dirname "$main")
+  until [ -d "$home/_worktrees" ]; do
+    [ "$home" != "$(dirname "$home")" ] || return 0
+    home=$(dirname "$home")
+  done
+  dir="$home/_worktrees/$(basename "$main" | tr ' ' '-')--local-ci"
+  if [ $_was_clean = 0 ]; then
+    echo "note: checking here because of uncommitted changes; a commit is checked in $dir, which stays built"
+    return
+  fi
+  lock="$_records/checks.lock"
+  until mkdir "$lock" 2>/dev/null; do
+    [ "$(cat "$lock/pid" 2>/dev/null)" != $$ ] || break # taken before the exec below
+    _holder_alive "$lock" || { rm -rf "$lock"; continue; }
+    [ $told = 1 ] || echo "waiting: another check of this repo is running in $dir"
+    told=1
+    sleep "${LOCAL_CI_POLL:-5}"
+  done
+  echo $$ >"$lock/pid"
+  _held+=("$lock")
+  [ ! . -ef "$dir" ] || return 0
+  # -f: the folder may have been deleted by hand, and git still lists it.
+  [ -e "$dir" ] || { git worktree add -q -f --detach "$dir" "$_sha" &&
+    touch "$(git -C "$dir" rev-parse --absolute-git-dir)/local-ci-owned"; }
+  own=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)
+  # Everything in the folder is about to be discarded, so it must be one this script made, for
+  # this clone, with nobody's branch checked out.
+  if [ -f "$own/local-ci-owned" ] && ! git -C "$dir" symbolic-ref -q HEAD >/dev/null &&
+    [ "$(git -C "$dir" rev-parse --show-toplevel)" -ef "$dir" ] &&
+    [ "$(cd "$dir" && cd "$(git rev-parse --git-common-dir)" && pwd)/local-ci" = "$_records" ] &&
+    _clean_switch "$dir" "$own"; then
+    echo "checking in $dir"
+    cd "$dir" && exec bash tools/local-ci.sh ${_args[@]+"${_args[@]}"}
+  fi
+  echo "note: could not use $dir, so checking here"
+}
+_use_warm_folder
+
 # --- What a quick run covers -----------------------------------------------------------
 # PKGS is what ci-steps.sh passes to cargo: the changed crates and everything that depends
 # on them, or the whole workspace. in_scope <package> asks about one of them.

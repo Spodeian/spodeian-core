@@ -7,11 +7,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `tools/local-ci.sh` checks committed work in `_worktrees/<repo>--local-ci`, one folder per repo
+  that stays built, where a `_worktrees` folder exists beside or above the main checkout.
 - `spodeian-site`: `UserData::account_deleted`, called for every holder once the account is gone. It
   erases again by default, so data saved while the account was being deleted (an upload, say) goes too.
 
 ### Fixed
 
+- `tools/local-ci.sh` names the linker `rust-lld.exe` instead of by its full path, so that a cargo
+  config can give everyday builds the same value; a different one rebuilds every dependency.
 - `spodeian-site`: three rarer ways a deleted or taken-down member's profile could stay public. An edit
   that lands while the account is being deleted is cleaned up after it; a takedown counts even if
   only its first write went through; and `Profiles::republish_all` now removes profile files whose
