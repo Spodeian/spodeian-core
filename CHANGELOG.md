@@ -30,6 +30,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   §18.5). `merge.sh` is the way into `dev`, and never merges into `main`.
 
 ### Fixed
+- `spodeian-site`: a member's public profile no longer comes back when the account is deleted or the
+  profile taken down while `Profiles::republish_all` runs, or when something publishes it in the
+  middle of the deletion. A handle claimed meanwhile keeps its new owner's files. Republishing now
+  reads each row again before and after writing: two more D1 queries per profile.
 - `spodeian-persist`: on iOS, `resolve_app_data_dir` is under `Library/Application Support`. It
   pointed into the top of the app's container, where a device lets nothing be written.
 - `spodeian-site`, `spodeian-leptos-ui`: an emailed sign-in link now carries its address
