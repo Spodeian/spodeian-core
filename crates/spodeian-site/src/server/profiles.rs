@@ -346,6 +346,35 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         self.published.delete(&Self::data_key(handle)).await
     }
 
+    /// The profile that should be public at `handle` now, with its account id.
+    async fn live(&self, handle: &str) -> Result<Option<(String, Profile)>, String> {
+        let found = self.store.by_handle(handle).await?;
+        Ok(found.filter(|(_, profile)| !profile.removed))
+    }
+
+    /// Makes the files at `handle` match the stored profile, or removes them if there is none
+    /// or it was taken down. Returns the profile that is public now, with its account id.
+    ///
+    /// Whatever changes a row calls this afterwards, and it looks at the row again after
+    /// writing. So of several requests that overlap, the last to write sees the last change,
+    /// and a file never outlives its account or replaces the files of a handle's new owner.
+    /// It goes round again only when the row really changed, so it ends.
+    async fn settle(&self, handle: &str) -> Result<Option<(String, Profile)>, String> {
+        let mut live = self.live(handle).await?;
+        loop {
+            let written = match &live {
+                Some((_, profile)) => self.publish(profile).await,
+                None => self.unpublish(handle).await,
+            };
+            // Looked at even after a failed write, which may have left one of the two files.
+            let now = self.live(handle).await?;
+            if now == live {
+                return written.map(|()| live);
+            }
+            live = now;
+        }
+    }
+
     /// Whether a profile with this handle exists.
     pub(super) async fn exists(&self, handle: &str) -> Result<bool, String> {
         Ok(self.store.by_handle(handle).await?.is_some())
@@ -362,13 +391,14 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         };
         // Marked first, so a failure in between never leaves a profile that can be republished.
         self.store.set_removed(&user, true).await?;
-        self.unpublish(handle).await?;
+        self.settle(handle).await?;
         Ok(true)
     }
 
     /// Publishes every stored profile again; the files come out the same as when each was
-    /// first published. Returns how many. Safe to repeat, and a failure part-way leaves what
-    /// was done in place, so run it again.
+    /// first published. An account deleted or a profile taken down meanwhile stays
+    /// unpublished. Returns how many were published. Safe to repeat, and a failure part-way
+    /// leaves what was done in place, so run it again.
     ///
     /// # Errors
     /// When the store refuses.
@@ -381,9 +411,11 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
                 return Ok(count);
             };
             after = Some(last.0.clone());
-            for (_, profile) in &page {
-                self.publish(profile).await?;
-                count += 1;
+            // The list is only who to look at: each row is read again when its turn comes.
+            for (_, listed) in &page {
+                if self.settle(&listed.handle).await?.is_some() {
+                    count += 1;
+                }
             }
         }
     }
@@ -413,11 +445,9 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         self.store.put(&me.user, &profile).await.map_err(storage)?;
         // If publishing fails the row is saved and the member's next edit heals it.
         // shortcut: no bulk republish yet; add one when a template change must reach every page.
-        self.publish(&profile).await.map_err(storage)?;
-        // An account deleted, or a profile taken down, while this edit ran must not leave
-        // files behind.
+        self.settle(&profile.handle).await.map_err(storage)?;
+        // The account was deleted, or the profile taken down, while this edit ran.
         if self.store.get(&me.user).await.map_err(storage)?.is_none() {
-            self.unpublish(&profile.handle).await.map_err(storage)?;
             return Err(Problem::new(StatusCode::UNAUTHORIZED, "Sign in first."));
         }
         if self
@@ -426,6 +456,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
             .await
             .map_err(storage)?
         {
+            // A takedown that failed half-way bars the handle but has not marked the row.
             self.unpublish(&profile.handle).await.map_err(storage)?;
             return Err(taken());
         }
@@ -481,10 +512,25 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> UserData for Rc<Profi
     fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
         Box::pin(async move {
             // The files first, while the row still says whose they are: a retry can finish.
-            if let Some(profile) = self.store.get(user).await? {
-                self.unpublish(&profile.handle).await?;
+            let Some(profile) = self.store.get(user).await? else {
+                return Ok(());
+            };
+            let handle = &profile.handle;
+            self.unpublish(handle).await?;
+            self.store.delete(user).await?;
+            // Again without the row: something may have published while it was still there.
+            let Err(error) = self.settle(handle).await else {
+                return Ok(());
+            };
+            // Only the row says which files are left, so it goes back for the retry, unless
+            // the handle is someone else's by now. If this fails too, `error` still tells.
+            if let Ok(None) = self.store.by_handle(handle).await
+                && self.store.put(user, &profile).await.is_ok()
+                && profile.removed
+            {
+                let _ = self.store.set_removed(user, true).await;
             }
-            self.store.delete(user).await
+            Err(error)
         })
     }
 }
@@ -961,5 +1007,320 @@ mod tests {
             block(s.profiles.export(alice)).expect("export"),
             serde_json::Value::Null
         );
+    }
+
+    type Moment = LocalFuture<'static, ()>;
+
+    /// Both stores, with something else happening right after a named call: a request that
+    /// overlaps this one. Calls are named `list`, `erase <user>` (the row), `put <key>` and
+    /// `delete <key>` (a file).
+    #[derive(Default)]
+    struct Racy {
+        rows: MemoryProfiles,
+        files: MemoryPublished,
+        then: RefCell<Vec<(&'static str, Moment)>>,
+        failing: RefCell<Option<&'static str>>,
+    }
+
+    impl Racy {
+        /// Once, after the next call named `call`.
+        fn after(&self, call: &'static str, moment: impl Future<Output = ()> + 'static) {
+            self.then.borrow_mut().push((call, Box::pin(moment)));
+        }
+
+        /// The next call named `call` fails, once, without doing anything.
+        fn fail(&self, call: &'static str) {
+            *self.failing.borrow_mut() = Some(call);
+        }
+
+        async fn call<T>(
+            &self,
+            name: String,
+            work: impl Future<Output = Result<T, String>>,
+        ) -> Result<T, String> {
+            if self.failing.borrow().is_some_and(|f| f == name) {
+                self.failing.replace(None);
+                return Err("store unavailable".into());
+            }
+            let done = work.await;
+            let next = {
+                let mut then = self.then.borrow_mut();
+                let at = then.iter().position(|(call, _)| *call == name);
+                at.map(|at| then.remove(at).1)
+            };
+            if let Some(next) = next {
+                next.await;
+            }
+            done
+        }
+    }
+
+    impl ProfileStore for Racy {
+        fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
+            self.rows.get(user)
+        }
+
+        fn put<'a>(
+            &'a self,
+            user: &'a str,
+            profile: &'a Profile,
+        ) -> LocalFuture<'a, Result<(), String>> {
+            self.rows.put(user, profile)
+        }
+
+        fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(self.call(format!("erase {user}"), self.rows.delete(user)))
+        }
+
+        fn by_handle<'a>(
+            &'a self,
+            handle: &'a str,
+        ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
+            self.rows.by_handle(handle)
+        }
+
+        fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
+            self.rows.taken_down(handle)
+        }
+
+        fn set_removed<'a>(
+            &'a self,
+            user: &'a str,
+            removed: bool,
+        ) -> LocalFuture<'a, Result<(), String>> {
+            self.rows.set_removed(user, removed)
+        }
+
+        fn list<'a>(
+            &'a self,
+            after: Option<&'a str>,
+            limit: usize,
+        ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>> {
+            Box::pin(self.call("list".into(), self.rows.list(after, limit)))
+        }
+    }
+
+    impl PublishStore for Racy {
+        fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, String>> {
+            self.files.get(key)
+        }
+
+        fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(self.call(format!("put {key}"), self.files.put(key, file)))
+        }
+
+        fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(self.call(format!("delete {key}"), self.files.delete(key)))
+        }
+
+        fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>> {
+            self.files.list(prefix)
+        }
+    }
+
+    type Raced = Rc<Profiles<Rc<Racy>, Rc<Racy>>>;
+
+    const ALICE: [&str; 2] = ["/data/u/alice.json", "/u/alice"];
+    const BOB: [&str; 2] = ["/data/u/bob.json", "/u/bob"];
+
+    async fn write(profiles: &Raced, user: &str, handle: &str, bio: &str) -> u16 {
+        let mut request = Request::new(serde_json::json!({ "bio": bio }).to_string().into());
+        request.extensions_mut().insert(SignedIn {
+            user: user.into(),
+            handle: handle.into(),
+            session: "s".into(),
+        });
+        match profiles.edit(request).await {
+            Ok(response) => response.status().as_u16(),
+            Err(problem) => problem.status.as_u16(),
+        }
+    }
+
+    /// Alice and Bob, both published.
+    fn raced() -> (Raced, Rc<Racy>) {
+        let store = Rc::new(Racy::default());
+        let profiles = Rc::new(Profiles::new(
+            store.clone(),
+            store.clone(),
+            "https://club.test",
+            "Club",
+            TEMPLATE,
+        ));
+        for who in ["alice", "bob"] {
+            let user = format!("id-{who}");
+            assert_eq!(block(write(&profiles, &user, who, "old words")), 200);
+        }
+        (profiles, store)
+    }
+
+    /// Both of Alice's files hold `bio`.
+    fn alice_says(store: &Racy, bio: &str) {
+        for key in ALICE {
+            let file = block(store.files.get(key)).expect("get").expect(key);
+            let text = String::from_utf8(file.body).expect("utf8");
+            assert!(text.contains(bio), "{key}: {text}");
+        }
+    }
+
+    /// The moments a republish can be overtaken at: before Alice's files are written, between
+    /// the two, and after both.
+    const MOMENTS: [&str; 3] = ["list", "put /data/u/alice.json", "put /u/alice"];
+
+    #[test]
+    fn an_account_deleted_during_a_republish_stays_unpublished() {
+        for moment in MOMENTS {
+            let (profiles, store) = raced();
+            let other = profiles.clone();
+            store.after(moment, async move {
+                other.erase("id-alice").await.expect("erase");
+            });
+            assert_eq!(
+                block(profiles.republish_all()).expect("republish"),
+                1,
+                "{moment}"
+            );
+            assert_eq!(store.files.keys(), BOB, "{moment}");
+        }
+    }
+
+    #[test]
+    fn a_profile_taken_down_during_a_republish_stays_unpublished() {
+        for moment in MOMENTS {
+            let (profiles, store) = raced();
+            let other = profiles.clone();
+            store.after(moment, async move {
+                assert!(other.take_down("alice").await.expect("take down"));
+            });
+            assert_eq!(
+                block(profiles.republish_all()).expect("republish"),
+                1,
+                "{moment}"
+            );
+            assert_eq!(store.files.keys(), BOB, "{moment}");
+        }
+    }
+
+    #[test]
+    fn a_republish_that_fails_half_way_still_cleans_up_after_a_deleted_account() {
+        let (profiles, store) = raced();
+        let (other, failing) = (profiles.clone(), store.clone());
+        store.after("put /data/u/alice.json", async move {
+            other.erase("id-alice").await.expect("erase");
+            failing.fail("put /u/alice");
+        });
+        assert_eq!(block(profiles.republish_all()).expect("republish"), 1);
+        assert_eq!(store.files.keys(), BOB);
+        // With nothing else going on, the failure is the caller's to see.
+        store.fail("put /u/bob");
+        assert!(block(profiles.republish_all()).is_err());
+    }
+
+    #[test]
+    fn a_publish_between_the_two_steps_of_an_erase_does_not_outlive_the_account() {
+        // Between the files going and the row going, the row still says to publish.
+        let between = "delete /data/u/alice.json";
+        let (profiles, store) = raced();
+        let other = profiles.clone();
+        store.after(between, async move {
+            assert_eq!(other.republish_all().await.expect("republish"), 2);
+        });
+        block(profiles.erase("id-alice")).expect("erase");
+        assert_eq!(store.files.keys(), BOB, "a republish");
+
+        let (profiles, store) = raced();
+        let other = profiles.clone();
+        store.after(between, async move {
+            assert_eq!(write(&other, "id-alice", "alice", "still here").await, 200);
+        });
+        block(profiles.erase("id-alice")).expect("erase");
+        assert_eq!(store.files.keys(), BOB, "an edit");
+    }
+
+    #[test]
+    fn an_erase_whose_last_clean_up_fails_can_be_retried() {
+        for taken_down in [false, true] {
+            let (profiles, store) = raced();
+            if taken_down {
+                block(profiles.take_down("alice")).expect("take down");
+            }
+            let (other, failing) = (profiles.clone(), store.clone());
+            store.after("delete /data/u/alice.json", async move {
+                other.republish_all().await.expect("republish");
+            });
+            store.after("erase id-alice", async move {
+                failing.fail("delete /u/alice");
+            });
+            assert!(block(profiles.erase("id-alice")).is_err());
+            let row = block(store.rows.get("id-alice")).expect("get");
+            assert_eq!(
+                row.expect("the row is kept for the retry").removed,
+                taken_down
+            );
+            block(profiles.erase("id-alice")).expect("retry");
+            assert_eq!(store.files.keys(), BOB);
+            assert!(block(store.rows.get("id-alice")).expect("get").is_none());
+        }
+    }
+
+    #[test]
+    fn a_handle_claimed_during_a_republish_keeps_its_new_owners_files() {
+        for moment in MOMENTS {
+            let (profiles, store) = raced();
+            let other = profiles.clone();
+            store.after(moment, async move {
+                other.erase("id-alice").await.expect("erase");
+                assert_eq!(write(&other, "id-a-new", "alice", "new words").await, 200);
+            });
+            assert_eq!(block(profiles.republish_all()).expect("republish"), 2);
+            alice_says(&store, "new words");
+        }
+        // Claimed while the republish is removing the files of the account that went.
+        for clean_up in ["delete /u/alice", "delete /data/u/alice.json"] {
+            let (profiles, store) = raced();
+            let (other, next) = (profiles.clone(), store.clone());
+            store.after("put /u/alice", async move {
+                other.erase("id-alice").await.expect("erase");
+                next.after(clean_up, async move {
+                    assert_eq!(write(&other, "id-a-new", "alice", "new words").await, 200);
+                });
+            });
+            assert_eq!(block(profiles.republish_all()).expect("republish"), 2);
+            alice_says(&store, "new words");
+        }
+    }
+
+    #[test]
+    fn a_second_erase_or_take_down_leaves_the_handles_new_owner_alone() {
+        // Two deletions of one account overlap; the first finishes and the handle is claimed.
+        let (profiles, store) = raced();
+        let other = profiles.clone();
+        store.after("delete /u/alice", async move {
+            other.erase("id-alice").await.expect("erase");
+            assert_eq!(write(&other, "id-a-new", "alice", "new words").await, 200);
+        });
+        block(profiles.erase("id-alice")).expect("erase");
+        alice_says(&store, "new words");
+
+        // The same, and then the late one's clean-up fails: the old row must not come back.
+        let (profiles, store) = raced();
+        let (other, failing) = (profiles.clone(), store.clone());
+        store.after("erase id-alice", async move {
+            assert_eq!(write(&other, "id-a-new", "alice", "new words").await, 200);
+            failing.fail("put /u/alice");
+        });
+        assert!(block(profiles.erase("id-alice")).is_err());
+        assert!(block(store.rows.get("id-alice")).expect("get").is_none());
+
+        // A take-down whose account goes before its files do.
+        let (profiles, store) = raced();
+        let other = profiles.clone();
+        store.after("delete /u/alice", async move {
+            other.erase("id-alice").await.expect("erase");
+            // Staff lift the bar, so the handle can be used again.
+            other.store.rows.1.borrow_mut().clear();
+            assert_eq!(write(&other, "id-a-new", "alice", "new words").await, 200);
+        });
+        block(profiles.take_down("alice")).expect("take down");
+        alice_says(&store, "new words");
     }
 }
