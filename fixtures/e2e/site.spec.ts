@@ -14,6 +14,15 @@ async function paths(request: APIRequestContext): Promise<string[]> {
   return found;
 }
 
+// Waits for what arrives after the load event: the page's own wasm, whose effects mark its
+// buttons `data-live`, and any embedded surface.
+async function ready(page: Page) {
+  const live = (test: string) => expect(page.locator(`[data-test=${test}][data-live]`)).toBeAttached({ timeout: 30_000 });
+  if (has("wasm")) await live("counter");
+  if (has("worker")) await live("places");
+  await expect(page.locator(".sk-surface-fallback:visible")).toHaveCount(0, { timeout: 30_000 });
+}
+
 // Anything the console reports as an error fails, which includes CSP refusals.
 function errors(page: Page): string[] {
   const seen: string[] = [];
@@ -25,9 +34,10 @@ function errors(page: Page): string[] {
 test("every sitemap page loads cleanly and passes axe in every theme", async ({ page, request }) => {
   const seen = errors(page);
   for (const path of await paths(request)) {
-    const response = await page.goto(path, { waitUntil: "networkidle" });
+    const response = await page.goto(path);
     expect(response?.status(), path).toBe(200);
     await expect(page.locator("main h1"), path).toBeVisible();
+    await ready(page);
     for (const theme of themes) {
       await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
       const { violations } = await new AxeBuilder({ page }).analyze();
@@ -68,7 +78,8 @@ test("the phone menu is a modal that gives focus back", async ({ page }) => {
 
 test("a page that ships wasm runs it", async ({ page }) => {
   test.skip(!has("wasm"), "no wasm");
-  await page.goto("/", { waitUntil: "networkidle" });
+  await page.goto("/");
+  await ready(page);
   const counter = page.locator("[data-test=counter]");
   await counter.click();
   await expect(counter).toHaveText("Count: 1");
@@ -80,7 +91,8 @@ test("the API answers its own pages and nobody else", async ({ page, request }) 
   expect(health.mode).toBe("preview");
   // No `Origin`, as from another site's script or a bare client.
   expect((await request.post("/api/v1/places")).status()).toBe(403);
-  await page.goto("/", { waitUntil: "networkidle" });
+  await page.goto("/");
+  await ready(page);
   await page.locator("[data-test=places]").click();
   await expect(page.locator("[data-test=answer]")).toHaveText("Places left: 4");
 });
@@ -152,10 +164,10 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
   expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BODY");
   const before = page.getByRole("link", { name: "Skip the interactive area" });
   const after = page.getByRole("link", { name: "Back to before the interactive area" });
-  // egui handles keys a frame at a time.
+  // egui handles a key, and moves the page's focus, in its next frame: wait for the frame.
   const press = async (key: string) => {
     await page.keyboard.press(key);
-    await page.waitForTimeout(250);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   };
 
   await turn.focus();
@@ -190,7 +202,8 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
 test("a surface and a Leptos island share a page, and the surface calls the Worker", async ({ page }) => {
   test.skip(!has("surface") || !has("wasm") || !has("worker"), "needs a surface, a Leptos client and a Worker");
   const seen = errors(page);
-  await page.goto("/classes", { waitUntil: "networkidle" });
+  await page.goto("/classes");
+  await ready(page);
   const ask = page.getByRole("button", { name: "Ask the Worker" });
   await ask.focus({ timeout: 30_000 });
   await page.keyboard.press("Enter");

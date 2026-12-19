@@ -87,7 +87,7 @@ test("register, sign in, and refuse replays", async ({ page }) => {
       replayed: replayed.status,
       secondSignIn: secondSignIn.status,
     };
-  }, `u${Date.now()}`);
+  }, `u${Date.now()}${test.info().parallelIndex}`);
 
   expect(result.registered.status, JSON.stringify(result.registered.body)).toBe(201);
   expect(result.replayedRegistration).toBe(400);
@@ -156,7 +156,7 @@ test("the session cookie signs in until sign-out clears the account's data", asy
       caches: await caches.keys(),
       databases: (await indexedDB.databases()).map((d) => d.name),
     };
-  }, `s${Date.now()}`);
+  }, `s${Date.now()}${test.info().parallelIndex}`);
 
   expect(result).toEqual({
     before: 401,
@@ -187,7 +187,7 @@ test("after sign-out, another open tab cannot write the account's data back", as
     return page;
   };
   const [stays, leaves] = [await tab(), await tab()];
-  const user = `w${Date.now()}`;
+  const user = `w${Date.now()}${test.info().parallelIndex}`;
   // Cache Storage, not localStorage: it reads the same from every tab at once.
   const name = `passkeys.u.${user}.drafts`;
   const has = () => stays.evaluate(async (name) => (await caches.keys()).includes(name), name);
@@ -262,7 +262,7 @@ test("an emailed link makes an account and works once", async ({ page }) => {
     const taken = await post("/api/v1/passkey/register/start", { handle: name, ...human });
     const noPasskey = await post("/api/v1/passkey/sign-in/start", { handle: name });
     return { asked, again, throttled, opened, me, reused, taken, noPasskey };
-  }, `m${Date.now()}`);
+  }, `m${Date.now()}${test.info().parallelIndex}`);
 
   expect(result).toMatchObject({
     asked: 200,
@@ -311,7 +311,7 @@ test("a member exports their data, then deletes the account and frees the name",
       exportAfter,
       free,
     };
-  }, `d${Date.now()}`);
+  }, `d${Date.now()}${test.info().parallelIndex}`);
 
   expect(result).toMatchObject({
     status: 200,
