@@ -7,8 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
-- `tools/local-ci.sh` checks committed work in `_worktrees/<repo>--checks`, one folder per repo that
-  stays built, where a `_worktrees` folder exists beside or above the main checkout.
+- `tools/local-ci.sh` checks committed work in `_worktrees/<repo>--local-ci`, one folder per repo
+  that stays built, where a `_worktrees` folder exists beside or above the main checkout.
 - `spodeian-site`: `UserData::account_deleted`, called for every holder once the account is gone. It
   erases again by default, so data saved while the account was being deleted (an upload, say) goes too.
 

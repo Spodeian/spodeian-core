@@ -184,8 +184,18 @@ _unchanged() { [ $_was_clean = 1 ] && _clean && [ "$(git rev-parse HEAD)" = "$_s
 # any change made there. Uncommitted work, Actions and a run inside another run stay in place.
 # Don't share a target folder between checkouts instead: cargo goes by file dates, so it can
 # take an older file it never built for one that has passed.
+# Makes the folder match a fresh checkout of $_sha, apart from what cargo built: anything else
+# left by another commit, ignored files included, could make this one pass.
+_clean_switch() { # folder, its git directory
+  rm -f "$2/index.lock" # left by a killed run; no other is here, as we hold the lock
+  # Git does not rewrite unchanged files when only their line-ending rules change.
+  git -C "$1" diff --quiet HEAD "$_sha" -- ':(glob)**/.gitattributes' ||
+    git -C "$1" read-tree --empty || return
+  git -C "$1" checkout -q --force --detach "$_sha" && git -C "$1" clean -qffdx -e target/ &&
+    rm -rf "$1/target/site" # a built site: a page that is no longer made would still be found
+}
 _use_warm_folder() {
-  local main home dir lock told=0
+  local main home dir lock own told=0
   [ -z "${GITHUB_ACTIONS:-}${LOCAL_CI_SLOT:-}" ] || return 0
   # A git hook sets GIT_DIR and others, which would aim the commands below at the caller's files.
   unset $(git rev-parse --local-env-vars)
@@ -195,7 +205,7 @@ _use_warm_folder() {
     [ "$home" != "$(dirname "$home")" ] || return 0
     home=$(dirname "$home")
   done
-  dir="$home/_worktrees/$(basename "$main" | tr ' ' '-')--checks"
+  dir="$home/_worktrees/$(basename "$main" | tr ' ' '-')--local-ci"
   if [ $_was_clean = 0 ]; then
     echo "note: checking here because of uncommitted changes; a commit is checked in $dir, which stays built"
     return
@@ -212,10 +222,15 @@ _use_warm_folder() {
   _held+=("$lock")
   [ ! . -ef "$dir" ] || return 0
   # -f: the folder may have been deleted by hand, and git still lists it.
-  if { [ -e "$dir" ] || git worktree add -q -f --detach "$dir" "$_sha"; } &&
+  [ -e "$dir" ] || { git worktree add -q -f --detach "$dir" "$_sha" &&
+    touch "$(git -C "$dir" rev-parse --absolute-git-dir)/local-ci-owned"; }
+  own=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)
+  # Everything in the folder is about to be discarded, so it must be one this script made, for
+  # this clone, with nobody's branch checked out.
+  if [ -f "$own/local-ci-owned" ] && ! git -C "$dir" symbolic-ref -q HEAD >/dev/null &&
     [ "$(git -C "$dir" rev-parse --show-toplevel)" -ef "$dir" ] &&
     [ "$(cd "$dir" && cd "$(git rev-parse --git-common-dir)" && pwd)/local-ci" = "$_records" ] &&
-    git -C "$dir" checkout -q --force --detach "$_sha" && git -C "$dir" clean -qfd; then
+    _clean_switch "$dir" "$own"; then
     echo "checking in $dir"
     cd "$dir" && exec bash tools/local-ci.sh ${_args[@]+"${_args[@]}"}
   fi
