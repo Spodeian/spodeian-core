@@ -6,7 +6,6 @@ const base = `http://localhost:${process.env.E2E_PORT ?? "8788"}`;
 
 export default defineConfig({
   testDir: __dirname,
-  fullyParallel: true,
   forbidOnly: !!(process.env.CI || process.env.E2E_PORT),
   reporter: "list",
   // `localhost`, not an IP address: passkeys are bound to a domain name.

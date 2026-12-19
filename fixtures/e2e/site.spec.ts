@@ -164,14 +164,16 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
   expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BODY");
   const before = page.getByRole("link", { name: "Skip the interactive area" });
   const after = page.getByRole("link", { name: "Back to before the interactive area" });
-  // egui handles a key, and moves the page's focus, in its next frame: wait for the frame.
-  const press = async (key: string) => {
+  // A Tab moves focus at once between controls, but a moment later when the surface lets go:
+  // wait for the move, or the next key lands where the last one did and a late move undoes it.
+  const tab = async (key: string) => {
+    const was = await page.evaluateHandle(() => document.activeElement);
     await page.keyboard.press(key);
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.waitForFunction((was) => document.activeElement !== was, was);
   };
 
   await turn.focus();
-  await press("Escape");
+  await page.keyboard.press("Escape");
   await expect(after).toBeFocused();
 
   for (const [key, from, to] of [
@@ -182,7 +184,7 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
     let presses = 0;
     let visited = false;
     while (presses++ < 20 && !(await to.evaluate((el) => el === document.activeElement))) {
-      await press(key);
+      await tab(key);
       visited ||= await turn.evaluate((el) => el === document.activeElement);
     }
     await expect(to, key).toBeFocused();
@@ -191,9 +193,9 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
 
   // With a menu open, Escape closes it and stays inside.
   await page.getByRole("button", { name: "Glaze" }).focus();
-  await press("Enter");
+  await page.keyboard.press("Enter");
   await expect(page.getByText("Celadon")).toBeAttached();
-  await press("Escape");
+  await page.keyboard.press("Escape");
   await expect(page.getByText("Celadon")).not.toBeAttached();
   await expect(after).not.toBeFocused();
   expect(seen).toEqual([]);

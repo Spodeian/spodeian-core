@@ -23,13 +23,10 @@ const errors = (page: Page) => {
   return seen;
 };
 
-// Tests share one database and run at once, so names need more than the time.
-const unique = () => `${Date.now()}${test.info().parallelIndex}`;
-
 test("create, export, sign out, sign in and delete, all from the keyboard", async ({ page }) => {
   await virtualPasskey(page);
   const seen = errors(page);
-  const name = `m${unique()}`;
+  const name = `m${Date.now()}`;
   await page.goto("/sign-in");
 
   // Nobody is signed in: the page offers the form and a link, and passes axe.
@@ -94,7 +91,7 @@ test("create, export, sign out, sign in and delete, all from the keyboard", asyn
 
 test("an emailed link signs in only when its button is pressed", async ({ page }) => {
   const seen = errors(page);
-  const name = `l${unique()}`;
+  const name = `l${Date.now()}`;
   await page.goto("/sign-in");
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByText("Email me a link instead").click();
@@ -129,7 +126,7 @@ test("an emailed link signs in only when its button is pressed", async ({ page }
 
 test("signing out in one tab shows in another", async ({ page, context }) => {
   await virtualPasskey(page);
-  const name = `t${unique()}`;
+  const name = `t${Date.now()}`;
   await page.goto("/sign-in");
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Create an account with a passkey" }).click();
@@ -144,7 +141,7 @@ test("signing out in one tab shows in another", async ({ page, context }) => {
 
 test("sign-out removes this member's data from the browser, and only theirs", async ({ page }) => {
   await virtualPasskey(page);
-  const name = `f${unique()}`;
+  const name = `f${Date.now()}`;
   await page.goto("/sign-in");
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Create an account with a passkey" }).click();
@@ -180,7 +177,7 @@ test("an ordinary page anchor is not a sign-in link", async ({ page }) => {
 
 test("a profile edit publishes a page and data, and deleting the account unpublishes them", async ({ page }) => {
   await virtualPasskey(page);
-  const name = `p${unique()}`;
+  const name = `p${Date.now()}`;
   await page.goto("/sign-in");
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Create an account with a passkey" }).click();
@@ -219,7 +216,7 @@ test("a profile edit publishes a page and data, and deleting the account unpubli
 
 test("republishing rebuilds the published files from D1, for staff only", async ({ page }) => {
   await virtualPasskey(page);
-  const name = `r${unique()}`;
+  const name = `r${Date.now()}`;
   await page.goto("/sign-in");
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Create an account with a passkey" }).click();
@@ -240,7 +237,7 @@ test("republishing rebuilds the published files from D1, for staff only", async 
 
 test("reports reach staff, taking a profile down unpublishes it, and blocks are private", async ({ browser, page }) => {
   await virtualPasskey(page);
-  const stamp = unique();
+  const stamp = Date.now();
   const other = `m${stamp}`;
   const reporter = `q${stamp}`;
   await page.goto("/sign-in");
@@ -313,7 +310,7 @@ const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 
 test("uploads are checked, named at random, served as images, and deleted with the account", async ({ page }) => {
   await virtualPasskey(page);
-  const name = `u${unique()}`;
+  const name = `u${Date.now()}`;
   await page.goto("/sign-in");
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Create an account with a passkey" }).click();
