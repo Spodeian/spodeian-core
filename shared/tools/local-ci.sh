@@ -193,9 +193,10 @@ _clean_switch() { # folder, its git directory
   # Git does not rewrite unchanged files when only their line-ending rules change.
   git -C "$1" diff --quiet HEAD "$_sha" -- ':(glob)**/.gitattributes' ||
     git -C "$1" read-tree --empty || return
+  # longpaths: builds nest deeply, and Windows git fails on paths over 260 characters without it.
   # MSYS_NO_PATHCONV: Git Bash would turn /target/ into a Windows path.
   git -C "$1" checkout -q --force --detach "$_sha" &&
-    MSYS_NO_PATHCONV=1 git -C "$1" clean -qffdx -e /target/ || return
+    MSYS_NO_PATHCONV=1 git -C "$1" -c core.longpaths=true clean -qffdx -e /target/ || return
   [ -d "$1/target" ] || return 0
   # In target too: tests and site builds write there. Cargo puts finished programs back itself.
   rm -rf "$1/target/site" "$1/target/tmp" &&
