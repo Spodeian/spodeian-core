@@ -107,6 +107,7 @@ mkdir .git/local-ci/checks.lock && echo 999999 >.git/local-ci/checks.lock/pid
 run --quick || fail "a dead run's lock is taken over"
 echo '// x' >>b/src/lib.rs && run --quick || fail "uncommitted work passes"
 if grep -q '^checking in' "$tmp/out"; then fail "and is checked where it is"; fi
+grep -q '^note: checking here because of uncommitted' "$tmp/out" || fail "and says so"
 git checkout -q b/src/lib.rs
 rm -rf "$warm" && run --quick || fail "a deleted warm folder is made again"
 checked t "at the right commit"

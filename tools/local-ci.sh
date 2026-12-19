@@ -186,7 +186,7 @@ _unchanged() { [ $_was_clean = 1 ] && _clean && [ "$(git rev-parse HEAD)" = "$_s
 # take an older file it never built for one that has passed.
 _use_warm_folder() {
   local main home dir lock told=0
-  [ $_was_clean = 1 ] && [ -z "${GITHUB_ACTIONS:-}${LOCAL_CI_SLOT:-}" ] || return 0
+  [ -z "${GITHUB_ACTIONS:-}${LOCAL_CI_SLOT:-}" ] || return 0
   # A git hook sets GIT_DIR and others, which would aim the commands below at the caller's files.
   unset $(git rev-parse --local-env-vars)
   main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
@@ -196,6 +196,10 @@ _use_warm_folder() {
     home=$(dirname "$home")
   done
   dir="$home/_worktrees/$(basename "$main" | tr ' ' '-')--checks"
+  if [ $_was_clean = 0 ]; then
+    echo "note: checking here because of uncommitted changes; a commit is checked in $dir, which stays built"
+    return
+  fi
   lock="$_records/checks.lock"
   until mkdir "$lock" 2>/dev/null; do
     [ "$(cat "$lock/pid" 2>/dev/null)" != $$ ] || break # taken before the exec below
