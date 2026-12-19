@@ -9,6 +9,7 @@ export default defineConfig({
   // Absolute: a relative path would resolve against the site's own config.
   testDir: __dirname,
   testMatch: "*.spec.ts",
+  fullyParallel: true,
   forbidOnly: !!(process.env.CI || process.env.E2E_PORT),
   reporter: "list",
   use: { baseURL: remote ?? local },

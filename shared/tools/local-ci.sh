@@ -117,7 +117,8 @@ _share_cores() {
 #                           advisories, comparison with main), so a past pass is not reused
 #   slow step|fresh ...     left out of a --quick run
 #   skip name reason        cannot run on this operating system
-#   gap name reason         could run here but is not set up; tools/release.sh refuses it
+#   gap name reason         could run here but is not set up; tools/release.sh refuses it unless
+#                           tools/repo.toml lists it
 #   missing name tool       a required tool is not installed: that is a failure
 _run() { # reusable? name command...
   local reuse=$1 name=$2 log key start=$SECONDS

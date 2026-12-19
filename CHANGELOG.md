@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Changed
+
+- `tools/release.sh` no longer takes `--accept-gaps`. It lets a check this machine cannot run through
+  only while `tools/repo.toml` lists it under `[[gap]]` with a reason and a review date that has not
+  passed.
+
 ### Added
 
 - `spodeian-site`: `xtask build` and `xtask ci` take `--test` (unoptimised, never deployable) and

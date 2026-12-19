@@ -8,8 +8,10 @@ use spodeian_leptos_ui::site::{EguiSurface, PageMeta, SiteShell};
 #[island]
 pub fn Counter() -> impl IntoView {
     let count = RwSignal::new(0);
+    let live = RwSignal::new(false);
+    Effect::new(move |_| live.set(true));
     view! {
-        <button type="button" data-test="counter" on:click=move |_| *count.write() += 1>
+        <button type="button" data-test="counter" data-live=move || live.get() on:click=move |_| *count.write() += 1>
             "Count: "
             {count}
         </button>
@@ -20,6 +22,8 @@ pub fn Counter() -> impl IntoView {
 #[island]
 pub fn Places() -> impl IntoView {
     let answer = RwSignal::new(String::new());
+    let live = RwSignal::new(false);
+    Effect::new(move |_| live.set(true));
     let ask = move |_| {
         #[cfg(feature = "hydrate")]
         leptos::task::spawn_local(async move {
@@ -31,7 +35,7 @@ pub fn Places() -> impl IntoView {
         });
     };
     view! {
-        <button type="button" data-test="places" on:click=ask>
+        <button type="button" data-test="places" data-live=move || live.get() on:click=ask>
             "Check places"
         </button>
         <p role="status" data-test="answer">{answer}</p>

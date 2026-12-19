@@ -10,12 +10,14 @@ fn App(path: String) -> impl IntoView {
     let path = if trimmed.is_empty() { "/" } else { trimmed };
     let page = SITE.pages.iter().find(|p| p.path == path);
     let count = RwSignal::new(0);
+    let live = RwSignal::new(false);
+    Effect::new(move |_| live.set(true));
     view! {
         <SiteShell site=&SITE current=path.to_string()>
             {page.map(|page| view! { <PageMeta site=&SITE page=page /> })}
             <h1>{page.map_or("Page not found", |p| p.title)}</h1>
             <p>{page.map_or("There is nothing at this address.", |p| p.description)}</p>
-            <button type="button" data-test="counter" on:click=move |_| *count.write() += 1>
+            <button type="button" data-test="counter" data-live=move || live.get() on:click=move |_| *count.write() += 1>
                 "Count: "
                 {count}
             </button>
