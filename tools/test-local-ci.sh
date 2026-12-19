@@ -113,12 +113,13 @@ rm -rf "$warm" && run --quick || fail "a deleted warm folder is made again"
 checked t "at the right commit"
 # What an earlier commit left there must not help a later one, even if git ignores it.
 echo '*.gen' >>"$(git rev-parse --git-common-dir)/info/exclude"
-touch "$warm/b/old.gen" && mkdir -p "$warm/target/site" "$warm/target/debug" && touch "$warm/target/site/old.html" "$warm/target/debug/kept"
+touch "$warm/b/old.gen" && mkdir -p "$warm"/{target/site,target/tmp,target/debug/deps,b/target}
+touch "$warm"/{target/site/old,target/tmp/old,target/debug/old.exe,b/target/old,target/debug/deps/kept}
 git init -q "$warm/nested" && touch "$warm/nested/file"
 echo '*.txt text eol=crlf' >.gitattributes && printf 'a\n' >b/eol.txt && git add . && git commit -qm "crlf"
 run --quick || fail "leftovers do not stop a run"
-[ ! -e "$warm/b/old.gen" ] && [ ! -e "$warm/target/site" ] && [ ! -e "$warm/nested" ] || fail "and are removed"
-[ -e "$warm/target/debug/kept" ] || fail "but cargo's output stays"
+[ -z "$(find "$warm" -name 'old*')" ] && [ ! -e "$warm/nested" ] || fail "and are removed"
+[ -e "$warm/target/debug/deps/kept" ] || fail "but cargo's output stays"
 echo '*.txt text eol=lf' >.gitattributes && git commit -qam "lf" && run --quick || fail "new line-ending rules pass"
 if grep -q $'\r' "$warm/b/eol.txt"; then fail "and reach files that did not change"; fi
 # Somebody's own work in a folder of that name.

@@ -184,15 +184,23 @@ _unchanged() { [ $_was_clean = 1 ] && _clean && [ "$(git rev-parse HEAD)" = "$_s
 # any change made there. Uncommitted work, Actions and a run inside another run stay in place.
 # Don't share a target folder between checkouts instead: cargo goes by file dates, so it can
 # take an older file it never built for one that has passed.
-# Makes the folder match a fresh checkout of $_sha, apart from what cargo built: anything else
+# Makes the folder match a fresh checkout of $_sha, apart from what cargo reuses: anything else
 # left by another commit, ignored files included, could make this one pass.
+# shortcut: cargo does not notice that a file was deleted from a folder a build script reads
+# without declaring it; have such a script print rerun-if-changed for the folder.
 _clean_switch() { # folder, its git directory
   rm -f "$2/index.lock" # left by a killed run; no other is here, as we hold the lock
   # Git does not rewrite unchanged files when only their line-ending rules change.
   git -C "$1" diff --quiet HEAD "$_sha" -- ':(glob)**/.gitattributes' ||
     git -C "$1" read-tree --empty || return
-  git -C "$1" checkout -q --force --detach "$_sha" && git -C "$1" clean -qffdx -e target/ &&
-    rm -rf "$1/target/site" # a built site: a page that is no longer made would still be found
+  # MSYS_NO_PATHCONV: Git Bash would turn /target/ into a Windows path.
+  git -C "$1" checkout -q --force --detach "$_sha" &&
+    MSYS_NO_PATHCONV=1 git -C "$1" clean -qffdx -e /target/ || return
+  [ -d "$1/target" ] || return 0
+  # In target too: tests and site builds write there. Cargo puts finished programs back itself.
+  rm -rf "$1/target/site" "$1/target/tmp" &&
+    find "$1/target" -type d \( -name .fingerprint -o -name build -o -name deps -o -name examples \
+      -o -name incremental \) -prune -o ! -type d -exec rm -f {} +
 }
 _use_warm_folder() {
   local main home dir lock own told=0
