@@ -131,6 +131,17 @@ pub trait UserData {
     /// Removes it all, files included. Called again after a failure, so it must cope with
     /// having already removed some or all of it.
     fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
+    /// The account `user`, named `handle`, is gone: removes what a request that was already
+    /// running saved after [`erase`](Self::erase). It erases again unless overridden, which a
+    /// holder must do if its data cannot be found by `user` once the account has gone.
+    /// `handle` may have a new owner by now.
+    fn account_deleted<'a>(
+        &'a self,
+        user: &'a str,
+        _handle: &'a str,
+    ) -> LocalFuture<'a, Result<(), String>> {
+        self.erase(user)
+    }
 }
 
 /// One signed-in device.
@@ -817,6 +828,12 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             holder.erase(&me.user).await.map_err(storage)?;
         }
         self.store.delete_user(&me.user).await.map_err(storage)?;
+        // An edit that was already running may have saved something since `erase`. The account
+        // is gone, so a failure here is not the member's to retry: the stores log it, and
+        // `Profiles::republish_all` removes a profile's leftover files.
+        for holder in &self.holders {
+            let _ = holder.account_deleted(&me.user, &me.handle).await;
+        }
         // The browser still has to forget the account's own data:
         // `web::accounts::forget_account`.
         let mut response = json(StatusCode::OK, &serde_json::json!({ "deleted": true }));
@@ -1688,7 +1705,9 @@ pub use d1::D1Accounts;
 mod tests {
     use super::*;
     use crate::manifest::{ApiRoute, Auth, Limit, Method, SiteManifest, Trust};
-    use crate::server::ApiMode;
+    use crate::server::{
+        ApiMode, MemoryProfiles, MemoryPublished, Profile, ProfileStore, Profiles,
+    };
 
     fn block<T>(future: impl Future<Output = T>) -> T {
         tokio::runtime::Builder::new_current_thread()
@@ -1901,7 +1920,8 @@ mod tests {
         assert_eq!(get_body(&router, "/me", &alice).0, 200);
 
         assert_eq!(delete(&alice, HERE, " Alice "), 200);
-        assert_eq!(*erased.borrow(), ["id-alice"]);
+        // Again once the account is gone, for whatever was saved in between.
+        assert_eq!(*erased.borrow(), ["id-alice", "id-alice"]);
         for path in ["/me", "/export"] {
             assert_eq!(get_body(&router, path, &alice).0, 401, "{path}");
         }
@@ -1949,6 +1969,70 @@ mod tests {
         // Signed out, as every device is first, but the account itself is still there to
         // sign in to and try again.
         assert_eq!(get_body(&router, "/me", &alice).0, 401);
+    }
+
+    /// An edit that was already running: it saves and publishes after the profile is erased
+    /// and before the account goes. Its own clean-up fails.
+    struct LateEdit {
+        rows: Rc<MemoryProfiles>,
+        profiles: Rc<Profiles<Rc<MemoryProfiles>, Rc<MemoryPublished>>>,
+    }
+
+    impl UserData for LateEdit {
+        fn name(&self) -> &'static str {
+            "late"
+        }
+
+        fn export<'a>(&'a self, _: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+            Box::pin(async { Ok(serde_json::Value::Null) })
+        }
+
+        fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async move {
+                let profile = Profile {
+                    handle: "alice".into(),
+                    bio: "late".into(),
+                    updated_at: 1,
+                    removed: false,
+                };
+                self.rows.put(user, &profile).await?;
+                self.profiles.publish(&profile).await
+            })
+        }
+
+        fn account_deleted<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> LocalFuture<'a, Result<(), String>> {
+            Box::pin(async { Err("storage is down".into()) })
+        }
+    }
+
+    #[test]
+    fn an_edit_that_lands_during_the_deletion_does_not_stay_public() {
+        let rows = Rc::new(MemoryProfiles::default());
+        let files = Rc::new(MemoryPublished::default());
+        let profiles = Rc::new(Profiles::new(
+            rows.clone(),
+            files.clone(),
+            "https://example.com",
+            "Test",
+            "{{title}}",
+        ));
+        let late = LateEdit {
+            rows: rows.clone(),
+            profiles: profiles.clone(),
+        };
+        // The edit's holder comes second, so its `erase` runs after the profile's. That its
+        // clean-up fails does not turn a finished deletion into an error.
+        let passkeys = passkeys().holds(profiles.clone()).holds(late);
+        let (alice, _) = sign_in(&passkeys, "alice");
+        let router = passkeys.mount(Router::new(&SITE, ApiMode::Preview));
+        let body = r#"{"handle":"alice"}"#;
+        assert_eq!(call(&router, "POST", "/delete", &alice, HERE, body), 200);
+        assert_eq!(files.keys(), Vec::<String>::new());
+        assert!(block(rows.get("id-alice")).expect("get").is_none());
     }
 
     #[test]

@@ -5,6 +5,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added
+
+- `spodeian-site`: `UserData::account_deleted`, called for every holder once the account is gone. It
+  erases again by default, so data saved while the account was being deleted (an upload, say) goes too.
+
+### Fixed
+
+- `spodeian-site`: three rarer ways a deleted or taken-down member's profile could stay public. An edit
+  that lands while the account is being deleted is cleaned up after it; a takedown counts even if
+  only its first write went through; and `Profiles::republish_all` now removes profile files whose
+  account or profile is gone, which a failed clean-up may have left. It lists `/u/` and `/data/u/`
+  to find them, so nothing else may be published at a profile's own address there.
+
 ## [5.0.0] - 2026-12-19
 
 `spodeian-site` and `spodeian-leptos-ui` are 0.3, `spodeian-tokens` 1.2, `spodeian-persist` 0.2.1
