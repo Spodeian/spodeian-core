@@ -1511,7 +1511,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-leptos-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "any_spawner",
  "futures",
@@ -1531,7 +1531,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-persist"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "crc32fast",
  "js-sys",
@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-site"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-tokens"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "libm",
  "serde",
