@@ -197,6 +197,8 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
   await expect(page.getByText("Celadon")).toBeAttached();
   await page.keyboard.press("Escape");
   await expect(page.getByText("Celadon")).not.toBeAttached();
+  // surface.js leaves by a 100 ms timer; one set after it fires after it.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   await expect(after).not.toBeFocused();
   expect(seen).toEqual([]);
 });
