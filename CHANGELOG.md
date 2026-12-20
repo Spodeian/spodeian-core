@@ -27,6 +27,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Fixed
 
+- `tools/local-ci.sh`: a run that was killed no longer keeps its share of the cores. Every later run
+  on the machine used half of them, until two ran at once.
 - `tools/local-ci.sh` names the linker `rust-lld.exe` instead of by its full path, so that a cargo
   config can give everyday builds the same value; a different one rebuilds every dependency.
 - `spodeian-site`: three rarer ways a deleted or taken-down member's profile could stay public. An edit

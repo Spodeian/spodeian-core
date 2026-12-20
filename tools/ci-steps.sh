@@ -8,10 +8,10 @@ step "clippy" cargo clippy "${PKGS[@]}" --all-targets -- -D warnings
 step "tests" run_tests --profile ci
 step "doc tests" cargo test --doc "${PKGS[@]}"
 step "wasm32 check" cargo check "${PKGS[@]}" --target wasm32-unknown-unknown
-# The scripts' own tests take minutes, and read only these.
-reads "scripts tools shared" step "bump script" bash tools/test-bump-dependent.sh
-reads "tools shared" step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
-reads "tools shared" step "runner" bash tools/test-local-ci.sh
+# The scripts' own tests take minutes, and read only these (.gitattributes sets line endings).
+reads "scripts tools shared .gitattributes" step "bump script" bash tools/test-bump-dependent.sh
+reads "tools shared .gitattributes" step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
+reads "tools shared .gitattributes" step "runner" bash tools/test-local-ci.sh
 step "shared copies" bash tools/shared.sh check
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
@@ -83,14 +83,14 @@ fresh "licences and advisories" cargo deny --all-features check licenses advisor
 if command -v cargo-semver-checks >/dev/null; then
   # The target folder is outside the checkout because the deep paths in it pass Windows' 260
   # characters in a worktree; sharing it also keeps the build of main between worktrees.
-  semver() { # the commit compared with: a new one means a new check
+  semver() { # commit compared with, tool version: a new one of either means a new check
     local status=0 c
     for c in cache export telemetry tokens ui web-utils; do
       CARGO_TARGET_DIR="$HOME/.cache/local-ci/semver" cargo semver-checks check-release -p "spodeian-$c" --baseline-rev "$1" || status=1
     done
     return $status
   }
-  slow step "semver" semver "$(git rev-parse origin/main)"
+  slow step "semver" semver "$(git rev-parse origin/main)" "$(cargo semver-checks --version)"
 else
   slow missing "semver" cargo-semver-checks
 fi
