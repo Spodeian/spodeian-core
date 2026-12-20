@@ -135,8 +135,18 @@ jobs:
           npm ci --prefix fixtures
           cd fixtures && npx playwright install --with-deps chromium firefox
 
+      # Trunk and cargo-leptos each download wasm-opt on first use, and two sites doing so at once
+      # break each other's copy. The next step reuses these builds.
+      - name: Build one Trunk and one cargo-leptos Site First
+        run: |
+          export PATH="$PWD/fixtures/node_modules/.bin:$PATH"
+          for site in site-csr site-hydrate; do
+            (cd "fixtures/$site" && cargo xtask css --out public/kit.css && cargo xtask build --env preview)
+          done
+
+      # Firefox on Linux has WebGL, which the egui surfaces need, only where there is a display.
       - name: Build and test every fixture site
-        run: bash tools/fixtures.sh
+        run: xvfb-run -a bash tools/fixtures.sh
 
   licenses:
     name: Dependency Licenses
