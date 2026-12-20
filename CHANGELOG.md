@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-20
+
+`spodeian-site` is 0.3.1; the other crates did not change. Nothing here is breaking.
+
 ### Added
 
 - `tools/local-ci.sh` checks committed work in `_worktrees/<repo>--local-ci`, one folder per repo
@@ -27,6 +31,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   only its first write went through; and `Profiles::republish_all` now removes profile files whose
   account or profile is gone, which a failed clean-up may have left. It lists `/u/` and `/data/u/`
   to find them, so nothing else may be published at a profile's own address there.
+  A project with its own `ProfileStore` should do as its documentation now asks: report `removed` when
+  the handle has a takedown and, if it keeps accounts too, refuse `put` once the account is gone.
 
 ## [5.0.0] - 2026-12-19
 
