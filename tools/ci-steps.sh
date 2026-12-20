@@ -43,12 +43,15 @@ bare_features() {
 }
 [ $_quick = 0 ] || step "bare features" bare_features
 
+wasm_tests=(cargo test --target wasm32-unknown-unknown --lib --tests
+  -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui
+  -p spodeian-site --features spodeian-site/web)
 if [ -n "${CHROMEDRIVER:-}" ]; then
   slow step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
-    WASM_BINDGEN_TEST_TIMEOUT=120 cargo test --target wasm32-unknown-unknown --lib --tests \
-    -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui \
-    -p spodeian-site --features spodeian-site/web
+    WASM_BINDGEN_TEST_TIMEOUT=120 "${wasm_tests[@]}"
 else
+  # Running them needs Chrome, compiling them does not.
+  slow step "wasm browser tests compile" "${wasm_tests[@]}" --no-run
   slow gap "wasm browser tests" "set CHROMEDRIVER to match your Chrome"
 fi
 

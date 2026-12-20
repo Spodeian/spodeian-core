@@ -121,6 +121,15 @@ jobs:
         with:
           tool: trunk,cargo-leptos,worker-build@0.9.0
 
+      - name: Find wasm-bindgen Version in Cargo.lock
+        id: wasm-bindgen
+        run: echo "version=$(cargo pkgid --quiet wasm-bindgen | sed 's/.*[@#]//')" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen for the egui Apps
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+
       - name: Install Playwright, axe and wrangler
         run: |
           npm ci --prefix fixtures
