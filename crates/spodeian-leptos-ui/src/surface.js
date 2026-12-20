@@ -30,7 +30,9 @@
     drawn().then(async () => {
       if (!surface.release_focus()) return;
       await drawn();
-      next.focus();
+      // Unless the visitor has moved on meanwhile. Letting go may leave nothing focused.
+      const now = document.activeElement;
+      if (now === document.body || host.contains(now)) next.focus();
     });
     return true;
   };

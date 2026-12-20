@@ -173,6 +173,15 @@ test("Escape leaves a surface that draws slowly, even straight after focus", asy
     await page.waitForTimeout(500);
     await expect(after).toBeFocused();
   }
+
+  // A visitor who moves on before the surface has let go stays where they went.
+  const before = page.getByRole("link", { name: "Skip the interactive area" });
+  await turn.focus();
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Escape");
+  await before.focus();
+  await page.waitForTimeout(1500);
+  await expect(before).toBeFocused();
 });
 
 test("the keyboard can get through and out of an embedded surface", async ({ page }) => {
