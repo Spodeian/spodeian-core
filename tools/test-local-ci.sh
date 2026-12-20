@@ -7,6 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAILED: $1"; cat "$tmp/out" 2>/dev/null; exit 1; }
 export LOCAL_CI_SLOT_DIR="$tmp/slots" LOCAL_CI_FREE_KB=99999999 GIT_CONFIG_GLOBAL="$tmp/gitconfig"
+export JOBS="$tmp/jobs"
 unset LOCAL_CI_SLOT LOG
 git config --global user.name test
 git config --global user.email test@users.noreply.github.com
@@ -32,7 +33,13 @@ if [ $_text_only = 1 ]; then # all four must be left out
   step "unit" run_tests
 fi
 fresh "fresh" cargo check
+fresh "jobs" bash -c 'echo "$CARGO_BUILD_JOBS" >"$JOBS"'
 in_scope a && step "a only" true
+reads "a Cargo.toml" step "reads a" true
+reads "a gone" step "reads gone" true
+scoped() { ! in_scope a || ! grep -q bad a/src/bad.rs 2>/dev/null; }
+reads "a b" step "function" scoped
+step "plain" true
 slow step "heavy" true
 slow step "tests" run_tests
 STEPS
@@ -63,6 +70,29 @@ grep -q '^FAIL tests' "$tmp/out" || fail "because of its tests step"
 git switch -q dev && run --quick || fail "dev passes"
 change CHANGELOG.md && { run || true; }
 grep -q '^KEEP scope' "$tmp/out" || fail "the changelog does not rerun code"
+change b/src/unseen.rs && run --quick
+grep -q '^KEEP reads a ' "$tmp/out" || fail "a step is kept when nothing it reads changed"
+grep -q '^PASS reads gone' "$tmp/out" || fail "unless one of its paths does not exist"
+change a/src/unseen.rs && run --quick
+grep -q '^PASS reads a ' "$tmp/out" || fail "and runs again when something it reads did"
+echo '// y' >b/src/dirty.rs && run --quick
+grep -q '^KEEP reads a ' "$tmp/out" || fail "uncommitted work elsewhere does not rerun it"
+echo '// y' >a/src/dirty.rs && run --quick
+grep -q '^PASS reads a ' "$tmp/out" || fail "but uncommitted work in what it reads does"
+rm a/src/dirty.rs b/src/dirty.rs
+echo '// z' >a/src/dirty.rs && git add a/src/dirty.rs && run --quick
+grep -q '^PASS reads a ' "$tmp/out" || fail "staged work too"
+git rm -qf a/src/dirty.rs
+change b/src/env.rs && _paths=a run --quick
+grep -q '^PASS plain' "$tmp/out" || fail "_paths in the environment changes nothing"
+# A function may look at the crates in scope: what it passed for some says nothing about the rest.
+git switch -q -C t origin/dev && echo '// bad' >a/src/bad.rs && git add -A && git commit -qm "bad a"
+git push -q origin t:refs/heads/broken && git update-ref refs/remotes/origin/dev HEAD
+echo '// x' >b/src/scope.rs && git add -A && git commit -qm "only b"
+run --quick && grep -q '^PASS function' "$tmp/out" || fail "a function passes for the crates in scope"
+if run; then :; fi
+grep -q '^FAIL function' "$tmp/out" || fail "and is run again for all of them"
+git fetch -q origin +dev:refs/remotes/origin/dev && git switch -q -C t origin/dev
 for text in CHANGELOG.md README.md LICENSE docs/big.md .github/note.yml; do
   change $text && run --quick || fail "a change to $text passes"
   for name in check fmt clippy doc unit; do
@@ -130,6 +160,15 @@ only "-p b -p c" "both ends of a move are checked"
 if run --quick --with nothing; then fail "an unknown --with step is refused"; fi
 git switch -q dev
 
+# A slot left by a killed run takes no share of the cores; one in use does.
+cores=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+mkdir -p "$LOCAL_CI_SLOT_DIR/2" && echo 999999 >"$LOCAL_CI_SLOT_DIR/2/pid"
+LOCAL_CI_MEMINFO=none run --quick && [ "$(cat "$JOBS")" = "$cores" ] || fail "a dead run's slot takes no cores"
+bash -c 'sleep 60; :' local-ci >/dev/null 2>&1 &
+echo $! >"$LOCAL_CI_SLOT_DIR/2/pid"
+LOCAL_CI_MEMINFO=none run --quick && [ "$(cat "$JOBS")" = $(((cores + 1) / 2)) ] || fail "a live one takes half"
+kill $! && rm -r "$LOCAL_CI_SLOT_DIR/2"
+
 if LOCAL_CI_FREE_KB=1000 run; then fail "a nearly full disk refuses to start"; fi
 grep -q '15 GB' "$tmp/out" || fail "and says why"
 LOCAL_CI_FREE_KB=20000000 run --quick && grep -q '30 GB' "$tmp/out" || fail "a filling disk is noted"
@@ -165,13 +204,18 @@ rm -rf "$warm" && run --quick || fail "a deleted warm folder is made again"
 checked t "at the right commit"
 # What an earlier commit left there must not help a later one, even if git ignores it.
 echo '*.gen' >>"$(git rev-parse --git-common-dir)/info/exclude"
-touch "$warm/b/old.gen" && mkdir -p "$warm"/{target/site,target/tmp,target/debug/deps,b/target}
-touch "$warm"/{target/site/old,target/tmp/old,target/debug/old.exe,b/target/old,target/debug/deps/kept}
+touch "$warm/b/old.gen" && mkdir -p "$warm"/{,b/}target/{site,tmp,debug/deps} "$warm/gone/target/debug/deps"
+touch "$warm"/{,b/}target/{old,site/old,tmp/old,debug/old.exe,debug/deps/kept} "$warm/gone/target/debug/deps/old"
 git init -q "$warm/nested" && touch "$warm/nested/file"
 echo '*.txt text eol=crlf' >.gitattributes && printf 'a\n' >b/eol.txt && git add . && git commit -qm "crlf"
 run --quick || fail "leftovers do not stop a run"
 [ -z "$(find "$warm" -name 'old*')" ] && [ ! -e "$warm/nested" ] || fail "and are removed"
-[ -e "$warm/target/debug/deps/kept" ] || fail "but cargo's output stays"
+[ -e "$warm/target/debug/deps/kept" ] && [ -e "$warm/b/target/debug/deps/kept" ] ||
+  fail "but cargo's output stays, a nested workspace's too"
+echo '/target' >.gitignore && git commit -qam "ignores only its own target" && run --quick
+[ ! -e "$warm/b/target" ] && [ -f ".git/local-ci/quick/$(git rev-parse HEAD)" ] ||
+  fail "unless the commit does not ignore it, which would stop the result being recorded"
+echo target >.gitignore && git commit -qam "ignores every target"
 echo '*.txt text eol=lf' >.gitattributes && git commit -qam "lf" && run --quick || fail "new line-ending rules pass"
 if grep -q $'\r' "$warm/b/eol.txt"; then fail "and reach files that did not change"; fi
 # Somebody's own work in a folder of that name.

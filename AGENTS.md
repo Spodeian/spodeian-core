@@ -44,5 +44,7 @@ Don't work in that folder: the script discards any change made there.
   don't rewrite; a later change needs the reviewer to look again.
 - **Never** write secrets or personal data into the repo, delete a branch you have not proved
   merged, or commit someone else's uncommitted work.
+- **Context:** every command an agent sends re-reads its whole conversation. Send commands that don't
+  need each other's output together, and start unrelated work in a new session.
 
 More: the comments at the top of each script in `tools/`.

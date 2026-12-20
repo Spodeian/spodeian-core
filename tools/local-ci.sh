@@ -54,6 +54,7 @@ LOG=${LOG:-$(git rev-parse --absolute-git-dir)/local-ci/logs}
 mkdir -p "$LOG" "$_records/steps" "$_records/quick"
 find "$_records/steps" -type f -mtime +14 -delete
 _failed=0
+_paths= # set by reads
 _skipped=()
 _gaps=()
 _later=()
@@ -100,8 +101,9 @@ _take_slot() {
   done
 }
 _share_cores() {
-  local runs
-  runs=$(find "$_slots" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+  local runs=0 slot
+  # A killed run leaves its slot behind: it must not go on holding half the machine.
+  for slot in "$_slots"/*/; do [ ! -d "$slot" ] || ! _holder_alive "$slot" || runs=$((runs + 1)); done
   [ "$runs" -ge 1 ] || runs=1
   export CARGO_BUILD_JOBS=$(((_cores + runs - 1) / runs))
   # A linking job can need gigabytes, so allow one per 2 GB of free memory and swap (this
@@ -124,13 +126,21 @@ _share_cores() {
 #   fresh name command...   a check whose answer changes without the files changing (security
 #                           advisories, comparison with main), so a past pass is not reused
 #   slow step|fresh ...     left out of a --quick run
+#   reads "paths" step ...  the step reads nothing else in the repo, so only a change to one of
+#                           these files or folders makes it run again. For a command only: for a
+#                           shell function every file counts, as without it
 #   skip name reason        cannot run on this operating system
 #   gap name reason         could run here but is not set up; tools/release.sh refuses it unless
 #                           tools/repo.toml lists it
 #   missing name tool       a required tool is not installed: that is a failure
 _run() { # reusable? name command...
-  local reuse=$1 name=$2 log key start=$SECONDS
+  local reuse=$1 name=$2 log key start=$SECONDS inputs=$_inputs clean=$_was_clean
   shift 2
+  # A function's result also depends on its own text and on what it calls, such as in_scope.
+  if [ -n "$_paths" ] && [ "$(type -t "$1")" != function ]; then
+    inputs=$(git ls-tree -r HEAD -- $_paths; echo "$_rustc")
+    [ -n "$(git status --porcelain --untracked-files=all -- $_paths)" ] || clean=1
+  fi
   if [ $_text_only = 1 ] && [ "$reuse" = 1 ]; then
     case "$1 ${2:-}" in
       "run_tests "* | "cargo fmt" | "cargo clippy" | "cargo check" | "cargo test")
@@ -140,8 +150,8 @@ _run() { # reusable? name command...
   fi
   log="$LOG/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_').log"
   # The coverage gate also depends on the base, which says which lines count as changed.
-  key=$({ printf '%s\n' "$_inputs" "$name" "$@"; [ "$1" != run_tests ] || echo "$_base"; } | git hash-object --stdin)
-  if [ "$reuse" = 1 ] && [ $_was_clean = 1 ] && [ -f "$_records/steps/$key" ]; then
+  key=$({ printf '%s\n' "$inputs" "$name" "$@"; [ "$1" != run_tests ] || echo "$_base"; } | git hash-object --stdin)
+  if [ "$reuse" = 1 ] && [ $clean = 1 ] && [ -f "$_records/steps/$key" ]; then
     echo "KEEP $name (already passed on these files)"
     return
   fi
@@ -158,6 +168,13 @@ _run() { # reusable? name command...
 }
 step() { _run 1 "$@"; }
 fresh() { _run 0 "$@"; }
+reads() { # paths, step...
+  local path _paths=$1
+  shift
+  # A path that is gone or misspelt can't vouch for anything: then every file counts.
+  for path in $_paths; do [ -n "$(git ls-tree HEAD -- "$path")" ] || _paths=; done
+  "$@"
+}
 slow() {
   _slow+="|$2|"
   if [ $_quick = 1 ] && [[ $_with != *"|$2|"* ]]; then
@@ -188,7 +205,7 @@ _unchanged() { [ $_was_clean = 1 ] && _clean && [ "$(git rev-parse HEAD)" = "$_s
 # --- The folder that stays built -------------------------------------------------------
 # A new worktree compiles every dependency before its first check, which takes far longer than
 # the tests do. So where there is a _worktrees folder beside or above the main checkout, a commit
-# is checked in _worktrees/<repo>--checks: one folder per repo, switched to the commit, where
+# is checked in _worktrees/<repo>--local-ci: one folder per repo, switched to the commit, where
 # only what differs from the last check is compiled. It belongs to this script, which discards
 # any change made there. Uncommitted work, Actions and a run inside another run stay in place.
 # Don't share a target folder between checkouts instead: cargo goes by file dates, so it can
@@ -204,13 +221,25 @@ _clean_switch() { # folder, its git directory
     git -C "$1" read-tree --empty || return
   # longpaths: builds nest deeply, and Windows git fails on paths over 260 characters without it.
   # MSYS_NO_PATHCONV: Git Bash would turn /target/ into a Windows path.
-  git -C "$1" checkout -q --force --detach "$_sha" &&
-    MSYS_NO_PATHCONV=1 git -C "$1" -c core.longpaths=true clean -qffdx -e /target/ || return
-  [ -d "$1/target" ] || return 0
-  # In target too: tests and site builds write there. Cargo puts finished programs back itself.
-  rm -rf "$1/target/site" "$1/target/tmp" &&
-    find "$1/target" -type d \( -name .fingerprint -o -name build -o -name deps -o -name examples \
-      -o -name incremental \) -prune -o ! -type d -exec rm -f {} +
+  git -C "$1" checkout -q --force --detach "$_sha" || return
+  # Every workspace's target, such as a fixture site's own, if the commit ignores it and has no
+  # files in it. A name git would read as a pattern, or a link, is not worth the care it needs.
+  local crate kept=(-e /target/) targets=(target)
+  while IFS= read -r crate; do
+    crate=${crate%Cargo.toml}target
+    case $crate in target | *[][*?\\]*) continue ;; esac
+    [ -d "$1/$crate" ] && [ ! -L "$1/$crate" ] && git -C "$1" check-ignore -q "$crate/" &&
+      [ -z "$(git -C "$1" ls-files -- "$crate")" ] || continue
+    kept+=(-e "/$crate/") targets+=("$crate")
+  done < <(git -C "$1" ls-files -- Cargo.toml '*/Cargo.toml')
+  MSYS_NO_PATHCONV=1 git -C "$1" -c core.longpaths=true clean -qffdx "${kept[@]}" || return
+  for crate in "${targets[@]}"; do
+    [ -d "$1/$crate" ] || continue
+    # In target too: tests and site builds write there. Cargo puts finished programs back itself.
+    rm -rf "$1/$crate/site" "$1/$crate/tmp" &&
+      find "$1/$crate" -type d \( -name .fingerprint -o -name build -o -name deps -o -name examples \
+        -o -name incremental \) -prune -o ! -type d -exec rm -f {} + || return
+  done
 }
 _use_warm_folder() {
   local main home dir lock own told=0
@@ -347,8 +376,9 @@ run_tests() {
 # What a step's result depends on: the files, apart from the changelog, and Cargo.lock by itself
 # for a repo that does not commit it, and the crates covered, so a narrowed pass never counts for
 # all. docs/ and .github/ count, because a step may read them (a repo's file size check does).
+_rustc=$(rustc -vV 2>/dev/null)
 _inputs=$(git ls-tree -r HEAD | grep -vE $'\tCHANGELOG\\.md$' | git hash-object --stdin
-  rustc -vV 2>/dev/null
+  echo "$_rustc"
   [ ! -f Cargo.lock ] || git hash-object Cargo.lock
   echo "${PKGS[*]} $_text_only")
 
