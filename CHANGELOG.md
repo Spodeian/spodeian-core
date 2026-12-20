@@ -12,6 +12,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `spodeian-site`: `UserData::account_deleted`, called for every holder once the account is gone. It
   erases again by default, so data saved while the account was being deleted (an upload, say) goes too.
 
+### Changed
+
+- `tools/local-ci.sh --quick` builds nothing when only text changed: `docs/`, `.github/`, and Markdown or
+  licence files at the top of the repo. If a `.rs` file names the text or its folder, that
+  crate and its dependents are checked. Before, a `README.md` edit checked the whole repo.
+
 ### Fixed
 
 - `tools/local-ci.sh` names the linker `rust-lld.exe` instead of by its full path, so that a cargo

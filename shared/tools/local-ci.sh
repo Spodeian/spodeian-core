@@ -3,7 +3,8 @@
 # a commit status. The same file in every repo (ecosystem plan §11.4).
 #
 #   bash tools/local-ci.sh --quick   before merging into dev: leaves out the slow steps, and
-#                                    checks only the changed crates and what depends on them
+#                                    checks only the changed crates and what depends on them;
+#                                    builds nothing if only text changed
 #     --with "step name"             runs that slow step too
 #   bash tools/local-ci.sh           everything; the only result that lets a commit reach main
 #
@@ -118,7 +119,8 @@ _share_cores() {
 # --- For tools/ci-steps.sh -------------------------------------------------------------
 #   step name command...    run a check. It must stand alone: anything it reads that another
 #                           step builds could be missing or from another commit, so build and
-#                           test in one step
+#                           test in one step. A quick run leaves out cargo fmt, clippy, check
+#                           and test, and run_tests, when only text changed
 #   fresh name command...   a check whose answer changes without the files changing (security
 #                           advisories, comparison with main), so a past pass is not reused
 #   slow step|fresh ...     left out of a --quick run
@@ -129,6 +131,13 @@ _share_cores() {
 _run() { # reusable? name command...
   local reuse=$1 name=$2 log key start=$SECONDS
   shift 2
+  if [ $_text_only = 1 ] && [ "$reuse" = 1 ]; then
+    case "$1 ${2:-}" in
+      "run_tests "* | "cargo fmt" | "cargo clippy" | "cargo check" | "cargo test")
+        skip "$name" "only text changed"
+        return ;;
+    esac
+  fi
   log="$LOG/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_').log"
   # The coverage gate also depends on the base, which says which lines count as changed.
   key=$({ printf '%s\n' "$_inputs" "$name" "$@"; [ "$1" != run_tests ] || echo "$_base"; } | git hash-object --stdin)
@@ -251,14 +260,44 @@ _use_warm_folder
 # PKGS is what ci-steps.sh passes to cargo: the changed crates and everything that depends
 # on them, or the whole workspace. in_scope <package> asks about one of them.
 _base=$(git merge-base HEAD origin/dev 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null || true)
-PKGS=(--workspace) _narrowed=0
+PKGS=(--workspace) _narrowed=0 _text_only=0
 in_scope() { [ $_narrowed = 0 ] || [[ " ${PKGS[*]} " == *" -p $1 "* ]]; }
+# Text is not code, but code may include it or a test may read it: the .rs files that name a
+# changed text file, or its folder, count as changed in its place. Comments don't, apart from an
+# include in a doc test.
+# shortcut: a name built from pieces and a walk over the top folder are missed, until a full run.
+_text_to_code() { # reads file names
+  local file names
+  while IFS= read -r file; do
+    names=(-e "${file##*/}")
+    case $file in
+      "") continue ;;
+      *.rs | *.toml) echo "$file"; continue ;;
+      docs/* | .github/*) names+=(-e "${file%%/*}/" -e "${file%%/*}\"") ;;
+      */*) echo "$file"; continue ;;
+      *.md | LICENSE*) ;;
+      *) echo "$file"; continue ;;
+    esac
+    # -i: file names ignore case on Windows and macOS.
+    git grep --untracked -inF "${names[@]}" -- '*.rs' |
+      sed -E '/^[^:]*:[0-9]+:[[:space:]]*\/\//{/include_/!d;}; s/:.*//'
+  done | sort -u
+}
 _narrow() {
-  local file dir name names= found seen=$'\n'
+  local file dir name names= found changed seen=$'\n'
   [ $_quick = 1 ] && [ -n "$_base" ] || return 0
+  changed=$(git diff --no-renames --name-only "$_base"; git ls-files --others --exclude-standard)
+  [ -n "$changed" ] || return 0
+  changed=$(_text_to_code <<<"$changed")
+  # A step asked for with --with is meant to run, so then everything is covered.
+  if [ -z "$changed" ] && [ -z "$_with" ]; then
+    _text_only=1 _narrowed=1
+    echo "only text changed"
+    return
+  fi
   while IFS= read -r file; do
     case $file in
-      "" | CHANGELOG.md | docs/* | .github/*) continue ;; # text: no code to run
+      "") continue ;;
       fixtures/*/*) continue ;; # a fixture site is outside the workspace, built by its own slow step
       tools/* | .cargo/* | vendor/* | fixtures/* | Cargo.toml | Cargo.lock | rust-toolchain*) return 0 ;;
     esac
@@ -275,7 +314,7 @@ _narrow() {
       return 0
     found=$(grep -E '\(([A-Za-z]:)?[\\/]' <<<"$found" | cut -d' ' -f1) || return 0
     names+="$found"$'\n'
-  done < <(git diff --no-renames --name-only "$_base"; git ls-files --others --exclude-standard)
+  done <<<"$changed"
   [ -n "$names" ] || return 0
   PKGS=()
   while IFS= read -r name; do [ -z "$name" ] || PKGS+=(-p "$name"); done < <(printf '%s' "$names" | LC_ALL=C sort -u)
@@ -311,7 +350,7 @@ run_tests() {
 _inputs=$(git ls-tree -r HEAD | grep -vE $'\tCHANGELOG\\.md$' | git hash-object --stdin
   rustc -vV 2>/dev/null
   [ ! -f Cargo.lock ] || git hash-object Cargo.lock
-  echo "${PKGS[*]}")
+  echo "${PKGS[*]} $_text_only")
 
 # Shared files (core's shared/ folder) are changed there, not here.
 shared_unchanged() {
