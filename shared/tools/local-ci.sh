@@ -188,7 +188,7 @@ _unchanged() { [ $_was_clean = 1 ] && _clean && [ "$(git rev-parse HEAD)" = "$_s
 # --- The folder that stays built -------------------------------------------------------
 # A new worktree compiles every dependency before its first check, which takes far longer than
 # the tests do. So where there is a _worktrees folder beside or above the main checkout, a commit
-# is checked in _worktrees/<repo>--checks: one folder per repo, switched to the commit, where
+# is checked in _worktrees/<repo>--local-ci: one folder per repo, switched to the commit, where
 # only what differs from the last check is compiled. It belongs to this script, which discards
 # any change made there. Uncommitted work, Actions and a run inside another run stay in place.
 # Don't share a target folder between checkouts instead: cargo goes by file dates, so it can
@@ -204,13 +204,22 @@ _clean_switch() { # folder, its git directory
     git -C "$1" read-tree --empty || return
   # longpaths: builds nest deeply, and Windows git fails on paths over 260 characters without it.
   # MSYS_NO_PATHCONV: Git Bash would turn /target/ into a Windows path.
-  git -C "$1" checkout -q --force --detach "$_sha" &&
-    MSYS_NO_PATHCONV=1 git -C "$1" -c core.longpaths=true clean -qffdx -e /target/ || return
-  [ -d "$1/target" ] || return 0
-  # In target too: tests and site builds write there. Cargo puts finished programs back itself.
-  rm -rf "$1/target/site" "$1/target/tmp" &&
-    find "$1/target" -type d \( -name .fingerprint -o -name build -o -name deps -o -name examples \
-      -o -name incremental \) -prune -o ! -type d -exec rm -f {} +
+  git -C "$1" checkout -q --force --detach "$_sha" || return
+  # Every workspace's target, such as a fixture site's own, unless the commit has files in it.
+  local crate kept=(-e /target/) targets=(target)
+  while IFS= read -r crate; do
+    crate=${crate%Cargo.toml}target
+    [ "$crate" != target ] && [ -d "$1/$crate" ] && [ -z "$(git -C "$1" ls-files -- "$crate")" ] || continue
+    kept+=(-e "/$crate/") targets+=("$crate")
+  done < <(git -C "$1" ls-files -- Cargo.toml '*/Cargo.toml')
+  MSYS_NO_PATHCONV=1 git -C "$1" -c core.longpaths=true clean -qffdx "${kept[@]}" || return
+  for crate in "${targets[@]}"; do
+    [ -d "$1/$crate" ] || continue
+    # In target too: tests and site builds write there. Cargo puts finished programs back itself.
+    rm -rf "$1/$crate/site" "$1/$crate/tmp" &&
+      find "$1/$crate" -type d \( -name .fingerprint -o -name build -o -name deps -o -name examples \
+        -o -name incremental \) -prune -o ! -type d -exec rm -f {} + || return
+  done
 }
 _use_warm_folder() {
   local main home dir lock own told=0
