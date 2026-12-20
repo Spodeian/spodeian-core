@@ -153,6 +153,37 @@ test("an embedded egui surface loads late and follows the page's theme", async (
   expect(seen).toEqual([]);
 });
 
+test("Escape leaves a surface that draws slowly, even straight after focus", async ({ page }) => {
+  test.skip(!has("surface"), "no embedded surface");
+  await page.addInitScript(() => {
+    const real = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (draw) => window.setTimeout(() => real(draw), 150);
+  });
+  await page.goto("/classes");
+  const turn = page.getByRole("button", { name: "Turn the pot" });
+  await turn.waitFor({ state: "attached", timeout: 30_000 });
+  await expect(page.locator(".sk-surface-fallback")).toBeHidden();
+  const after = page.getByRole("link", { name: "Back to before the interactive area" });
+  // Whether the key is lost depends on where in a frame it lands, so try several times.
+  for (let i = 0; i < 6; i++) {
+    await turn.focus();
+    await page.keyboard.press("Escape");
+    await expect(after).toBeFocused();
+    // Still there once egui has caught up.
+    await page.waitForTimeout(500);
+    await expect(after).toBeFocused();
+  }
+
+  // A visitor who moves on before the surface has let go stays where they went.
+  const before = page.getByRole("link", { name: "Skip the interactive area" });
+  await turn.focus();
+  await page.waitForTimeout(500);
+  await page.keyboard.press("Escape");
+  await before.focus();
+  await page.waitForTimeout(1500);
+  await expect(before).toBeFocused();
+});
+
 test("the keyboard can get through and out of an embedded surface", async ({ page }) => {
   test.skip(!has("surface"), "no embedded surface");
   const seen = errors(page);
@@ -197,8 +228,10 @@ test("the keyboard can get through and out of an embedded surface", async ({ pag
   await expect(page.getByText("Celadon")).toBeAttached();
   await page.keyboard.press("Escape");
   await expect(page.getByText("Celadon")).not.toBeAttached();
-  // surface.js leaves by a 100 ms timer; one set after it fires after it.
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+  // surface.js leaves within four frames.
+  await page.evaluate(async () => {
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+  });
   await expect(after).not.toBeFocused();
   expect(seen).toEqual([]);
 });
