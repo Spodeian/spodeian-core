@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [5.1.0] - 2026-12-20
 
-`spodeian-site` is 0.3.1; the other crates did not change. Nothing here is breaking.
+`spodeian-site` and `spodeian-leptos-ui` are 0.3.1; the other crates did not change. Nothing here is breaking.
 
 ### Added
 
@@ -27,6 +27,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Fixed
 
+- `spodeian-leptos-ui`: Escape and Tab leave an embedded egui surface that is drawing slowly. Pressed
+  soon after the keyboard entered it, they could be undone when egui caught up.
 - `tools/local-ci.sh`: a run that was killed no longer keeps its share of the cores. Every later run
   on the machine used half of them, until two ran at once.
 - `tools/local-ci.sh` names the linker `rust-lld.exe` instead of by its full path, so that a cargo

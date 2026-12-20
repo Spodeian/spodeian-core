@@ -17,11 +17,21 @@
     return all.find((x) => host.compareDocumentPosition(x) & side);
   };
 
+  // Once egui has drawn: its own frame callback is already queued ahead of the second one.
+  const drawn = () =>
+    new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+
   // False while egui has a popup or modal open, which the key then belongs to.
   const leave = (back) => {
     const next = outside(back);
     if (!next || !surface.release_focus()) return false;
-    setTimeout(() => next.focus(), 100); // egui must see the release first
+    // egui may not have seen the focus it must let go of, and would take it back when it does:
+    // let it draw, release again, and leave once it has drawn that too.
+    drawn().then(async () => {
+      if (!surface.release_focus()) return;
+      await drawn();
+      next.focus();
+    });
     return true;
   };
 
