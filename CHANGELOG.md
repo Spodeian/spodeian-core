@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-20
+
+`spodeian-site` is 0.3.1; the other crates did not change. Nothing here is breaking.
+
 ### Added
 
 - `tools/local-ci.sh` checks committed work in `_worktrees/<repo>--local-ci`, one folder per repo
