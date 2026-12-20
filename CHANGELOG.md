@@ -13,6 +13,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 - `tools/local-ci.sh` checks committed work in `_worktrees/<repo>--local-ci`, one folder per repo
   that stays built, where a `_worktrees` folder exists beside or above the main checkout.
+  Separate workspaces inside the repo, such as fixture sites, stay built too.
+- `tools/local-ci.sh`: `reads "paths" step ...` in `tools/ci-steps.sh` names all that a step reads, so
+  that it runs again only when one of those files changes.
 - `spodeian-site`: `UserData::account_deleted`, called for every holder once the account is gone. It
   erases again by default, so data saved while the account was being deleted (an upload, say) goes too.
 

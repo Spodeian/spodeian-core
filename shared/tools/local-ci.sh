@@ -124,13 +124,19 @@ _share_cores() {
 #   fresh name command...   a check whose answer changes without the files changing (security
 #                           advisories, comparison with main), so a past pass is not reused
 #   slow step|fresh ...     left out of a --quick run
+#   reads "paths" step ...  the step reads nothing else in the repo, so only a change to one of
+#                           these files or folders makes it run again
 #   skip name reason        cannot run on this operating system
 #   gap name reason         could run here but is not set up; tools/release.sh refuses it unless
 #                           tools/repo.toml lists it
 #   missing name tool       a required tool is not installed: that is a failure
 _run() { # reusable? name command...
-  local reuse=$1 name=$2 log key start=$SECONDS
+  local reuse=$1 name=$2 log key start=$SECONDS inputs=$_inputs clean=$_was_clean
   shift 2
+  if [ -n "${_paths:-}" ]; then
+    inputs=$(git ls-tree -r HEAD -- $_paths; echo "$_rustc")
+    [ -n "$(git status --porcelain --untracked-files=all -- $_paths)" ] || clean=1
+  fi
   if [ $_text_only = 1 ] && [ "$reuse" = 1 ]; then
     case "$1 ${2:-}" in
       "run_tests "* | "cargo fmt" | "cargo clippy" | "cargo check" | "cargo test")
@@ -140,8 +146,8 @@ _run() { # reusable? name command...
   fi
   log="$LOG/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_').log"
   # The coverage gate also depends on the base, which says which lines count as changed.
-  key=$({ printf '%s\n' "$_inputs" "$name" "$@"; [ "$1" != run_tests ] || echo "$_base"; } | git hash-object --stdin)
-  if [ "$reuse" = 1 ] && [ $_was_clean = 1 ] && [ -f "$_records/steps/$key" ]; then
+  key=$({ printf '%s\n' "$inputs" "$name" "$@"; [ "$1" != run_tests ] || echo "$_base"; } | git hash-object --stdin)
+  if [ "$reuse" = 1 ] && [ $clean = 1 ] && [ -f "$_records/steps/$key" ]; then
     echo "KEEP $name (already passed on these files)"
     return
   fi
@@ -158,6 +164,13 @@ _run() { # reusable? name command...
 }
 step() { _run 1 "$@"; }
 fresh() { _run 0 "$@"; }
+reads() { # paths, step...
+  local path _paths=$1
+  shift
+  # A path that is gone or misspelt can't vouch for anything: then every file counts.
+  for path in $_paths; do [ -n "$(git ls-tree HEAD -- "$path")" ] || _paths=; done
+  "$@"
+}
 slow() {
   _slow+="|$2|"
   if [ $_quick = 1 ] && [[ $_with != *"|$2|"* ]]; then
@@ -356,8 +369,9 @@ run_tests() {
 # What a step's result depends on: the files, apart from the changelog, and Cargo.lock by itself
 # for a repo that does not commit it, and the crates covered, so a narrowed pass never counts for
 # all. docs/ and .github/ count, because a step may read them (a repo's file size check does).
+_rustc=$(rustc -vV 2>/dev/null)
 _inputs=$(git ls-tree -r HEAD | grep -vE $'\tCHANGELOG\\.md$' | git hash-object --stdin
-  rustc -vV 2>/dev/null
+  echo "$_rustc"
   [ ! -f Cargo.lock ] || git hash-object Cargo.lock
   echo "${PKGS[*]} $_text_only")
 

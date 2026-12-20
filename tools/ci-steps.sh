@@ -8,17 +8,10 @@ step "clippy" cargo clippy "${PKGS[@]}" --all-targets -- -D warnings
 step "tests" run_tests --profile ci
 step "doc tests" cargo test --doc "${PKGS[@]}"
 step "wasm32 check" cargo check "${PKGS[@]}" --target wasm32-unknown-unknown
-# The scripts' own tests: a --quick run needs them only when something they read changed.
-script_paths=(tools shared .githooks .github dependents.toml)
-if [ $_quick = 0 ] || [ -z "$_base" ] ||
-  [ -n "$(git diff --name-only "$_base" -- "${script_paths[@]}"
-    git ls-files --others --exclude-standard -- "${script_paths[@]}")" ]; then
-  step "bump script" bash tools/test-bump-dependent.sh
-  step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
-  step "runner" bash tools/test-local-ci.sh
-else
-  skip "script tests" "no script changed"
-fi
+# The scripts' own tests take minutes, and read only these.
+reads "scripts tools shared" step "bump script" bash tools/test-bump-dependent.sh
+reads "tools shared" step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
+reads "tools shared" step "runner" bash tools/test-local-ci.sh
 step "shared copies" bash tools/shared.sh check
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
@@ -90,14 +83,14 @@ fresh "licences and advisories" cargo deny --all-features check licenses advisor
 if command -v cargo-semver-checks >/dev/null; then
   # The target folder is outside the checkout because the deep paths in it pass Windows' 260
   # characters in a worktree; sharing it also keeps the build of main between worktrees.
-  semver() {
+  semver() { # the commit compared with: a new one means a new check
     local status=0 c
     for c in cache export telemetry tokens ui web-utils; do
-      CARGO_TARGET_DIR="$HOME/.cache/local-ci/semver" cargo semver-checks check-release -p "spodeian-$c" --baseline-rev origin/main || status=1
+      CARGO_TARGET_DIR="$HOME/.cache/local-ci/semver" cargo semver-checks check-release -p "spodeian-$c" --baseline-rev "$1" || status=1
     done
     return $status
   }
-  slow fresh "semver" semver
+  slow step "semver" semver "$(git rev-parse origin/main)"
 else
   slow missing "semver" cargo-semver-checks
 fi

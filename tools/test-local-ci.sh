@@ -33,6 +33,8 @@ if [ $_text_only = 1 ]; then # all four must be left out
 fi
 fresh "fresh" cargo check
 in_scope a && step "a only" true
+reads "a Cargo.toml" step "reads a" true
+reads "a gone" step "reads gone" true
 slow step "heavy" true
 slow step "tests" run_tests
 STEPS
@@ -63,6 +65,16 @@ grep -q '^FAIL tests' "$tmp/out" || fail "because of its tests step"
 git switch -q dev && run --quick || fail "dev passes"
 change CHANGELOG.md && { run || true; }
 grep -q '^KEEP scope' "$tmp/out" || fail "the changelog does not rerun code"
+change b/src/unseen.rs && run --quick
+grep -q '^KEEP reads a ' "$tmp/out" || fail "a step is kept when nothing it reads changed"
+grep -q '^PASS reads gone' "$tmp/out" || fail "unless one of its paths does not exist"
+change a/src/unseen.rs && run --quick
+grep -q '^PASS reads a ' "$tmp/out" || fail "and runs again when something it reads did"
+echo '// y' >b/src/dirty.rs && run --quick
+grep -q '^KEEP reads a ' "$tmp/out" || fail "uncommitted work elsewhere does not rerun it"
+echo '// y' >a/src/dirty.rs && run --quick
+grep -q '^PASS reads a ' "$tmp/out" || fail "but uncommitted work in what it reads does"
+rm a/src/dirty.rs b/src/dirty.rs
 for text in CHANGELOG.md README.md LICENSE docs/big.md .github/note.yml; do
   change $text && run --quick || fail "a change to $text passes"
   for name in check fmt clippy doc unit; do
