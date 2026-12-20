@@ -15,7 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ### Changed
 
 - `tools/local-ci.sh --quick` builds nothing when only text changed: `docs/`, `.github/`, and Markdown or
-  licence files at the top of the repo. If a `.rs` file names the text, for example to include it, that
+  licence files at the top of the repo. If a `.rs` file names the text or its folder, that
   crate and its dependents are checked. Before, a `README.md` edit checked the whole repo.
 
 ### Fixed

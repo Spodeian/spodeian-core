@@ -119,7 +119,8 @@ _share_cores() {
 # --- For tools/ci-steps.sh -------------------------------------------------------------
 #   step name command...    run a check. It must stand alone: anything it reads that another
 #                           step builds could be missing or from another commit, so build and
-#                           test in one step
+#                           test in one step. A quick run leaves out cargo fmt, clippy, check
+#                           and test, and run_tests, when only text changed
 #   fresh name command...   a check whose answer changes without the files changing (security
 #                           advisories, comparison with main), so a past pass is not reused
 #   slow step|fresh ...     left out of a --quick run
@@ -130,7 +131,7 @@ _share_cores() {
 _run() { # reusable? name command...
   local reuse=$1 name=$2 log key start=$SECONDS
   shift 2
-  if [ $_text_only = 1 ]; then
+  if [ $_text_only = 1 ] && [ "$reuse" = 1 ]; then
     case "$1 ${2:-}" in
       "run_tests "* | "cargo fmt" | "cargo clippy" | "cargo check" | "cargo test")
         skip "$name" "only text changed"
@@ -262,19 +263,24 @@ _base=$(git merge-base HEAD origin/dev 2>/dev/null || git merge-base HEAD origin
 PKGS=(--workspace) _narrowed=0 _text_only=0
 in_scope() { [ $_narrowed = 0 ] || [[ " ${PKGS[*]} " == *" -p $1 "* ]]; }
 # Text is not code, but code may include it or a test may read it: the .rs files that name a
-# changed text file outside a comment count as changed in its place.
+# changed text file, or its folder, count as changed in its place. Comments don't, apart from an
+# include in a doc test.
+# shortcut: a name built from pieces and a walk over the top folder are missed, until a full run.
 _text_to_code() { # reads file names
   local file names
   while IFS= read -r file; do
     names=(-e "${file##*/}")
     case $file in
-      "" | CHANGELOG.md) continue ;;
-      docs/* | .github/*) names+=(-e "${file%%/*}/" -e "\"${file%%/*}\"") ;;
+      "") continue ;;
+      *.rs | *.toml) echo "$file"; continue ;;
+      docs/* | .github/*) names+=(-e "${file%%/*}/" -e "${file%%/*}\"") ;;
       */*) echo "$file"; continue ;;
       *.md | LICENSE*) ;;
       *) echo "$file"; continue ;;
     esac
-    git grep --untracked -nF "${names[@]}" -- '*.rs' | grep -vE '^[^:]*:[0-9]+:[[:space:]]*//' | cut -d: -f1
+    # -i: file names ignore case on Windows and macOS.
+    git grep --untracked -inF "${names[@]}" -- '*.rs' |
+      sed -E '/^[^:]*:[0-9]+:[[:space:]]*\/\//{/include_/!d;}; s/:.*//'
   done | sort -u
 }
 _narrow() {

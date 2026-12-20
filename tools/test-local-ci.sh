@@ -25,6 +25,13 @@ touch a/src/lib.rs b/src/lib.rs
 cat >tools/ci-steps.sh <<'STEPS'
 step "scope" echo "${PKGS[@]}"
 step "check" cargo check "${PKGS[@]}"
+if [ $_text_only = 1 ]; then # all four must be left out
+  step "fmt" cargo fmt --all --check
+  step "clippy" cargo clippy
+  step "doc" cargo test --doc
+  step "unit" run_tests
+fi
+fresh "fresh" cargo check
 in_scope a && step "a only" true
 slow step "heavy" true
 slow step "tests" run_tests
@@ -58,13 +65,16 @@ change CHANGELOG.md && { run || true; }
 grep -q '^KEEP scope' "$tmp/out" || fail "the changelog does not rerun code"
 for text in CHANGELOG.md README.md LICENSE docs/big.md .github/note.yml; do
   change $text && run --quick || fail "a change to $text passes"
-  grep -q '^SKIP check (only text changed)' "$tmp/out" || fail "a change to $text builds nothing"
+  for name in check fmt clippy doc unit; do
+    grep -q "^SKIP $name (only text changed)" "$tmp/out" || fail "a change to $text leaves out $name"
+  done
+  grep -q '^PASS fresh' "$tmp/out" || fail "but not a step that is always fresh"
   if grep -q 'a only' "$tmp/out"; then fail "and puts no crate in scope"; fi
 done
 grep -q '^PASS scope' "$tmp/out" || fail "a step may read text, so a change there reruns it"
 [ ! -f ".git/local-ci/$(git rev-parse HEAD)" ] || fail "a text-only run never counts as a full one"
 run || true # not all pass: no tests here
-if grep -q '^KEEP check' "$tmp/out"; then fail "nor its steps as passed for the code"; fi
+grep -q '^PASS scope' "$tmp/out" || fail "nor its steps as passed for the code"
 run --quick --with heavy || fail "a text change with a slow step passes"
 grep -Eq '^(PASS|KEEP) heavy' "$tmp/out" && grep -Eq '^(PASS|KEEP) check' "$tmp/out" || fail "--with checks everything"
 change README.md && echo '// x' >>b/src/lib.rs && git commit -qam both && run --quick || fail "text and code pass"
@@ -82,6 +92,22 @@ change docs/big.md && run --quick || fail "a change below a folder code names pa
 only "-p a -p b" "a crate that reads docs/ is checked"
 change LICENSE.md && run --quick || fail "a file named in a comment passes"
 grep -q '^only text' "$tmp/out" || fail "a comment is not reading"
+reads() { # line of Rust, text file, what it shows
+  git switch -q dev && mkdir -p docs
+  echo "$1" >b/src/lib.rs && : >a/src/lib.rs && echo hello >"$2"
+  git add -A && git commit -qm reads && git push -q origin dev
+  change "$2" && run --quick || fail "$3: passes"
+  only "-p b" "$3"
+}
+reads 'pub const D: &str = "../docs";' docs/big.md "a folder named without a slash is read"
+reads 'pub const C: &str = include_str!("../../CHANGELOG.md");' CHANGELOG.md "an included changelog is read"
+reads 'pub const R: &str = "../NOTES.md";' Notes.md "case does not matter"
+reads '/// ```
+/// assert!(!include_str!("../../README.md").is_empty());
+/// ```
+pub fn f() {}' README.md "a doc test that includes text reads it"
+change docs/tool.rs && run --quick || fail "code under docs/ passes"
+if grep -q '^only' "$tmp/out"; then fail "but is not text"; fi
 git switch -q -C t origin/dev && mkdir -p fixtures/site/src b/src/m &&
   echo '// x' >fixtures/site/src/main.rs && echo '// x' >>b/src/lib.rs && echo '// x' >b/src/m/two.rs &&
   git add -A && git commit -qm fixture && run --quick || fail "a fixture site change passes"
