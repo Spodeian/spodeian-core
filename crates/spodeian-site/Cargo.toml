@@ -96,4 +96,5 @@ tokio = { version = "1", features = ["rt"] }
 
 # `net` does not compile for wasm32, where the browser tests run.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+spodeian-site = { path = ".", features = ["native"] }
 tokio = { version = "1", features = ["rt", "net", "io-util", "macros"] }
