@@ -43,8 +43,7 @@ A project that enables `spodeian-site`'s `accounts` feature must also patch `web
 ([`PATCH.md`](vendor/webauthn-rs-core/PATCH.md)).
 
 Guides: [egui apps](docs/EGUI_APPS.md) and
-[template integration](docs/TEMPLATE_INTEGRATION_GUIDE.md) (its parts on the umbrella crate and
-`sml-kernel` are out of date).
+[template integration](docs/TEMPLATE_INTEGRATION_GUIDE.md).
 
 ---
 
