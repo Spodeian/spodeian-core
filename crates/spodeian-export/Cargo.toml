@@ -30,6 +30,7 @@ miniz_oxide = { workspace = true, optional = true }
 safetensors = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true, optional = true }
+spodeian-parallel = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

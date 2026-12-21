@@ -76,24 +76,37 @@ pub struct Finding {
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
 #[must_use]
 pub fn check_text(text: &str, location: &str, rules: &GuardRules) -> Vec<Finding> {
-    let text = text.to_lowercase();
-    let words = |patterns: &'static [&'static str]| {
+    let mut lowered_text = None;
+    let words = |patterns: &'static [&'static str], lowered: &mut Option<String>| {
         patterns
             .iter()
-            .filter(|pattern| has_word(&text, &pattern.to_lowercase()))
+            .filter(|pattern| has_word_ci(text, pattern, lowered))
+            .copied()
+            .collect::<Vec<_>>()
     };
-    let forbidden = rules
+    let mut errors: Vec<(&'static str, Severity)> = rules
         .forbidden
         .iter()
-        .filter(|term| text.contains(&term.to_lowercase()));
-    let errors = forbidden
-        .chain(words(BROKEN))
-        .chain(words(rules.deny_patterns))
-        .map(|&pattern| (pattern, Severity::Error));
-    let warnings = words(SUSPECT)
-        .chain(BARE_HOMEPAGES.iter().filter(|url| has_bare_url(&text, url)))
-        .map(|&pattern| (pattern, Severity::Warning));
+        .filter(|term| contains_ci(text, term, &mut lowered_text))
+        .map(|&pattern| (pattern, Severity::Error))
+        .collect();
+    for pattern in words(BROKEN, &mut lowered_text)
+        .into_iter()
+        .chain(words(rules.deny_patterns, &mut lowered_text))
+    {
+        errors.push((pattern, Severity::Error));
+    }
+    let warnings = words(SUSPECT, &mut lowered_text)
+        .into_iter()
+        .chain(
+            BARE_HOMEPAGES
+                .iter()
+                .filter(|url| has_bare_url_ci(text, url))
+                .copied(),
+        )
+        .map(|pattern| (pattern, Severity::Warning));
     errors
+        .into_iter()
         .chain(warnings)
         .map(|(pattern, severity)| Finding {
             pattern,
@@ -117,32 +130,80 @@ pub fn missing_required<'a>(
 ) -> Vec<&'static str> {
     let mut missing = rules.required.to_vec();
     for text in texts {
-        let text = text.to_lowercase();
-        missing.retain(|term| !text.contains(&term.to_lowercase()));
+        let mut lowered = None;
+        missing.retain(|term| !contains_ci(text, term, &mut lowered));
     }
     missing
 }
 
-/// `needle` in `text`, not inside a longer word ("todo" is not in "mastodon").
-fn has_word(text: &str, needle: &str) -> bool {
-    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-    !needle.is_empty()
-        && text.match_indices(needle).any(|(at, _)| {
-            let joined_before = word(needle.chars().next()) && word(text[..at].chars().next_back());
-            let joined_after =
-                word(needle.chars().next_back()) && word(text[at + needle.len()..].chars().next());
-            !joined_before && !joined_after
-        })
+fn find_ascii_ci_from(haystack: &str, needle: &str, start: usize) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || start + n.len() > h.len() {
+        return None;
+    }
+    (start..=h.len() - n.len())
+        .find(|&i| haystack.is_char_boundary(i) && h[i..i + n.len()].eq_ignore_ascii_case(n))
 }
 
-fn has_bare_url(text: &str, url: &str) -> bool {
-    text.match_indices(url).any(|(at, _)| {
-        let rest = &text[at + url.len()..];
+fn contains_ci(haystack: &str, needle: &str, lowered_haystack: &mut Option<String>) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.is_ascii() {
+        return find_ascii_ci_from(haystack, needle, 0).is_some();
+    }
+    let lower = lowered_haystack.get_or_insert_with(|| haystack.to_lowercase());
+    lower.contains(&needle.to_lowercase())
+}
+
+/// `needle` in `haystack`, not inside a longer word ("todo" is not in "mastodon").
+fn has_word_ci(haystack: &str, needle: &str, lowered_haystack: &mut Option<String>) -> bool {
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    if needle.is_empty() {
+        return false;
+    }
+    if needle.is_ascii() {
+        let joined_before_needed = word(needle.chars().next());
+        let joined_after_needed = word(needle.chars().next_back());
+        let mut pos = 0;
+        while let Some(at) = find_ascii_ci_from(haystack, needle, pos) {
+            let joined_before = joined_before_needed && word(haystack[..at].chars().next_back());
+            let joined_after =
+                joined_after_needed && word(haystack[at + needle.len()..].chars().next());
+            if !joined_before && !joined_after {
+                return true;
+            }
+            pos = at + 1;
+        }
+        return false;
+    }
+    let lower = lowered_haystack.get_or_insert_with(|| haystack.to_lowercase());
+    let needle_lower = needle.to_lowercase();
+    lower.match_indices(&needle_lower).any(|(at, _)| {
+        let joined_before =
+            word(needle_lower.chars().next()) && word(lower[..at].chars().next_back());
+        let joined_after = word(needle_lower.chars().next_back())
+            && word(lower[at + needle_lower.len()..].chars().next());
+        !joined_before && !joined_after
+    })
+}
+
+fn has_bare_url_ci(haystack: &str, url: &str) -> bool {
+    let mut pos = 0;
+    while let Some(at) = find_ascii_ci_from(haystack, url, pos) {
+        let rest = &haystack[at + url.len()..];
         let rest = rest.strip_prefix('/').unwrap_or(rest);
-        rest.chars()
+        if rest
+            .chars()
             .next()
             .is_none_or(|c| c.is_whitespace() || "\"'<)".contains(c))
-    })
+        {
+            return true;
+        }
+        pos = at + 1;
+    }
+    false
 }
 
 /// The labels of every [`PLACEHOLDER_ATTR`] in an HTML document.
@@ -376,5 +437,15 @@ mod tests {
             apply_noindex_header("/api/*\r\n  A: b"),
             "/api/*\r\n  A: b\r\n/*\r\n  X-Robots-Tag: noindex, nofollow\r\n"
         );
+    }
+
+    #[test]
+    fn case_insensitive_scan_handles_utf8_and_non_ascii_terms() {
+        const RULES: GuardRules = GuardRules {
+            forbidden: &["café"],
+            ..GuardRules::NONE
+        };
+        assert_eq!(patterns("Café—TODO item", &RULES), ["café", "todo"]);
+        assert!(patterns("naïve—mastodon", &RULES).is_empty());
     }
 }

@@ -810,7 +810,7 @@ pub fn audit_workspace(root: &Path, config: &AuditConfig) -> Result<AuditReport,
     fn collect(
         base: &Path,
         dir: &Path,
-        out: &mut BTreeMap<String, String>,
+        out: &mut Vec<(String, std::path::PathBuf)>,
     ) -> Result<(), AuditError> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
@@ -835,16 +835,23 @@ pub fn audit_workspace(root: &Path, config: &AuditConfig) -> Result<AuditReport,
                     .unwrap_or(&path)
                     .to_string_lossy()
                     .to_string();
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    out.insert(rel, text);
-                }
+                out.push((rel, path));
             }
         }
         Ok(())
     }
 
-    let mut files = BTreeMap::new();
-    collect(root, root, &mut files)?;
+    let mut entries = Vec::new();
+    collect(root, root, &mut entries)?;
+    let files: BTreeMap<String, String> =
+        spodeian_parallel::par_map_min(&entries, 16, |(rel, path)| {
+            std::fs::read_to_string(path)
+                .ok()
+                .map(|text| (rel.clone(), text))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
     Ok(audit_virtual_files(&files, config))
 }
 
@@ -1025,5 +1032,32 @@ mod tests {
             "unexpected findings: {:?}",
             report.findings
         );
+    }
+
+    #[test]
+    fn audit_workspace_reads_many_files_in_parallel_matching_virtual() {
+        let root = std::env::temp_dir().join(format!("spodeian-audit-par-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("crates/app/src")).unwrap();
+        std::fs::create_dir_all(root.join("crates/web/public")).unwrap();
+        let fixture = passing_fixture();
+        for (rel, text) in &fixture {
+            let path = root.join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(path, text).unwrap();
+        }
+        for i in 0..16 {
+            std::fs::write(
+                root.join(format!("crates/app/src/mod_{i}.rs")),
+                format!("pub fn f_{i}() -> usize {{ {i} }}\n"),
+            )
+            .unwrap();
+        }
+
+        let report = audit_workspace(&root, &AuditConfig::commercial_default()).unwrap();
+        assert!(report.passed(), "{:?}", report.findings);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

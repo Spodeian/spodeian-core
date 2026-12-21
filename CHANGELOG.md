@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian-parallel`: `par_map_min`, `par_for_each_min`, `recommended_threads`, and
+  `init_pool_for_env` (respecting `RAYON_NUM_THREADS` and `LOCAL_CI_SLOTS`), plus
+  parallel execution in `spodeian-site::build::finalise`, `spodeian-audit::audit_workspace`,
+  and `spodeian-export` (`dir_walk`, `zip_archive::pack_zip_entries`).
 - `spodeian-site`: `xtask check` and `xtask build` now run the §15.4 preview-binding
   isolation check for Worker projects (`worker = true`) and check `ratelimits`
   `namespace_id`s in addition to D1/KV/R2 bindings.
@@ -22,6 +26,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Fixed
 
+- `spodeian-parallel`: sequential/`wasm32` fallback `par_sort` / `par_sort_by` now use
+  stable sorting and align `Send`/`Sync` bounds with Rayon; `spodeian-web-utils::pwa::populate_service_worker_with_exclusions`
+  skips reading/hashing assets when `'__BUILD_ID__'` is already substituted; `spodeian-site::guard`
+  uses a single case-insensitive scan without full-string `.to_lowercase()` allocations;
+  `spodeian-site::build::finalise` reads each HTML page once across all checks.
 - `spodeian-site`: `XtaskConfig::new` now strips multiple trailing `..` components
   (e.g. `crates/xtask/../..`) when normalizing the workspace root for Trunk,
   `spodeian-leptos-ui`: `render_document` now drains `SsrSharedContext::pending_data()`
