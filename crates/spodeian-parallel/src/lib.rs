@@ -25,6 +25,8 @@
 
 #[cfg(not(feature = "parallel"))]
 extern crate alloc;
+#[cfg(not(feature = "parallel"))]
+use alloc::vec::Vec;
 
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 pub use rayon::prelude::*;
@@ -75,10 +77,96 @@ pub const fn is_hardware_parallel() -> bool {
     cfg!(all(feature = "parallel", not(target_arch = "wasm32")))
 }
 
+/// Returns the recommended Rayon worker thread count, respecting `RAYON_NUM_THREADS`
+/// and `LOCAL_CI_SLOTS` on native parallel builds (and `1` on WASM / sequential builds).
+#[must_use]
+pub fn recommended_threads() -> usize {
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    {
+        let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+        let slots = std::env::var("LOCAL_CI_SLOTS").ok();
+        let rayon_threads = std::env::var("RAYON_NUM_THREADS").ok();
+        recommended_threads_from(cpus, slots.as_deref(), rayon_threads.as_deref())
+    }
+    #[cfg(any(not(feature = "parallel"), target_arch = "wasm32"))]
+    {
+        1
+    }
+}
+
+#[cfg(any(test, all(feature = "parallel", not(target_arch = "wasm32"))))]
+fn recommended_threads_from(
+    cpus: usize,
+    slots: Option<&str>,
+    rayon_threads: Option<&str>,
+) -> usize {
+    if let Some(n) = rayon_threads.and_then(|s| s.trim().parse::<usize>().ok())
+        && n > 0
+    {
+        return n;
+    }
+    if let Some(s) = slots.and_then(|v| v.trim().parse::<usize>().ok())
+        && s > 1
+    {
+        return (cpus / s).max(1);
+    }
+    cpus.max(1)
+}
+
+/// Initializes the global Rayon thread pool using [`recommended_threads`] (if not already
+/// initialized) and returns [`current_num_threads`].
+pub fn init_pool_for_env() -> usize {
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    {
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(recommended_threads())
+            .build_global();
+    }
+    current_num_threads()
+}
+
+/// Maps `f` over `items`, using Rayon only when `items.len() >= min_len` on native parallel builds.
+#[must_use]
+pub fn par_map_min<T, R, F>(items: &[T], min_len: usize, f: F) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync + Send,
+{
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    if items.len() >= min_len {
+        use rayon::prelude::*;
+        return items.par_iter().map(f).collect();
+    }
+    #[cfg(any(not(feature = "parallel"), target_arch = "wasm32"))]
+    let _ = min_len;
+    items.iter().map(f).collect()
+}
+
+/// Runs `f` on each item of `items`, using Rayon only when `items.len() >= min_len` on native parallel builds.
+pub fn par_for_each_min<T, F>(items: &[T], min_len: usize, f: F)
+where
+    T: Sync,
+    F: Fn(&T) + Sync + Send,
+{
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    if items.len() >= min_len {
+        use rayon::prelude::*;
+        items.par_iter().for_each(f);
+        return;
+    }
+    #[cfg(any(not(feature = "parallel"), target_arch = "wasm32"))]
+    let _ = min_len;
+    items.iter().for_each(f);
+}
+
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 pub mod prelude {
     //! Re-exports Rayon prelude and runtime helpers on native targets with `feature = "parallel"`.
-    pub use crate::{current_num_threads, is_hardware_parallel, join};
+    pub use crate::{
+        current_num_threads, init_pool_for_env, is_hardware_parallel, join, par_for_each_min,
+        par_map_min, recommended_threads,
+    };
     pub use rayon::prelude::*;
 }
 
@@ -89,7 +177,10 @@ pub use fallback::*;
 pub mod prelude {
     //! Re-exports zero-cost sequential fallback traits and helpers on WASM or when parallel is disabled.
     pub use crate::fallback::*;
-    pub use crate::{current_num_threads, is_hardware_parallel, join};
+    pub use crate::{
+        current_num_threads, init_pool_for_env, is_hardware_parallel, join, par_for_each_min,
+        par_map_min, recommended_threads,
+    };
 }
 
 #[cfg(any(not(feature = "parallel"), target_arch = "wasm32"))]
@@ -166,7 +257,7 @@ mod fallback {
         fn par_windows(&self, window_size: usize) -> core::slice::Windows<'_, T>;
     }
 
-    impl<T> ParallelSlice<T> for [T] {
+    impl<T: Sync> ParallelSlice<T> for [T] {
         #[inline(always)]
         fn par_chunks(&self, chunk_size: usize) -> core::slice::Chunks<'_, T> {
             self.chunks(chunk_size)
@@ -191,13 +282,13 @@ mod fallback {
         /// Sorts the slice in-place with a comparator (unstable, sequential on WASM).
         fn par_sort_unstable_by<F>(&mut self, compare: F)
         where
-            F: FnMut(&T, &T) -> core::cmp::Ordering;
+            F: Fn(&T, &T) -> core::cmp::Ordering + Sync;
 
         /// Sorts the slice in-place with a key extraction function (unstable, sequential on WASM).
         fn par_sort_unstable_by_key<K, F>(&mut self, f: F)
         where
             K: Ord,
-            F: FnMut(&T) -> K;
+            F: Fn(&T) -> K + Sync;
 
         /// Sorts the slice in-place (stable, sequential on WASM).
         fn par_sort(&mut self)
@@ -207,10 +298,10 @@ mod fallback {
         /// Sorts the slice in-place with a comparator (stable, sequential on WASM).
         fn par_sort_by<F>(&mut self, compare: F)
         where
-            F: FnMut(&T, &T) -> core::cmp::Ordering;
+            F: Fn(&T, &T) -> core::cmp::Ordering + Sync;
     }
 
-    impl<T> ParallelSliceMut<T> for [T] {
+    impl<T: Send> ParallelSliceMut<T> for [T] {
         #[inline(always)]
         fn par_chunks_mut(&mut self, chunk_size: usize) -> core::slice::ChunksMut<'_, T> {
             self.chunks_mut(chunk_size)
@@ -227,7 +318,7 @@ mod fallback {
         #[inline(always)]
         fn par_sort_unstable_by<F>(&mut self, compare: F)
         where
-            F: FnMut(&T, &T) -> core::cmp::Ordering,
+            F: Fn(&T, &T) -> core::cmp::Ordering + Sync,
         {
             self.sort_unstable_by(compare);
         }
@@ -236,7 +327,7 @@ mod fallback {
         fn par_sort_unstable_by_key<K, F>(&mut self, f: F)
         where
             K: Ord,
-            F: FnMut(&T) -> K,
+            F: Fn(&T) -> K + Sync,
         {
             self.sort_unstable_by_key(f);
         }
@@ -246,21 +337,15 @@ mod fallback {
         where
             T: Ord,
         {
-            #[cfg(feature = "parallel")]
             self.sort();
-            #[cfg(not(feature = "parallel"))]
-            self.sort_unstable();
         }
 
         #[inline(always)]
         fn par_sort_by<F>(&mut self, compare: F)
         where
-            F: FnMut(&T, &T) -> core::cmp::Ordering,
+            F: Fn(&T, &T) -> core::cmp::Ordering + Sync,
         {
-            #[cfg(feature = "parallel")]
             self.sort_by(compare);
-            #[cfg(not(feature = "parallel"))]
-            self.sort_unstable_by(compare);
         }
     }
 }
@@ -332,5 +417,56 @@ mod tests {
         assert!(is_hardware_parallel());
         #[cfg(any(not(feature = "parallel"), target_arch = "wasm32"))]
         assert!(!is_hardware_parallel());
+    }
+
+    #[test]
+    fn test_par_sort_is_stable() {
+        let mut pairs = vec![(2, 0), (1, 0), (2, 1), (1, 1), (2, 2), (1, 2)];
+        pairs.par_sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(pairs, vec![(1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)]);
+
+        #[derive(Debug, PartialEq, Eq, Clone)]
+        struct Item(u8, u8);
+        impl Ord for Item {
+            fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+                self.0.cmp(&other.0)
+            }
+        }
+        impl PartialOrd for Item {
+            fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+        let mut items = vec![Item(2, 0), Item(1, 0), Item(2, 1), Item(1, 1)];
+        items.par_sort();
+        assert_eq!(items, vec![Item(1, 0), Item(1, 1), Item(2, 0), Item(2, 1)]);
+    }
+
+    #[test]
+    fn test_par_map_min_and_for_each_min() {
+        let items: Vec<i32> = (0..12).collect();
+        let below = par_map_min(&items[..4], 8, |x| x * 2);
+        let above = par_map_min(&items, 8, |x| x * 2);
+        assert_eq!(below, vec![0, 2, 4, 6]);
+        assert_eq!(above, (0..12).map(|x| x * 2).collect::<Vec<_>>());
+
+        let sum = core::sync::atomic::AtomicI32::new(0);
+        par_for_each_min(&items[..3], 8, |x| {
+            sum.fetch_add(*x, core::sync::atomic::Ordering::Relaxed);
+        });
+        par_for_each_min(&items, 8, |x| {
+            sum.fetch_add(*x, core::sync::atomic::Ordering::Relaxed);
+        });
+        assert_eq!(sum.load(core::sync::atomic::Ordering::Relaxed), 3 + 66);
+    }
+
+    #[test]
+    fn test_recommended_threads_from() {
+        assert_eq!(crate::recommended_threads_from(16, None, None), 16);
+        assert_eq!(crate::recommended_threads_from(16, Some("4"), None), 4);
+        assert_eq!(crate::recommended_threads_from(2, Some("4"), None), 1);
+        assert_eq!(crate::recommended_threads_from(16, Some("4"), Some("6")), 6);
+        assert_eq!(crate::recommended_threads_from(16, Some("bad"), None), 16);
+        assert!(init_pool_for_env() >= 1);
     }
 }
