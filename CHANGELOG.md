@@ -7,12 +7,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian-leptos-ui`: `site::Draft` component (`#[cfg(not(spodeian_production))]`) with
+  `data-spodeian-placeholder`, paired with `.sk-draft` / `.sk-draft-ribbon` styles in
+  `spodeian-site::build::xtask::emit_kit_scss`.
+- `spodeian-site`: `xtask::parse_args` now honours `SITE_ENV` (`dev`, `preview`,
+  `production`/`prod`) as the default environment for `build`, `check`, `ci`, `finalise`,
+  `doctor`, and `serve` when `--env` is omitted.
 - `spodeian-site`: `SiteManifest::page(&self, id: &str)` const lookup helper and
   `GuardRules::for_build` (strips guard terms on non-test `wasm32` builds so forbidden
   words are not compiled into shipped `.wasm` binaries).
 
 ### Fixed
 
+- `spodeian-site`: `XtaskConfig::new` now strips multiple trailing `..` components
+  (e.g. `crates/xtask/../..`) when normalizing the workspace root for Trunk,
+  `spodeian-leptos-ui`: `render_document` now drains `SsrSharedContext::pending_data()`
+  into a `<script>` before `</body>` so `<ErrorBoundary>` hydration has `__SERIALIZED_ERRORS`,
+  and `spodeian-ui::site::draft` is now gated with `#[cfg(not(spodeian_production))]`.
 - `spodeian-site`: `dist/.well-known/spodeian-app.json` now uses the project's
   `Cargo.toml` version (`[workspace.package].version` or `[package].version`) instead of
   `spodeian-site`'s crate version, and `finalise` no longer duplicates `'wasm-unsafe-eval'`

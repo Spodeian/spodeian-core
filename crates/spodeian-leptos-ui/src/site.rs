@@ -489,38 +489,68 @@ pub fn render_document<V: IntoView + 'static>(
 ) -> String {
     use std::sync::Arc;
 
-    use hydration_context::SsrSharedContext;
+    use futures::StreamExt;
+    use hydration_context::{SharedContext, SsrSharedContext};
     use leptos::tachys::view::RenderHtml;
     use leptos_meta::{MetaTags, ServerMetaContext};
 
     // Fails only if an executor is already set, which serves as well.
     let _ = any_spawner::Executor::init_futures_executor();
-    let owner = Owner::new_root(Some(Arc::new(SsrSharedContext::new())));
-    let (html, meta) = owner.with(|| {
-        let (context, meta) = ServerMetaContext::new();
-        provide_context(context);
-        leptos_meta::provide_meta_context();
-        let scripts = format!(
-            "<script>{}</script><script>{}</script>",
-            spodeian_site::prefs::head_script(site),
-            spodeian_site::prefs::controls_script(site),
-        );
-        let body = body().into_view().to_html();
-        let tags = view! { <MetaTags /> }.to_html();
-        let html = format!(
-            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-             {tags}{scripts}{head}</head><body>{body}</body></html>"
-        );
-        (html, meta)
-    });
-    futures::executor::block_on(async {
-        use futures::StreamExt;
-        meta.inject_meta_context(futures::stream::iter([html]))
-            .await
-            .collect()
-            .await
+    let shared = Arc::new(SsrSharedContext::new());
+    let owner = Owner::new_root(Some(shared.clone()));
+    owner.with(|| {
+        futures::executor::block_on(async {
+            let (context, meta) = ServerMetaContext::new();
+            provide_context(context);
+            leptos_meta::provide_meta_context();
+            let scripts = format!(
+                "<script>{}</script><script>{}</script>",
+                spodeian_site::prefs::head_script(site),
+                spodeian_site::prefs::controls_script(site),
+            );
+            let body = body()
+                .into_view()
+                .to_html_stream_in_order()
+                .collect::<String>()
+                .await;
+            let hydration = match shared.pending_data() {
+                Some(pending) => {
+                    let data = pending.collect::<String>().await;
+                    if data.is_empty() {
+                        String::new()
+                    } else {
+                        format!("<script>{data}</script>")
+                    }
+                }
+                None => String::new(),
+            };
+            let tags = view! { <MetaTags /> }.to_html();
+            let html = format!(
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+                 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+                 {tags}{scripts}{head}</head><body>{body}{hydration}</body></html>"
+            );
+            meta.inject_meta_context(futures::stream::iter([html]))
+                .await
+                .collect()
+                .await
+        })
     })
+}
+
+/// Content that is not final, framed and labelled with `data-spodeian-placeholder`.
+///
+/// Removed under `--cfg spodeian_production` so any remaining draft fails a production build
+/// at compile time (§9.1).
+#[cfg(not(spodeian_production))]
+#[component]
+pub fn Draft(label: &'static str, children: Children) -> impl IntoView {
+    view! {
+        <div class="sk-draft" data-spodeian-placeholder=label>
+            <span class="sk-draft-ribbon">{format!("DRAFT: {label}")}</span>
+            {children()}
+        </div>
+    }
 }
 
 #[cfg(all(test, feature = "ssr"))]
@@ -626,6 +656,36 @@ mod tests {
         assert!(!html.contains("ld+json"));
         // A secondary page is linked in the bar, not only in the menu.
         assert_eq!(html.matches("href=\"/help\"").count(), 2);
+    }
+
+    #[test]
+    fn render_document_drains_hydration_pending_data() {
+        let html = render_document(&SITE, "", || {
+            view! {
+                <ErrorBoundary fallback=|_| view! { <p>"err"</p> }>
+                    <p>"ok"</p>
+                </ErrorBoundary>
+            }
+        });
+        assert!(html.contains("__SERIALIZED_ERRORS"), "{html}");
+    }
+
+    #[cfg(not(spodeian_production))]
+    #[test]
+    fn draft_emits_placeholder_attribute_detected_by_guard() {
+        let html = render_document(&SITE, "", || {
+            view! {
+                <Draft label="pricing">
+                    <p>"TBD"</p>
+                </Draft>
+            }
+        });
+        assert!(html.contains("class=\"sk-draft\""), "{html}");
+        assert!(html.contains("DRAFT: pricing"), "{html}");
+        assert_eq!(
+            spodeian_site::guard::find_placeholders(&html),
+            vec!["pricing"]
+        );
     }
 
     #[test]
