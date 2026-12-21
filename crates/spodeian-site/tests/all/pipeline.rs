@@ -83,6 +83,11 @@ fn static_fixture_checks_builds_and_reports() {
         assert!(root.join("dist/public").join(file).is_file(), "{file}");
         assert!(report.sizes.contains_key(file), "{file}");
     }
+    let app_manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(root.join("dist/public/.well-known/spodeian-app.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(app_manifest["version"], "0.1.0");
 
     const WITH_UNUSED_SURFACE: SiteManifest = SiteManifest {
         egui: &[EguiSurface {

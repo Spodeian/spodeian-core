@@ -74,7 +74,7 @@ struct AppManifest<'a> {
     name: &'a str,
     tagline: &'a str,
     url: &'a str,
-    version: &'static str,
+    version: &'a str,
     build: &'a str,
 }
 
@@ -156,8 +156,17 @@ pub(crate) fn finalise_with_report(
     site: &SiteManifest,
     options: &FinaliseOptions,
 ) -> (FinaliseOutput, Result<(), Error>) {
+    finalise_with_version(public, site, options, None)
+}
+
+pub(crate) fn finalise_with_version(
+    public: &Path,
+    site: &SiteManifest,
+    options: &FinaliseOptions,
+    app_version: Option<&str>,
+) -> (FinaliseOutput, Result<(), Error>) {
     let mut output = FinaliseOutput::default();
-    if let Err(err) = run_finalise(public, site, options, &mut output) {
+    if let Err(err) = run_finalise(public, site, options, app_version, &mut output) {
         return (output, Err(err));
     }
     let res = verdict(&output.findings);
@@ -168,6 +177,7 @@ fn run_finalise(
     public: &Path,
     site: &SiteManifest,
     options: &FinaliseOptions,
+    app_version: Option<&str>,
     output: &mut FinaliseOutput,
 ) -> Result<(), Error> {
     fs::create_dir_all(public)?;
@@ -229,7 +239,7 @@ fn run_finalise(
         name: site.brand.name,
         tagline: site.brand.tagline,
         url: site.base_url,
-        version: env!("CARGO_PKG_VERSION"),
+        version: app_version.unwrap_or(env!("CARGO_PKG_VERSION")),
         build: &options.build_id,
     };
     fs::write(
@@ -259,7 +269,9 @@ fn run_finalise(
     let sources: Vec<String> = hashes.iter().map(|h| format!("'sha256-{h}'")).collect();
     let mut sources = sources.join(" ");
     // Browsers refuse to compile wasm under a `script-src` that doesn't say so.
-    if options.client != Client::None || !site.egui.is_empty() {
+    if (options.client != Client::None || !site.egui.is_empty())
+        && !raw_headers.contains("'wasm-unsafe-eval'")
+    {
         sources = format!("'wasm-unsafe-eval' {sources}");
     }
     let mut headers = raw_headers.replace(CSP_PLACEHOLDER, &sources);
@@ -927,5 +939,33 @@ mod tests {
                 .any(|f| f.problem.contains("Leptos wasm"))
         );
         assert!(out.findings.iter().any(|f| f.problem.contains("/pkg/")));
+    }
+
+    #[test]
+    fn does_not_duplicate_wasm_unsafe_eval_in_existing_headers() {
+        let dir = temp_dir("headers-wasm-eval");
+        prerender(&dir, &SITE, |p| Ok(default_page_html(&SITE, p))).unwrap();
+        fs::write(
+            dir.join("_headers"),
+            "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' __INLINE_SCRIPT_HASHES__\n",
+        )
+        .unwrap();
+        finalise(
+            &dir,
+            &SITE,
+            &FinaliseOptions {
+                env: Env::Production,
+                client: Client::Hydrate,
+                pwa: false,
+                build_id: "abc123".to_string(),
+            },
+        )
+        .unwrap();
+        let headers = fs::read_to_string(dir.join("_headers")).unwrap();
+        assert_eq!(
+            headers.matches("'wasm-unsafe-eval'").count(),
+            1,
+            "{headers}"
+        );
     }
 }
