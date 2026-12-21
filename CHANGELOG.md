@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Removed
+
+- `dependents.toml`: removed standalone crates.io libraries (`egui-web-accesskit` and
+  `egui-focus-recovery`) from `[[tooling]]` so they remain independent of the Spodeian
+  ecosystem's shared tooling and bump sync (D17).
+
 ## [5.1.0] - 2026-12-20
 
 `spodeian-site` and `spodeian-leptos-ui` are 0.3.1; the other crates did not change. Nothing here is breaking.

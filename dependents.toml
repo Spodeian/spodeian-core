@@ -46,7 +46,9 @@ branch = "dev"
 repo = "Spodeian/Risky-Business"
 branch = "dev"
 
-# These take only the shared files (plan §18.8).
+# These take only the shared files (plan §18.8). Standalone crates.io libraries
+# (egui-web-accesskit, egui-focus-recovery) stay outside dependents.toml so they
+# remain independent of the ecosystem (D17).
 
 [[tooling]]
 repo = "Spodeian/spodeian-labs"
@@ -55,11 +57,3 @@ branch = "dev"
 [[tooling]]
 repo = "Spodeian/ai-tests"
 branch = "dev"
-
-[[tooling]]
-repo = "Spodeian/egui-web-accesskit"
-branch = "main"
-
-[[tooling]]
-repo = "Spodeian/egui-focus-recovery"
-branch = "main"
