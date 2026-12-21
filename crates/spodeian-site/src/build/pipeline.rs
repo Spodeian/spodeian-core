@@ -291,7 +291,8 @@ where
         let html = fs::read_to_string(&shell)?;
         fs::write(&shell, with_prefs_scripts(&html, project.site)?)?;
     }
-    let (finalise_out, finalise_res) = finalise::finalise_with_report(
+    let app_version = project_version(project.root);
+    let (finalise_out, finalise_res) = finalise::finalise_with_version(
         &public,
         project.site,
         &FinaliseOptions {
@@ -300,6 +301,7 @@ where
             pwa: shape.pwa,
             build_id: report.build_id.clone(),
         },
+        app_version.as_deref(),
     );
     report.findings.extend(finalise_out.findings);
     report.unchecked_surfaces = finalise_out.unchecked_surfaces;
@@ -706,6 +708,19 @@ pub(crate) fn metadata(root: &Path) -> Result<(Shape, PathBuf), Error> {
         .as_str()
         .ok_or_else(|| Error("cargo metadata names no target directory".to_string()))?;
     Ok((shape, PathBuf::from(target)))
+}
+
+/// Reads `[workspace.package].version` or `[package].version` from `Cargo.toml`.
+fn project_version(root: &Path) -> Option<String> {
+    let text = fs::read_to_string(root.join("Cargo.toml")).ok()?;
+    let value: toml::Value = toml::from_str(&text).ok()?;
+    value
+        .get("workspace")
+        .and_then(|w| w.get("package"))
+        .and_then(|p| p.get("version"))
+        .or_else(|| value.get("package").and_then(|p| p.get("version")))
+        .and_then(toml::Value::as_str)
+        .map(str::to_string)
 }
 
 pub(crate) fn build_id(root: &Path) -> String {

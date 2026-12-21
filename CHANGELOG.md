@@ -5,6 +5,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added
+
+- `spodeian-site`: `SiteManifest::page(&self, id: &str)` const lookup helper and
+  `GuardRules::for_build` (strips guard terms on non-test `wasm32` builds so forbidden
+  words are not compiled into shipped `.wasm` binaries).
+
+### Fixed
+
+- `spodeian-site`: `dist/.well-known/spodeian-app.json` now uses the project's
+  `Cargo.toml` version (`[workspace.package].version` or `[package].version`) instead of
+  `spodeian-site`'s crate version, and `finalise` no longer duplicates `'wasm-unsafe-eval'`
+  in `_headers` when already present.
+
 ### Removed
 
 - `dependents.toml`: removed standalone crates.io libraries (`egui-web-accesskit` and
