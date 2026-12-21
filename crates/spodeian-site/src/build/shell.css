@@ -153,3 +153,13 @@ html:not([data-theme]) .sk-prefs {
   border: 1px solid var(--sk-text-secondary);
   padding: 0.75rem;
 }
+.sk-draft {
+  border: 2px dashed var(--sk-accent);
+  padding: 0.75rem;
+}
+.sk-draft-ribbon {
+  display: inline-block;
+  margin-bottom: 0.5rem;
+  font-weight: 700;
+  color: var(--sk-accent);
+}
