@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian-site`: `xtask check` and `xtask build` now run the §15.4 preview-binding
+  isolation check for Worker projects (`worker = true`) and check `ratelimits`
+  `namespace_id`s in addition to D1/KV/R2 bindings.
 - `spodeian-leptos-ui`: `site::Draft` component (`#[cfg(not(spodeian_production))]`) with
   `data-spodeian-placeholder`, paired with `.sk-draft` / `.sk-draft-ribbon` styles in
   `spodeian-site::build::xtask::emit_kit_scss`.

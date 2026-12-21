@@ -445,6 +445,11 @@ fn content_findings(project: &Project<'_>, shape: &Shape) -> Vec<Finding> {
         let problem = "API routes or accounts but worker = false".to_string();
         found.push(finding("site", problem));
     }
+    if shape.worker
+        && let Err(err) = super::deploy::require_isolated(project.root, shape, Env::Preview)
+    {
+        found.push(finding("wrangler.toml", err.to_string()));
+    }
     found
 }
 
@@ -988,5 +993,56 @@ mod tests {
                 "-g\u{1f}--cfg\u{1f}spodeian_production"
             )]
         );
+    }
+
+    #[test]
+    fn content_findings_checks_preview_binding_isolation_for_workers() {
+        let root =
+            std::env::temp_dir().join(format!("spodeian-site-isolation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let shape = Shape {
+            client: Client::None,
+            worker: true,
+            pwa: false,
+            wrangler_envs: BTreeMap::new(),
+            secrets: Vec::new(),
+            mail_domain: None,
+            dkim_selector: None,
+            worker_budget_kb: None,
+        };
+        let project = Project {
+            root: &root,
+            site: &SiteManifest::DEFAULTS,
+            content: &[],
+            env: Env::Preview,
+        };
+
+        fs::write(
+            root.join("wrangler.toml"),
+            "[[kv_namespaces]]\nbinding = \"OUTBOX\"\nid = \"live\"\n\
+             [[env.preview.kv_namespaces]]\nbinding = \"OUTBOX\"\nid = \"live\"\n",
+        )
+        .unwrap();
+        let shared = content_findings(&project, &shape);
+        assert!(
+            shared.iter().any(|f| f.location == "wrangler.toml"),
+            "{shared:?}"
+        );
+
+        fs::write(
+            root.join("wrangler.toml"),
+            "[[kv_namespaces]]\nbinding = \"OUTBOX\"\nid = \"live\"\n\
+             [[ratelimits]]\nname = \"RATE_10\"\nnamespace_id = \"1001\"\n\
+             [[env.preview.kv_namespaces]]\nbinding = \"OUTBOX\"\nid = \"prev\"\n\
+             [[env.preview.ratelimits]]\nname = \"RATE_10\"\nnamespace_id = \"1002\"\n",
+        )
+        .unwrap();
+        let isolated = content_findings(&project, &shape);
+        assert!(
+            !isolated.iter().any(|f| f.location == "wrangler.toml"),
+            "{isolated:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }
