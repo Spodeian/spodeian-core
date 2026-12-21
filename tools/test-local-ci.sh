@@ -34,6 +34,10 @@ if [ $_text_only = 1 ]; then # all four must be left out
 fi
 fresh "fresh" cargo check
 fresh "jobs" bash -c 'echo "$CARGO_BUILD_JOBS" >"$JOBS"'
+# Fails as an out-of-memory build would on its first try, recording the jobs each try had.
+[ -z "${OOM:-}" ] || fresh "oom" bash -c 'echo "$CARGO_BUILD_JOBS" >>"$JOBS.oom"
+  [ "$(wc -l <"$JOBS.oom")" -gt 1 ] || { echo "error: crate a required to be available in rlib format"; exit 1; }'
+[ -z "${BROKEN:-}" ] || fresh "broken" bash -c 'echo "$CARGO_BUILD_JOBS" >>"$JOBS.broken"; echo "error[E0308]"; exit 1'
 in_scope a && step "a only" true
 reads "a Cargo.toml" step "reads a" true
 reads "a gone" step "reads gone" true
@@ -168,6 +172,13 @@ bash -c 'sleep 60; :' local-ci >/dev/null 2>&1 &
 echo $! >"$LOCAL_CI_SLOT_DIR/2/pid"
 LOCAL_CI_MEMINFO=none run --quick && [ "$(cat "$JOBS")" = $(((cores + 1) / 2)) ] || fail "a live one takes half"
 kill $! && rm -r "$LOCAL_CI_SLOT_DIR/2"
+
+# A build that ran out of memory is tried once more with half the jobs; a real failure is not.
+OOM=1 LOCAL_CI_MEMINFO=none run --quick || fail "an out-of-memory failure passes on the retry"
+grep -q '^RETRY oom' "$tmp/out" && grep -q '^PASS oom' "$tmp/out" || fail "and says it retried"
+[ "$(sed -n 2p "$JOBS.oom")" = $((cores > 1 ? cores / 2 : 1)) ] || fail "with half the jobs"
+if BROKEN=1 run --quick; then fail "a real failure still fails"; fi
+[ "$(wc -l <"$JOBS.broken")" = 1 ] && ! grep -q '^RETRY' "$tmp/out" || fail "without a retry"
 
 if LOCAL_CI_FREE_KB=1000 run; then fail "a nearly full disk refuses to start"; fi
 grep -q '15 GB' "$tmp/out" || fail "and says why"
