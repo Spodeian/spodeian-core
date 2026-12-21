@@ -3,8 +3,6 @@
 
 use wasm_bindgen_test::*;
 
-wasm_bindgen_test_configure!(run_in_browser);
-
 #[wasm_bindgen_test]
 fn browser_events_reach_ring_buffer_and_metrics() {
     let buffer = spodeian_telemetry::init_telemetry_with_buffer("wasm_test", "info");
