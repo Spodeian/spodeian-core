@@ -23,5 +23,8 @@ mod validate;
 /// guards every write of it (`saveForAccount`), for pages that inline it, such as the sign-in
 /// components.
 pub const FORGET_ACCOUNT_JS: &str = include_str!("forget.js");
+/// Browser code that lazily loads an embedded egui surface and lets Tab/Escape leave it.
+/// Replace `NAME` with the surface name before embedding in an inline `<script type="module">`.
+pub const SURFACE_LOADER_JS: &str = include_str!("surface.js");
 #[cfg(feature = "web")]
 pub mod web;

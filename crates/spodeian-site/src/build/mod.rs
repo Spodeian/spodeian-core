@@ -6,6 +6,7 @@
 
 mod deploy;
 pub mod finalise;
+pub mod html;
 mod launch;
 pub mod pipeline;
 pub mod xtask;

@@ -242,7 +242,7 @@ pub fn Blocks(site: &'static SiteManifest, blocks: &'static [Block]) -> impl Int
 /// The inline loader. Browsers read CRLF in a script as LF before checking its CSP hash, so a
 /// Windows checkout's line endings must not reach the page.
 fn surface_loader(name: &str) -> String {
-    include_str!("surface.js")
+    spodeian_site::SURFACE_LOADER_JS
         .replace("\r\n", "\n")
         .replace("NAME", name)
 }
