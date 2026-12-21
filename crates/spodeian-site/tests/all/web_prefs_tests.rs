@@ -13,8 +13,6 @@ use spodeian_site::prefs::{COOKIE_NAME, PREFS_EVENT, Preferences, storage_key};
 use spodeian_site::web::{apply_for_site, apply_to_document, load_web, save_web};
 use spodeian_tokens::{ColorblindMode, FontScale, MotionPreference, ThemeMode};
 
-wasm_bindgen_test_configure!(run_in_browser);
-
 fn clear_storage(id: &str) {
     let win = web_sys::window().expect("window");
     if let Ok(Some(ls)) = win.local_storage() {

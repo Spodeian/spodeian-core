@@ -7,8 +7,6 @@ use spodeian_persist::app_store::SaveOutcome;
 use spodeian_persist::{AppStore, OpenOptions, StorageError, StoreState, VersionedSnapshot};
 use wasm_bindgen_test::*;
 
-wasm_bindgen_test_configure!(run_in_browser);
-
 fn unique(name: &str) -> String {
     format!("{name}-{}", (js_sys::Math::random() * 1e12) as u64)
 }

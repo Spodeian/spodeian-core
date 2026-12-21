@@ -7,8 +7,6 @@ use spodeian_cache::web::{
 use spodeian_cache::{AsyncTieredStore, PreferentialStore, StorageTier};
 use wasm_bindgen_test::*;
 
-wasm_bindgen_test_configure!(run_in_browser);
-
 fn unique(name: &str) -> String {
     format!("{name}-{}", (js_sys::Math::random() * 1e12) as u64)
 }

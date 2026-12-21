@@ -1,15 +1,21 @@
-//! Browser IndexedDB + `localStorage` migration tests for real egui app save fixtures.
-#![cfg(target_arch = "wasm32")]
+#![cfg(not(target_arch = "wasm32"))]
 
 use serde::{Deserialize, Serialize};
-use spodeian_persist::{AppStore, StorageError, StoreState};
+use spodeian_persist::{AppStore, StorageError, StoreState, VersionedSnapshot};
 use std::collections::HashMap;
-use wasm_bindgen_test::*;
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+use tempfile::tempdir;
 
-wasm_bindgen_test_configure!(run_in_browser);
-
-fn unique(name: &str) -> String {
-    format!("{name}-{}", (js_sys::Math::random() * 1e12) as u64)
+fn block_on<F: Future>(fut: F) -> F::Output {
+    let mut fut = pin!(fut);
+    let waker = Waker::noop();
+    let mut cx = Context::from_waker(waker);
+    match fut.as_mut().poll(&mut cx) {
+        Poll::Ready(out) => out,
+        Poll::Pending => panic!("native fixture test future must resolve synchronously"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,16 +91,20 @@ impl StoreState for AlgebraMigratedState {
         match from_schema {
             2 => serde_json::from_value(raw)
                 .map_err(|e| StorageError::DeserializationFailed(e.to_string())),
-            0 | 1 => Ok(Self {
-                document: raw["raw_document_text"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                sliders: serde_json::from_value(raw["slider_values"].clone())
-                    .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?,
-                plots: serde_json::from_value(raw["explicit_plots"].clone())
-                    .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?,
-            }),
+            0 | 1 => {
+                let sliders = serde_json::from_value(raw["slider_values"].clone())
+                    .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?;
+                let plots = serde_json::from_value(raw["explicit_plots"].clone())
+                    .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?;
+                Ok(Self {
+                    document: raw["raw_document_text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    sliders,
+                    plots,
+                })
+            }
             other => Err(StorageError::DeserializationFailed(format!(
                 "unsupported schema {other}"
             ))),
@@ -151,72 +161,101 @@ impl StoreState for IpipMigratedState {
     }
 }
 
-#[wasm_bindgen_test]
-async fn real_app_save_fixtures_migrate_to_indexeddb_in_browser() {
-    let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
-
+#[test]
+fn real_app_save_fixtures_load_and_migrate_on_native() {
     // RainAI
-    let rain_key = unique("serverless_template_app_state");
-    let rain_id = unique("rainai");
-    storage
-        .set_item(&rain_key, include_str!("fixtures/rainai_legacy.json"))
+    {
+        let dir = tempdir().unwrap();
+        let legacy = dir.path().join("serverless_template_app_state.json");
+        std::fs::write(&legacy, include_str!("../fixtures/rainai_legacy.json")).unwrap();
+        let (store, loaded) = block_on(AppStore::<RainAiMigratedState>::open_in_dir(
+            dir.path(),
+            "rainai",
+            &["serverless_template_app_state", "app"],
+        ))
         .unwrap();
-    let (s, loaded) = AppStore::<RainAiMigratedState>::open(&rain_id, &[&rain_key])
-        .await
-        .unwrap();
-    assert_eq!(loaded.unwrap().preset_titles, ["Monsoon Canopy Preset"]);
-    assert_eq!(storage.get_item(&rain_key).unwrap(), None);
-    s.close();
-    let (s2, reloaded) = AppStore::<RainAiMigratedState>::open(&rain_id, &[])
-        .await
-        .unwrap();
-    assert_eq!(reloaded.unwrap().precipitation_mm_h, 18.5);
-    s2.close();
+        assert_eq!(
+            loaded,
+            Some(RainAiMigratedState {
+                theme: "Dark".into(),
+                preset_titles: vec!["Monsoon Canopy Preset".into()],
+                precipitation_mm_h: 18.5,
+            })
+        );
+        assert!(!legacy.exists());
+        let saved: VersionedSnapshot<RainAiMigratedState> =
+            serde_json::from_str(&std::fs::read_to_string(store.primary_path()).unwrap()).unwrap();
+        assert_eq!(saved.schema_version, 2);
+    }
 
     // AI Designer
-    let aid_key = unique("ai_designer_studio_session");
-    let aid_id = unique("ai-designer");
-    storage
-        .set_item(&aid_key, include_str!("fixtures/ai_designer_legacy.json"))
+    {
+        let dir = tempdir().unwrap();
+        let legacy = dir.path().join("ai_designer_studio_session.json");
+        std::fs::write(&legacy, include_str!("../fixtures/ai_designer_legacy.json")).unwrap();
+        let (_, loaded) = block_on(AppStore::<AiDesignerMigratedState>::open_in_dir(
+            dir.path(),
+            "ai-designer",
+            &["ai_designer_studio_session", "app"],
+        ))
         .unwrap();
-    let (s, loaded) = AppStore::<AiDesignerMigratedState>::open(&aid_id, &[&aid_key])
-        .await
-        .unwrap();
-    assert_eq!(
-        loaded.unwrap().spec_name.as_deref(),
-        Some("tiny-decoder-v1")
-    );
-    assert_eq!(storage.get_item(&aid_key).unwrap(), None);
-    s.close();
+        assert_eq!(
+            loaded,
+            Some(AiDesignerMigratedState {
+                theme: "Light".into(),
+                active_page: "Designer".into(),
+                spec_name: Some("tiny-decoder-v1".into()),
+                bottom_dock_visible: false,
+            })
+        );
+        assert!(!legacy.exists());
+    }
 
-    // Algebra Engine
-    let alg_key = unique("urae_notebook_session.json");
-    let alg_id = unique("algebra-engine");
-    storage
-        .set_item(
-            &alg_key,
-            include_str!("fixtures/algebra_engine_legacy.json"),
+    // Algebra Engine (urae-notebook)
+    {
+        let dir = tempdir().unwrap();
+        let legacy = dir.path().join("urae_notebook_session.json");
+        std::fs::write(
+            &legacy,
+            include_str!("../fixtures/algebra_engine_legacy.json"),
         )
         .unwrap();
-    let (s, loaded) = AppStore::<AlgebraMigratedState>::open(&alg_id, &[&alg_key])
-        .await
+        let (_, loaded) = block_on(AppStore::<AlgebraMigratedState>::open_in_dir(
+            dir.path(),
+            "algebra-engine",
+            &["urae_notebook_session.json"],
+        ))
         .unwrap();
-    assert_eq!(loaded.unwrap().sliders.get("c"), Some(&-3.0));
-    assert_eq!(storage.get_item(&alg_key).unwrap(), None);
-    s.close();
+        let loaded = loaded.unwrap();
+        assert_eq!(loaded.sliders.get("a"), Some(&2.0));
+        assert_eq!(loaded.plots, vec!["f(x)".to_owned()]);
+        assert!(!legacy.exists());
+    }
 
-    // Revisited IPIP-NEO v1.6.2
-    let ipip_key = unique("revisited_ipip_neo_state");
-    let ipip_id = unique("ipip-neo");
-    storage
-        .set_item(&ipip_key, include_str!("fixtures/ipip_neo_v1_6_2.json"))
+    // Revisited IPIP-NEO v1.6.2 VersionedSnapshot
+    {
+        let dir = tempdir().unwrap();
+        let legacy = dir.path().join("revisited_ipip_neo_state.json");
+        std::fs::write(&legacy, include_str!("../fixtures/ipip_neo_v1_6_2.json")).unwrap();
+        let (store, loaded) = block_on(AppStore::<IpipMigratedState>::open_in_dir(
+            dir.path(),
+            "ipip-neo",
+            &["revisited_ipip_neo_state", "app"],
+        ))
         .unwrap();
-    let (s, loaded) = AppStore::<IpipMigratedState>::open(&ipip_id, &[&ipip_key])
-        .await
-        .unwrap();
-    let loaded = loaded.unwrap();
-    assert!(loaded.dyslexia_friendly);
-    assert_eq!((loaded.answered, loaded.total), (1, 2));
-    assert_eq!(storage.get_item(&ipip_key).unwrap(), None);
-    s.close();
+        assert_eq!(
+            loaded,
+            Some(IpipMigratedState {
+                theme: "HighContrastDark".into(),
+                dyslexia_friendly: true,
+                answered: 1,
+                total: 2,
+                snapshot_ids: vec!["snap-1-baseline".into()],
+            })
+        );
+        assert!(!legacy.exists());
+        let saved: VersionedSnapshot<IpipMigratedState> =
+            serde_json::from_str(&std::fs::read_to_string(store.primary_path()).unwrap()).unwrap();
+        assert_eq!(saved.schema_version, 2);
+    }
 }

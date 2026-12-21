@@ -6,8 +6,6 @@ use spodeian_web_utils::{
 };
 use wasm_bindgen_test::*;
 
-wasm_bindgen_test_configure!(run_in_browser);
-
 #[wasm_bindgen_test]
 fn downloads_start_in_the_browser() {
     assert_eq!(
