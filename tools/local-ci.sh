@@ -158,7 +158,18 @@ _run() { # reusable? name command...
   _take_slot
   _share_cores
   start=$SECONDS
-  if "$@" >"$log" 2>&1; then
+  local ok=0
+  "$@" >"$log" 2>&1 && ok=1
+  # Running out of memory leaves a half-written library that the next crate rejects as "not in
+  # rlib format": that says nothing about the code, so try once more with half the jobs.
+  if [ $ok = 0 ] && grep -qE 'memory allocation of [0-9]+ bytes failed|out of memory|required to be available in rlib format' "$log"; then
+    export CARGO_BUILD_JOBS=$((CARGO_BUILD_JOBS > 1 ? CARGO_BUILD_JOBS / 2 : 1))
+    export NEXTEST_TEST_THREADS=$CARGO_BUILD_JOBS
+    mv "$log" "$log.oom"
+    echo "RETRY $name (out of memory, see $log.oom; now $CARGO_BUILD_JOBS jobs)"
+    "$@" >"$log" 2>&1 && ok=1
+  fi
+  if [ $ok = 1 ]; then
     echo "PASS $name ($((SECONDS - start))s)"
     [ "$reuse" = 1 ] && _unchanged && : >"$_records/steps/$key"
   else
