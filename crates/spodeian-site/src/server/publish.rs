@@ -22,7 +22,7 @@ pub struct Published {
     pub content_type: String,
 }
 
-/// Where published files live: R2 in a Worker ([`R2Published`]), memory in tests.
+/// Where published files live: R2 in a Worker (`R2Published`), memory in tests.
 ///
 /// Keys are paths such as `/u/alice`, as the browser asks for them.
 ///

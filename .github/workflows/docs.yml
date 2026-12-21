@@ -1,0 +1,301 @@
+name: Docs
+
+on:
+  push:
+    branches: [main, dev]
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build docs (${{ matrix.ref }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, dev]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: docs-${{ matrix.ref }}
+
+      # Do not use --all-features: spodeian-leptos-ui rejects csr+hydrate together.
+      # Omit RUSTDOCFLAGS=-D warnings so current main builds cleanly before the next release.
+      - name: Build Workspace Rustdoc
+        run: |
+          cargo doc --no-deps --workspace \
+            --features spodeian-export/safetensors,spodeian-leptos-ui/ssr,spodeian-site/build,spodeian-site/native,spodeian-site/server,spodeian-site/accounts,spodeian-ui/site
+
+      - name: Generate Branch Index and Metadata
+        env:
+          DOC_REF: ${{ matrix.ref }}
+        run: |
+          python3 - <<'PY'
+          import html
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import tomllib
+
+          ref = os.environ["DOC_REF"]
+          doc_dir = pathlib.Path("target/doc")
+          meta = json.loads(
+              subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], text=True)
+          )
+          sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+
+          tag = ""
+          if ref == "main":
+              try:
+                  tag = subprocess.check_output(
+                      ["git", "describe", "--tags", "--abbrev=0"], text=True, stderr=subprocess.DEVNULL
+                  ).strip()
+              except subprocess.CalledProcessError:
+                  tag = ""
+
+          root_cargo = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))
+          workspace_version = root_cargo.get("workspace", {}).get("package", {}).get("version", "")
+          version = tag or (f"v{workspace_version}" if workspace_version else "")
+
+          crates = []
+          for pkg in meta["packages"]:
+              lib_target = next(
+                  (t for t in pkg["targets"] if any(k in ("lib", "rlib", "proc-macro") for k in t["kind"])),
+                  None,
+              )
+              if not lib_target:
+                  continue
+              lib = lib_target["name"].replace("-", "_")
+              if not (doc_dir / lib / "index.html").is_file():
+                  continue
+              crates.append(
+                  {
+                      "name": pkg["name"],
+                      "lib": lib,
+                      "version": pkg["version"],
+                      "description": (pkg.get("description") or "").strip(),
+                  }
+              )
+
+          crates.sort(key=lambda c: c["name"])
+          payload = {
+              "ref": ref,
+              "sha": sha,
+              "version": version,
+              "tag": tag,
+              "crates": crates,
+          }
+          (doc_dir / "meta.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+          other_ref = "dev" if ref == "main" else "main"
+          other_label = "Development (dev)" if other_ref == "dev" else "Latest release (main)"
+          title_suffix = f"{ref} ({version}, {sha})" if version else f"{ref} ({sha})"
+          rows = "\n".join(
+              f'      <tr>'
+              f'<td><a href="./{html.escape(c["lib"])}/index.html"><code>{html.escape(c["name"])}</code></a></td>'
+              f'<td><code>{html.escape(c["version"])}</code></td>'
+              f'<td>{html.escape(c["description"])}</td>'
+              f'</tr>'
+              for c in crates
+          )
+
+          page = f"""<!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Spodeian Core API Docs — {html.escape(title_suffix)}</title>
+            <style>
+              :root {{ color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }}
+              body {{ max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }}
+              nav a {{ margin-right: 1rem; }}
+              table {{ width: 100%; border-collapse: collapse; margin-top: 1.5rem; }}
+              th, td {{ text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); vertical-align: top; }}
+              th {{ font-weight: 600; }}
+              code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.95em; }}
+              .meta {{ opacity: 0.8; }}
+            </style>
+          </head>
+          <body>
+            <header>
+              <nav aria-label="Documentation versions">
+                <a href="../">All versions</a>
+                <a href="../{html.escape(other_ref)}/">Switch to {html.escape(other_label)}</a>
+              </nav>
+              <h1>Spodeian Core — <code>{html.escape(ref)}</code></h1>
+              <p class="meta">{html.escape(version + " · " if version else "")}Commit <code>{html.escape(sha)}</code></p>
+            </header>
+            <main>
+              <table>
+                <thead>
+                  <tr><th>Crate</th><th>Version</th><th>Description</th></tr>
+                </thead>
+                <tbody>
+          {rows}
+                </tbody>
+              </table>
+            </main>
+          </body>
+          </html>
+          """
+          (doc_dir / "index.html").write_text(page, encoding="utf-8")
+          PY
+
+      - name: Upload Branch Docs Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: docs-${{ matrix.ref }}
+          path: target/doc
+          retention-days: 1
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Download main Docs
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-main
+          path: _site/main
+
+      - name: Download dev Docs
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-dev
+          path: _site/dev
+
+      - name: Generate Root Landing Page
+        run: |
+          python3 - <<'PY'
+          import html
+          import json
+          import pathlib
+
+          site = pathlib.Path("_site")
+          (site / ".nojekyll").write_text("", encoding="utf-8")
+
+          main_meta = json.loads((site / "main" / "meta.json").read_text(encoding="utf-8"))
+          dev_meta = json.loads((site / "dev" / "meta.json").read_text(encoding="utf-8"))
+
+          main_by_name = {c["name"]: c for c in main_meta["crates"]}
+          dev_by_name = {c["name"]: c for c in dev_meta["crates"]}
+          all_names = sorted(set(main_by_name) | set(dev_by_name))
+
+          def badge(meta):
+              parts = []
+              if meta.get("tag"):
+                  parts.append(meta["tag"])
+              elif meta.get("version"):
+                  parts.append(meta["version"])
+              parts.append(meta["sha"])
+              return " · ".join(parts)
+
+          rows = []
+          for name in all_names:
+              mc = main_by_name.get(name)
+              dc = dev_by_name.get(name)
+              desc = (dc or mc)["description"]
+              main_cell = (
+                  f'<a href="./main/{html.escape(mc["lib"])}/index.html"><code>{html.escape(mc["version"])}</code></a>'
+                  if mc
+                  else "—"
+              )
+              dev_cell = (
+                  f'<a href="./dev/{html.escape(dc["lib"])}/index.html"><code>{html.escape(dc["version"])}</code></a>'
+                  if dc
+                  else "—"
+              )
+              rows.append(
+                  f'      <tr><td><code>{html.escape(name)}</code></td>'
+                  f'<td>{main_cell}</td><td>{dev_cell}</td>'
+                  f'<td>{html.escape(desc)}</td></tr>'
+              )
+
+          page = f"""<!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Spodeian Core API Documentation</title>
+            <style>
+              :root {{ color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }}
+              body {{ max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }}
+              .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }}
+              .card {{ display: block; padding: 1rem 1.25rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0.5rem; text-decoration: none; color: inherit; }}
+              .card:hover, .card:focus-visible {{ border-color: LinkText; outline: 2px solid LinkText; outline-offset: 2px; }}
+              .card h2 {{ margin: 0 0 0.25rem; font-size: 1.15rem; }}
+              .meta {{ margin: 0; opacity: 0.8; font-size: 0.95rem; }}
+              table {{ width: 100%; border-collapse: collapse; margin-top: 1.5rem; }}
+              th, td {{ text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); vertical-align: top; }}
+              th {{ font-weight: 600; }}
+              code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.95em; }}
+            </style>
+          </head>
+          <body>
+            <header>
+              <h1>Spodeian Core API Documentation</h1>
+              <p>Rust documentation for both the latest release (<code>main</code>) and development (<code>dev</code>) branches.</p>
+            </header>
+            <main>
+              <section class="cards" aria-label="Documentation branches">
+                <a class="card" href="./main/">
+                  <h2>Latest Release (<code>main</code>)</h2>
+                  <p class="meta">{html.escape(badge(main_meta))}</p>
+                </a>
+                <a class="card" href="./dev/">
+                  <h2>Development (<code>dev</code>)</h2>
+                  <p class="meta">{html.escape(badge(dev_meta))}</p>
+                </a>
+              </section>
+              <table>
+                <thead>
+                  <tr><th>Crate</th><th>main</th><th>dev</th><th>Description</th></tr>
+                </thead>
+                <tbody>
+          {chr(10).join(rows)}
+                </tbody>
+              </table>
+            </main>
+          </body>
+          </html>
+          """
+          (site / "index.html").write_text(page, encoding="utf-8")
+          PY
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

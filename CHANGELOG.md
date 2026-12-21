@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- Rust API documentation (`cargo doc`) for both `main` and `dev` is now published to
+  GitHub Pages (`https://spodeian.github.io/spodeian-core/`) via `.github/workflows/docs.yml`.
 - `spodeian-ui`: `task::{Task, CancelToken}` for background work with `Drop` cancellation
   and `ctx.request_repaint()`, plus `web::release_focus_for(canvas_id)` to key web
   surfaces by `canvas_id` instead of a single `OnceCell`.
