@@ -411,7 +411,7 @@ impl<T: StoreState> AppStore<T> {
     }
 }
 
-fn unix_secs() -> f64 {
+pub(crate) fn unix_secs() -> f64 {
     #[cfg(not(target_arch = "wasm32"))]
     {
         SystemTime::now()

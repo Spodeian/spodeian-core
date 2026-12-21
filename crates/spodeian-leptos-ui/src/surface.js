@@ -21,14 +21,17 @@
   const drawn = () =>
     new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 
+  const release = () =>
+    surface.release_focus_for ? surface.release_focus_for(canvas.id) : surface.release_focus();
+
   // False while egui has a popup or modal open, which the key then belongs to.
   const leave = (back) => {
     const next = outside(back);
-    if (!next || !surface.release_focus()) return false;
+    if (!next || !release()) return false;
     // egui may not have seen the focus it must let go of, and would take it back when it does:
     // let it draw, release again, and leave once it has drawn that too.
     drawn().then(async () => {
-      if (!surface.release_focus()) return;
+      if (!release()) return;
       await drawn();
       // Unless the visitor has moved on meanwhile. Letting go may leave nothing focused.
       const now = document.activeElement;

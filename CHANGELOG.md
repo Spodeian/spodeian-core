@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Added
 
+- `spodeian-ui`: `task::{Task, CancelToken}` for background work with `Drop` cancellation
+  and `ctx.request_repaint()`, plus `web::release_focus_for(canvas_id)` to key web
+  surfaces by `canvas_id` instead of a single `OnceCell`.
+- `spodeian-site`: `rt::spawn_background` for `Send` background futures outside a Tokio
+  runtime; `spodeian-persist`: `StoreHandle::flush`; `spodeian-telemetry`: `server` feature
+  to disable the global `RingBufferLayer`.
 - `spodeian-parallel`: `par_map_min`, `par_for_each_min`, `recommended_threads`, and
   `init_pool_for_env` (respecting `RAYON_NUM_THREADS` and `LOCAL_CI_SLOTS`), plus
   parallel execution in `spodeian-site::build::finalise`, `spodeian-audit::audit_workspace`,
@@ -26,6 +32,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Fixed
 
+- `spodeian-site`: `rt::spawn` now runs cleanly when called outside a `tokio::task::LocalSet`;
+  `spodeian-persist`: native `StoreHandle<T>` now runs atomic `.tmp` write + `fsync` off the UI
+  thread on a dedicated background writer thread.
 - `spodeian-parallel`: sequential/`wasm32` fallback `par_sort` / `par_sort_by` now use
   stable sorting and align `Send`/`Sync` bounds with Rayon; `spodeian-web-utils::pwa::populate_service_worker_with_exclusions`
   skips reading/hashing assets when `'__BUILD_ID__'` is already substituted; `spodeian-site::guard`
