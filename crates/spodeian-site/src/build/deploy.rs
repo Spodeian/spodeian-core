@@ -86,10 +86,11 @@ fn bindings(config: &toml::Value, environment: &str, kind: &str) -> Vec<(String,
     } else {
         config.get("env").and_then(|e| e.get(environment))
     };
-    let resource = match kind {
-        "d1_databases" => "database_id",
-        "kv_namespaces" => "id",
-        _ => "bucket_name",
+    let (key, resource) = match kind {
+        "d1_databases" => ("binding", "database_id"),
+        "kv_namespaces" => ("binding", "id"),
+        "ratelimits" => ("name", "namespace_id"),
+        _ => ("binding", "bucket_name"),
     };
     table
         .and_then(|t| t.get(kind))
@@ -97,8 +98,8 @@ fn bindings(config: &toml::Value, environment: &str, kind: &str) -> Vec<(String,
         .into_iter()
         .flatten()
         .map(|entry| {
-            let get = |key| entry.get(key).and_then(toml::Value::as_str).unwrap_or("");
-            (get("binding").to_string(), get(resource).to_string())
+            let get = |k| entry.get(k).and_then(toml::Value::as_str).unwrap_or("");
+            (get(key).to_string(), get(resource).to_string())
         })
         .collect()
 }
@@ -118,7 +119,7 @@ fn isolated(config: &toml::Value, preview: &str, production: &str) -> Result<(),
     if !launch::routes(config, preview).is_empty() {
         return Err(Error(launch::PREVIEW_ROUTES.into()));
     }
-    for kind in ["d1_databases", "kv_namespaces", "r2_buckets"] {
+    for kind in ["d1_databases", "kv_namespaces", "r2_buckets", "ratelimits"] {
         let theirs = bindings(config, production, kind);
         let ours = bindings(config, preview, kind);
         for (binding, resource) in &theirs {
@@ -137,7 +138,7 @@ fn isolated(config: &toml::Value, preview: &str, production: &str) -> Result<(),
     Ok(())
 }
 
-fn require_isolated(root: &Path, shape: &Shape, env: Env) -> Result<(), Error> {
+pub(crate) fn require_isolated(root: &Path, shape: &Shape, env: Env) -> Result<(), Error> {
     if env == Env::Production {
         return Ok(());
     }
@@ -913,6 +914,14 @@ mod tests {
         assert!(
             check(&format!("{top}{shared}")).is_err(),
             "shares production"
+        );
+
+        let rl_live = "[[ratelimits]]\nname = \"RATE_10\"\nnamespace_id = \"1001\"\n";
+        let rl_own = "[[env.preview.ratelimits]]\nname = \"RATE_10\"\nnamespace_id = \"1002\"\n";
+        assert!(check(&format!("{rl_live}{rl_own}")).is_ok());
+        assert!(
+            check(&format!("{rl_live}{}", rl_own.replace("1002", "1001"))).is_err(),
+            "shares production ratelimit namespace_id"
         );
     }
 
