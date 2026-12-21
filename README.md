@@ -1,6 +1,7 @@
 # Spodeian Core
 
 [![CI](https://github.com/Spodeian/spodeian-core/actions/workflows/ci.yml/badge.svg)](https://github.com/Spodeian/spodeian-core/actions)
+[![Docs](https://github.com/Spodeian/spodeian-core/actions/workflows/docs.yml/badge.svg)](https://spodeian.github.io/spodeian-core/)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE.md)
 
 **Shared libraries of the Spodeian ecosystem: parallelism, caching and persistence, design tokens, telemetry, export, web utilities, egui and Leptos UI, a site kit, provenance and auditing.**
@@ -44,6 +45,7 @@ A project that enables `spodeian-site`'s `accounts` feature must also patch `web
 
 Guides: [egui apps](docs/EGUI_APPS.md) and
 [template integration](docs/TEMPLATE_INTEGRATION_GUIDE.md).
+API documentation: [latest release (`main`)](https://spodeian.github.io/spodeian-core/main/) and [`dev`](https://spodeian.github.io/spodeian-core/dev/) ([index](https://spodeian.github.io/spodeian-core/)).
 
 ---
 
