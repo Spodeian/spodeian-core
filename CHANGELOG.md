@@ -5,6 +5,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-20
+
+`spodeian-site` and `spodeian-leptos-ui` are 0.3.1; the other crates did not change. Nothing here is breaking.
+
+### Added
+
+- `tools/local-ci.sh` checks committed work in `_worktrees/<repo>--local-ci`, one folder per repo
+  that stays built, where a `_worktrees` folder exists beside or above the main checkout.
+  Separate workspaces inside the repo, such as fixture sites, stay built too.
+- `tools/local-ci.sh`: `reads "paths" step ...` in `tools/ci-steps.sh` names all that a step reads, so
+  that it runs again only when one of those files changes.
+- `spodeian-site`: `UserData::account_deleted`, called for every holder once the account is gone. It
+  erases again by default, so data saved while the account was being deleted (an upload, say) goes too.
+
+### Changed
+
+- `tools/local-ci.sh --quick` builds nothing when only text changed: `docs/`, `.github/`, and Markdown or
+  licence files at the top of the repo. If a `.rs` file names the text or its folder, that
+  crate and its dependents are checked. Before, a `README.md` edit checked the whole repo.
+
+### Fixed
+
+- `spodeian-leptos-ui`: Escape and Tab leave an embedded egui surface that is drawing slowly. Pressed
+  soon after the keyboard entered it, they could be undone when egui caught up.
+- `tools/local-ci.sh`: a run that was killed no longer keeps its share of the cores. Every later run
+  on the machine used half of them, until two ran at once.
+- `tools/local-ci.sh` names the linker `rust-lld.exe` instead of by its full path, so that a cargo
+  config can give everyday builds the same value; a different one rebuilds every dependency.
+- `spodeian-site`: three rarer ways a deleted or taken-down member's profile could stay public. An edit
+  that lands while the account is being deleted is cleaned up after it; a takedown counts even if
+  only its first write went through; and `Profiles::republish_all` now removes profile files whose
+  account or profile is gone, which a failed clean-up may have left. It lists `/u/` and `/data/u/`
+  to find them, so nothing else may be published at a profile's own address there.
+  A project with its own `ProfileStore` should do as its documentation now asks: report `removed` when
+  the handle has a takedown and, if it keeps accounts too, refuse `put` once the account is gone.
+
 ## [5.0.0] - 2026-12-19
 
 `spodeian-site` and `spodeian-leptos-ui` are 0.3, `spodeian-tokens` 1.2, `spodeian-persist` 0.2.1

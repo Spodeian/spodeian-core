@@ -10,13 +10,17 @@
 //!
 //! **Stability: Experimental** · **Contexts: build | worker | native**
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use web_time::{SystemTime, UNIX_EPOCH};
 
-use super::accounts::UserData;
+use super::accounts::{UserData, valid_handle};
 use super::publish::{PageFields, PublishStore, Published, fill};
 use super::{LocalFuture, Problem, Request, Response, Router, SignedIn, json};
 
@@ -50,11 +54,15 @@ pub struct Profile {
 
 /// Where profile rows live.
 ///
+/// A profile read from here is `removed` if its row is marked or its handle has a takedown.
+/// The two are written apart, and the takedown alone is enough to keep it from the public.
+///
 /// **Stability: Experimental** · **Contexts: build | worker | native**
 pub trait ProfileStore {
     /// The profile of account `user`.
     fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>>;
-    /// Saves it, replacing any earlier one.
+    /// Saves it, replacing any earlier one. A store that keeps accounts too must refuse it
+    /// once the account is gone, as D1's foreign key does.
     fn put<'a>(
         &'a self,
         user: &'a str,
@@ -134,14 +142,20 @@ impl<T: ProfileStore> ProfileStore for Rc<T> {
 ///
 /// **Stability: Experimental** · **Contexts: build | native**
 #[derive(Debug, Default)]
-pub struct MemoryProfiles(
-    RefCell<HashMap<String, Profile>>,
-    RefCell<std::collections::HashSet<String>>,
-);
+pub struct MemoryProfiles(RefCell<HashMap<String, Profile>>, RefCell<HashSet<String>>);
+
+impl MemoryProfiles {
+    fn read(&self, row: &Profile) -> Profile {
+        Profile {
+            removed: row.removed || self.1.borrow().contains(&row.handle),
+            ..row.clone()
+        }
+    }
+}
 
 impl ProfileStore for MemoryProfiles {
     fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
-        Box::pin(async move { Ok(self.0.borrow().get(user).cloned()) })
+        Box::pin(async move { Ok(self.0.borrow().get(user).map(|p| self.read(p))) })
     }
 
     fn put<'a>(
@@ -180,7 +194,7 @@ impl ProfileStore for MemoryProfiles {
                 .borrow()
                 .iter()
                 .find(|(_, p)| p.handle == handle)
-                .map(|(id, p)| (id.clone(), p.clone())))
+                .map(|(id, p)| (id.clone(), self.read(p))))
         })
     }
 
@@ -216,8 +230,9 @@ impl ProfileStore for MemoryProfiles {
                 .0
                 .borrow()
                 .iter()
-                .filter(|(id, p)| !p.removed && after.is_none_or(|a| id.as_str() > a))
-                .map(|(id, p)| (id.clone(), p.clone()))
+                .filter(|(id, _)| after.is_none_or(|a| id.as_str() > a))
+                .map(|(id, p)| (id.clone(), self.read(p)))
+                .filter(|(_, p)| !p.removed)
                 .collect();
             all.sort_by(|a, b| a.0.cmp(&b.0));
             all.truncate(limit);
@@ -346,6 +361,17 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         self.published.delete(&Self::data_key(handle)).await
     }
 
+    /// The handle whose file `key` is, if it is a profile's file.
+    fn handle_of(key: &str) -> Option<&str> {
+        let handle = key.strip_prefix("/u/").or_else(|| {
+            key.strip_prefix("/data/u/")
+                .and_then(|name| name.strip_suffix(".json"))
+        })?;
+        valid_handle(handle)
+            .is_ok_and(|valid| valid == handle)
+            .then_some(handle)
+    }
+
     /// The profile that should be public at `handle` now, with its account id.
     async fn live(&self, handle: &str) -> Result<Option<(String, Profile)>, String> {
         let found = self.store.by_handle(handle).await?;
@@ -397,27 +423,40 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
 
     /// Publishes every stored profile again; the files come out the same as when each was
     /// first published. An account deleted or a profile taken down meanwhile stays
-    /// unpublished. Returns how many were published. Safe to repeat, and a failure part-way
-    /// leaves what was done in place, so run it again.
+    /// unpublished. Files at `/u/{handle}` and `/data/u/{handle}.json` with no public profile
+    /// are removed: an earlier clean-up that failed may have left them. Returns how many
+    /// profiles were published. Safe to repeat, and a failure part-way leaves what was done in
+    /// place, so run it again.
     ///
     /// # Errors
     /// When the store refuses.
     pub async fn republish_all(&self) -> Result<usize, String> {
         let mut count = 0;
+        let mut seen = HashSet::new();
         let mut after: Option<String> = None;
         loop {
             let page = self.store.list(after.as_deref(), PAGE).await?;
             let Some(last) = page.last() else {
-                return Ok(count);
+                break;
             };
             after = Some(last.0.clone());
             // The list is only who to look at: each row is read again when its turn comes.
-            for (_, listed) in &page {
+            for (_, listed) in page {
                 if self.settle(&listed.handle).await?.is_some() {
                     count += 1;
                 }
+                seen.insert(listed.handle);
             }
         }
+        // Only the files themselves tell of one that outlived its row.
+        let mut files = self.published.list("/u/").await?;
+        files.extend(self.published.list("/data/u/").await?);
+        for handle in files.iter().filter_map(|key| Self::handle_of(key)) {
+            if seen.insert(handle.to_string()) {
+                self.settle(handle).await?;
+            }
+        }
+        Ok(count)
     }
 
     async fn edit(&self, request: Request) -> Result<Response, Problem> {
@@ -533,6 +572,19 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> UserData for Rc<Profi
             Err(error)
         })
     }
+
+    fn account_deleted<'a>(
+        &'a self,
+        user: &'a str,
+        handle: &'a str,
+    ) -> LocalFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            // D1 removed the row with the account, so only the handle still finds the files.
+            let deleted = self.store.delete(user).await;
+            self.settle(handle).await?;
+            deleted
+        })
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -569,6 +621,10 @@ mod d1 {
         }
     }
 
+    /// The columns of [`Row`]. A takedown counts even if the row's own mark was not written.
+    const COLUMNS: &str = "user_id, handle, bio, updated_at, \
+        (removed <> 0 OR handle IN (SELECT handle FROM takedowns)) AS removed";
+
     fn text(error: worker::Error) -> String {
         worker::console_error!("profiles: {error}");
         error.to_string()
@@ -579,9 +635,7 @@ mod d1 {
             Box::pin(async move {
                 let rows: Vec<Row> = self
                     .0
-                    .prepare(
-                        "SELECT handle, bio, updated_at, removed FROM profiles WHERE user_id = ?1",
-                    )
+                    .prepare(format!("SELECT {COLUMNS} FROM profiles WHERE user_id = ?1"))
                     .bind(&[user.into()])
                     .map_err(text)?
                     .all()
@@ -631,10 +685,7 @@ mod d1 {
             Box::pin(async move {
                 let rows: Vec<Found> = self
                     .0
-                    .prepare(
-                        "SELECT user_id, handle, bio, updated_at, removed FROM profiles \
-                         WHERE handle = ?1",
-                    )
+                    .prepare(format!("SELECT {COLUMNS} FROM profiles WHERE handle = ?1"))
                     .bind(&[handle.into()])
                     .map_err(text)?
                     .all()
@@ -711,10 +762,11 @@ mod d1 {
             Box::pin(async move {
                 let rows: Vec<Listed> = self
                     .0
-                    .prepare(
-                        "SELECT user_id, handle, bio, updated_at, removed FROM profiles \
-                         WHERE removed = 0 AND user_id > ?1 ORDER BY user_id LIMIT ?2",
-                    )
+                    .prepare(format!(
+                        "SELECT {COLUMNS} FROM profiles WHERE removed = 0 \
+                         AND handle NOT IN (SELECT handle FROM takedowns) \
+                         AND user_id > ?1 ORDER BY user_id LIMIT ?2"
+                    ))
                     .bind(&[after.unwrap_or("").into(), JsValue::from(limit as f64)])
                     .map_err(text)?
                     .all()
@@ -1012,8 +1064,8 @@ mod tests {
     type Moment = LocalFuture<'static, ()>;
 
     /// Both stores, with something else happening right after a named call: a request that
-    /// overlaps this one. Calls are named `list`, `erase <user>` (the row), `put <key>` and
-    /// `delete <key>` (a file).
+    /// overlaps this one. Calls are named `list`, `row <handle>`, `save <user>` and
+    /// `erase <user>` (the row), `put <key>` and `delete <key>` (a file).
     #[derive(Default)]
     struct Racy {
         rows: MemoryProfiles,
@@ -1065,7 +1117,7 @@ mod tests {
             user: &'a str,
             profile: &'a Profile,
         ) -> LocalFuture<'a, Result<(), String>> {
-            self.rows.put(user, profile)
+            Box::pin(self.call(format!("save {user}"), self.rows.put(user, profile)))
         }
 
         fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
@@ -1076,7 +1128,7 @@ mod tests {
             &'a self,
             handle: &'a str,
         ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
-            self.rows.by_handle(handle)
+            Box::pin(self.call(format!("row {handle}"), self.rows.by_handle(handle)))
         }
 
         fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
@@ -1322,5 +1374,88 @@ mod tests {
         });
         block(profiles.take_down("alice")).expect("take down");
         alice_says(&store, "new words");
+    }
+
+    #[test]
+    fn an_edit_saved_after_the_erase_does_not_outlive_the_account() {
+        // D1 deletes the row with the account; a store without that keeps it.
+        for cascades in [true, false] {
+            let (profiles, store) = raced();
+            block(profiles.erase("id-alice")).expect("erase");
+            assert_eq!(block(write(&profiles, "id-alice", "alice", "late")), 200);
+            if cascades {
+                block(store.rows.delete("id-alice")).expect("cascade");
+            }
+            block(profiles.account_deleted("id-alice", "alice")).expect("clean up");
+            assert_eq!(store.files.keys(), BOB, "cascades: {cascades}");
+            assert!(block(store.rows.get("id-alice")).expect("get").is_none());
+        }
+        // The handle was claimed by the time the clean-up runs.
+        let (profiles, store) = raced();
+        block(profiles.erase("id-alice")).expect("erase");
+        assert_eq!(
+            block(write(&profiles, "id-a-new", "alice", "new words")),
+            200
+        );
+        block(profiles.account_deleted("id-alice", "alice")).expect("clean up");
+        alice_says(&store, "new words");
+    }
+
+    #[test]
+    fn a_takedown_whose_mark_was_not_written_still_keeps_the_profile_down() {
+        let (profiles, store) = raced();
+        store.rows.1.borrow_mut().insert("alice".into());
+        assert_eq!(block(profiles.republish_all()).expect("republish"), 1);
+        assert_eq!(store.files.keys(), BOB);
+        let exported = block(profiles.export("id-alice")).expect("export");
+        assert_eq!(exported["taken_down"], true);
+    }
+
+    #[test]
+    fn a_taken_down_row_being_put_back_is_not_published() {
+        let (profiles, store) = raced();
+        block(profiles.take_down("alice")).expect("take down");
+        let failing = store.clone();
+        store.after("erase id-alice", async move {
+            failing.fail("delete /u/alice");
+        });
+        // The row is back, and its mark is not yet.
+        let (other, seen) = (profiles.clone(), store.clone());
+        store.after("save id-alice", async move {
+            assert_eq!(other.republish_all().await.expect("republish"), 1);
+            assert_eq!(seen.files.keys(), BOB);
+        });
+        assert!(block(profiles.erase("id-alice")).is_err());
+        assert!(store.then.borrow().is_empty(), "the republish ran");
+    }
+
+    #[test]
+    fn the_next_republish_removes_files_that_outlived_their_row() {
+        let (profiles, store) = raced();
+        let (other, failing) = (profiles.clone(), store.clone());
+        store.after("put /data/u/alice.json", async move {
+            other.erase("id-alice").await.expect("erase");
+            failing.fail("row alice");
+        });
+        assert!(block(profiles.republish_all()).is_err());
+        assert_eq!(
+            store.files.keys(),
+            [BOB[0], ALICE[1], BOB[1]],
+            "her page is left over"
+        );
+        assert_eq!(block(profiles.republish_all()).expect("republish"), 1);
+        assert_eq!(store.files.keys(), BOB);
+
+        // Either file alone is found, and nothing that is not a profile's is touched.
+        let others = ["/data/u/alice.txt", "/u/alice/photo.png"];
+        for key in ALICE.into_iter().chain(others) {
+            let file = Published {
+                body: Vec::new(),
+                content_type: "text/plain".into(),
+            };
+            block(store.files.put(key, file)).expect("put");
+            block(profiles.republish_all()).expect("republish");
+        }
+        assert_eq!(store.files.keys(), [others[0], BOB[0], others[1], BOB[1]]);
     }
 }

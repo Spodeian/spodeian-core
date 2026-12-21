@@ -121,13 +121,32 @@ jobs:
         with:
           tool: trunk,cargo-leptos,worker-build@0.9.0
 
+      - name: Find wasm-bindgen Version in Cargo.lock
+        id: wasm-bindgen
+        run: echo "version=$(cargo pkgid --quiet wasm-bindgen | sed 's/.*[@#]//')" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen for the egui Apps
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+
       - name: Install Playwright, axe and wrangler
         run: |
           npm ci --prefix fixtures
           cd fixtures && npx playwright install --with-deps chromium firefox
 
+      # Trunk and cargo-leptos each download wasm-opt on first use, and two sites doing so at once
+      # break each other's copy. The next step reuses these builds.
+      - name: Build one Trunk and one cargo-leptos Site First
+        run: |
+          export PATH="$PWD/fixtures/node_modules/.bin:$PATH"
+          for site in site-csr site-hydrate; do
+            (cd "fixtures/$site" && cargo xtask css --out public/kit.css && cargo xtask build --env preview)
+          done
+
+      # Firefox on Linux has WebGL, which the egui surfaces need, only where there is a display.
       - name: Build and test every fixture site
-        run: bash tools/fixtures.sh
+        run: xvfb-run -a bash tools/fixtures.sh
 
   licenses:
     name: Dependency Licenses
