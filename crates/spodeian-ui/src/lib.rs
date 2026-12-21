@@ -11,6 +11,7 @@ pub mod log_viewer;
 pub mod pacing;
 #[cfg(feature = "site")]
 pub mod site;
+pub mod task;
 pub mod telemetry_modal;
 pub mod theme;
 /// Undo/redo history; lives in `spodeian-persist` so non-egui apps can use it too.

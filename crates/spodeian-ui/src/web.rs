@@ -35,7 +35,31 @@ fn name_text_box(canvas_id: &str) {
 
 #[cfg(all(target_arch = "wasm32", feature = "surface"))]
 thread_local! {
-    static SURFACE: std::cell::OnceCell<egui::Context> = const { std::cell::OnceCell::new() };
+    static SURFACES: std::cell::RefCell<std::collections::BTreeMap<String, egui::Context>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "surface"))]
+fn release_ctx(ctx: &egui::Context) -> bool {
+    if egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) {
+        return false;
+    }
+    ctx.memory_mut(|m| {
+        if let Some(id) = m.focused() {
+            m.surrender_focus(id);
+        }
+    });
+    ctx.request_repaint();
+    true
+}
+
+/// Drops egui's keyboard focus for the surface mounted on `canvas_id`. Answers `false`, and
+/// keeps focus, while a popup or modal is open.
+#[cfg(all(target_arch = "wasm32", feature = "surface"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+#[must_use]
+pub fn release_focus_for(canvas_id: &str) -> bool {
+    SURFACES.with(|surfaces| surfaces.borrow().get(canvas_id).is_none_or(release_ctx))
 }
 
 /// Exported by every surface module, for the page's loader: drops egui's keyboard focus so
@@ -44,20 +68,14 @@ thread_local! {
 #[wasm_bindgen::prelude::wasm_bindgen]
 #[must_use]
 pub fn release_focus() -> bool {
-    SURFACE.with(|surface| {
-        let Some(ctx) = surface.get() else {
-            return true;
-        };
-        if egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) {
-            return false;
-        }
-        ctx.memory_mut(|m| {
-            if let Some(id) = m.focused() {
-                m.surrender_focus(id);
+    SURFACES.with(|surfaces| {
+        let mut all_released = true;
+        for ctx in surfaces.borrow().values() {
+            if !release_ctx(ctx) {
+                all_released = false;
             }
-        });
-        ctx.request_repaint();
-        true
+        }
+        all_released
     })
 }
 
@@ -95,8 +113,11 @@ pub async fn run_surface(
             eframe::WebOptions::default(),
             Box::new(move |cc| {
                 install_accesskit(&cc.egui_ctx, &canvas_id);
-                // One surface per module, so this is set once.
-                SURFACE.with(|surface| surface.set(cc.egui_ctx.clone()).ok());
+                SURFACES.with(|surfaces| {
+                    surfaces
+                        .borrow_mut()
+                        .insert(canvas_id.clone(), cc.egui_ctx.clone());
+                });
                 let changed = Rc::new(Cell::new(true));
                 let ctx = cc.egui_ctx.clone();
                 let flag = changed.clone();

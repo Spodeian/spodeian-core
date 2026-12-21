@@ -1,6 +1,4 @@
-use spodeian_telemetry::{
-    LogEntry, LogRingBuffer, init_default, init_telemetry, init_telemetry_with_buffer,
-};
+use spodeian_telemetry::{LogEntry, LogRingBuffer, init_default, init_telemetry};
 
 #[test]
 fn test_telemetry_initialization() {
@@ -68,9 +66,10 @@ fn test_log_ring_buffer_operations() {
     assert!(buffer.is_empty());
 }
 
+#[cfg(not(feature = "server"))]
 #[test]
 fn test_init_telemetry_with_buffer() {
-    let buffer = init_telemetry_with_buffer("test_app", "info");
+    let buffer = spodeian_telemetry::init_telemetry_with_buffer("test_app", "info");
     tracing::info!(
         test_field = "provenance",
         "Integration event testing ring buffer"
@@ -81,9 +80,10 @@ fn test_init_telemetry_with_buffer() {
     assert!(!snapshot.is_empty());
 }
 
+#[cfg(not(feature = "server"))]
 #[test]
 fn test_metrics_snapshot_counts_events_by_level() {
-    let _ = init_telemetry_with_buffer("metrics_test", "trace");
+    let _ = spodeian_telemetry::init_telemetry_with_buffer("metrics_test", "trace");
     let before = spodeian_telemetry::metrics_snapshot();
 
     tracing::warn!("metrics test warning");

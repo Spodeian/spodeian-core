@@ -10,6 +10,7 @@ readme = "README.md"
 
 [features]
 default = []
+server = []
 release_max_level_info = ["tracing/release_max_level_info"]
 release_max_level_warn = ["tracing/release_max_level_warn"]
 

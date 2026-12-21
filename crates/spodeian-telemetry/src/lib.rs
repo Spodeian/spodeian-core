@@ -152,6 +152,7 @@ static LEVEL_COUNTS: [AtomicU64; 5] = [
     AtomicU64::new(0),
 ];
 
+#[cfg(not(feature = "server"))]
 fn level_index(level: &tracing::Level) -> usize {
     match *level {
         tracing::Level::ERROR => 0,
@@ -239,15 +240,18 @@ fn current_time_millis() -> u64 {
     js_sys::Date::now() as u64
 }
 
+#[cfg(not(feature = "server"))]
 struct RingBufferLayer {
     buffer: Arc<LogRingBuffer>,
 }
 
+#[cfg(not(feature = "server"))]
 struct FieldVisitor {
     message: String,
     fields: Vec<(String, String)>,
 }
 
+#[cfg(not(feature = "server"))]
 impl tracing::field::Visit for FieldVisitor {
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
         if field.name() == "message" {
@@ -273,6 +277,7 @@ impl tracing::field::Visit for FieldVisitor {
     }
 }
 
+#[cfg(not(feature = "server"))]
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RingBufferLayer {
     fn on_event(
         &self,
@@ -360,11 +365,15 @@ pub fn init_telemetry_with_buffer(
         let filter =
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
 
-        let ring_layer = RingBufferLayer {
-            buffer: buffer.clone(),
+        #[cfg(not(feature = "server"))]
+        let registry = {
+            let ring_layer = RingBufferLayer {
+                buffer: buffer.clone(),
+            };
+            tracing_subscriber::registry().with(ring_layer).with(filter)
         };
-
-        let registry = tracing_subscriber::registry().with(ring_layer).with(filter);
+        #[cfg(feature = "server")]
+        let registry = tracing_subscriber::registry().with(filter);
 
         // Mobile apps have no console: stdout is discarded on Android and hidden on iOS,
         // so logs go to the system log instead (logcat / os_log, tagged with `app_name`).
@@ -384,20 +393,24 @@ pub fn init_telemetry_with_buffer(
         let filter =
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
 
-        let ring_layer = RingBufferLayer {
-            buffer: buffer.clone(),
-        };
-
         let console_layer = tracing_subscriber::fmt::layer()
             .with_writer(tracing_web::MakeConsoleWriter)
             .without_time()
             .with_ansi(false);
 
-        let _ = registry()
-            .with(console_layer)
-            .with(ring_layer)
-            .with(filter)
-            .try_init();
+        #[cfg(not(feature = "server"))]
+        let _ = {
+            let ring_layer = RingBufferLayer {
+                buffer: buffer.clone(),
+            };
+            registry()
+                .with(console_layer)
+                .with(ring_layer)
+                .with(filter)
+                .try_init()
+        };
+        #[cfg(feature = "server")]
+        let _ = registry().with(console_layer).with(filter).try_init();
     }
 
     buffer
@@ -452,5 +465,18 @@ impl Default for TelemetryDashboardData {
             active_backend: String::new(),
             channels: Vec::new(),
         }
+    }
+}
+
+#[cfg(all(test, feature = "server"))]
+mod server_tests {
+    use super::*;
+
+    #[test]
+    fn server_feature_disables_global_ring_buffer_layer() {
+        let buffer = init_telemetry_with_buffer("server_test", "info");
+        let before = buffer.len();
+        tracing::info!("server_feature_disables_global_ring_buffer_layer");
+        assert_eq!(buffer.len(), before);
     }
 }
