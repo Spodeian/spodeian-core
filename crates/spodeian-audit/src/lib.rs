@@ -4,6 +4,9 @@
 //! marketing health-claim lints, essential-only cookies, safe DOM/CSP headers,
 //! constant-time crypto defaults, and production secret hygiene (`spodeian-audit.toml`).
 
+pub mod doc_truth;
+pub use doc_truth::{DocTruthConfig, audit_doc_truth};
+
 use serde::{Deserialize, Serialize};
 use spodeian_provenance::LicenseVerifier;
 use std::collections::BTreeMap;
