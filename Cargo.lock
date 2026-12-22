@@ -5465,6 +5465,7 @@ dependencies = [
  "spodeian-site",
  "spodeian-tokens",
  "spodeian-web-utils",
+ "subtle",
  "tokio",
  "toml 0.8.23",
  "trybuild",
@@ -5477,6 +5478,7 @@ dependencies = [
  "webauthn-rs",
  "webauthn-rs-core",
  "worker",
+ "zeroize",
 ]
 
 [[package]]

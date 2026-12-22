@@ -178,7 +178,8 @@ pub struct LedgerRecord {
 impl LedgerRecord {
     /// Returns `true` if this record carries an inline tombstone.
     #[inline]
-    pub fn is_tombstoned(&self) -> bool {
+    #[must_use]
+    pub const fn is_tombstoned(&self) -> bool {
         self.tombstone.is_some()
     }
 
