@@ -567,22 +567,16 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         if !free {
             return Ok(sent);
         }
-        let token = SecretString::new(format!(
-            "{}.{}",
-            random_token(),
-            form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>()
-        ));
+        let encoded_email = form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>();
+        let token = SecretString::new(format!("{}.{encoded_email}", random_token()));
+        let token_hash = hash(token.expose());
         let ceremony = Ceremony::Link {
             email: email.clone(),
             handle,
             add_to: self.signed_in(&request).await?.map(|me| me.user),
         };
         self.store
-            .put_ceremony(
-                &hash(token.expose()),
-                &to_json(&ceremony)?,
-                now() + LINK_SECONDS,
-            )
+            .put_ceremony(&token_hash, &to_json(&ceremony)?, now() + LINK_SECONDS)
             .await
             .map_err(storage)?;
         let text = format!(
@@ -719,13 +713,9 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             label,
             created_at: now(),
         };
+        let token_hash = hash(token.expose());
         self.store
-            .create_session(
-                &hash(token.expose()),
-                &user.id,
-                &session,
-                now() + SESSION_SECONDS,
-            )
+            .create_session(&token_hash, &user.id, &session, now() + SESSION_SECONDS)
             .await
             .map_err(storage)?;
         let mut response = signed(status, &user.id, &user.handle);
@@ -1032,7 +1022,6 @@ fn token(request: &Request) -> Option<&str> {
 pub struct SecretString(String); // no-cover: struct declaration
 
 impl SecretString {
-    // no-cover: impl header
     /// Wraps a sensitive string so it is zeroized when dropped.
     #[must_use] // no-cover: attribute line
     pub fn new(value: impl Into<String>) -> Self {
@@ -1054,7 +1043,6 @@ impl SecretString {
 } // no-cover: closing brace
 
 impl std::fmt::Debug for SecretString {
-    // no-cover: impl header
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("[REDACTED]")
     }
