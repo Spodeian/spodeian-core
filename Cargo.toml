@@ -127,6 +127,9 @@ needless_range_loop = "allow"
 too_many_arguments = "allow"
 needless_borrow = "allow"
 
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
 [profile.release]
 opt-level = 3
 lto = "fat"

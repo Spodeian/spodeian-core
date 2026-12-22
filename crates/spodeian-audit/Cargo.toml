@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 description = "Ecosystem static auditor for ProjectScope license-vs-revenue hygiene, legal/privacy routes, essential-only cookies, safe DOM/CSP, and secret leakage"
 repository.workspace = true
+readme = "README.md"
 
 [lints]
 workspace = true
