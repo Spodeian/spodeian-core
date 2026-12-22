@@ -40,7 +40,8 @@ const IDEMPOTENCY_MAX: usize = 100;
 /// How the API treats side effects (§15.3).
 ///
 /// **Stability: Experimental** · **Contexts: build | worker | native**
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ApiMode {
     /// Production bindings and real effects.
     Live,
@@ -1022,5 +1023,34 @@ mod tests {
         let health = runtime.block_on(Router::new(&SITE, ApiMode::Preview).handle(request));
         let body: serde_json::Value = serde_json::from_slice(health.body()).unwrap();
         assert_eq!(body["routes"][0]["status"], "missing");
+    }
+
+    #[test]
+    fn prefs_icon_and_api_mode_serde_round_trip() {
+        let prefs = crate::prefs::Preferences {
+            dyslexia: true,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&prefs).unwrap();
+        assert_eq!(
+            serde_json::from_str::<crate::prefs::Preferences>(&json).unwrap(),
+            prefs
+        );
+        assert_eq!(
+            serde_json::from_str::<crate::prefs::Preferences>("{}").unwrap(),
+            crate::prefs::Preferences::default()
+        );
+        let icon = crate::icons::Icon::Shield;
+        let icon_json = serde_json::to_string(&icon).unwrap();
+        assert_eq!(
+            serde_json::from_str::<crate::icons::Icon>(&icon_json).unwrap(),
+            icon
+        );
+        assert_eq!(serde_json::to_string(&ApiMode::Live).unwrap(), "\"live\"");
+        assert_eq!(
+            serde_json::from_str::<ApiMode>("\"preview\"").unwrap(),
+            ApiMode::Preview
+        );
+        assert_eq!(serde_json::to_string(&ApiMode::Off).unwrap(), "\"off\"");
     }
 }

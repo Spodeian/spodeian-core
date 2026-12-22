@@ -252,6 +252,7 @@ fn storage(error: String) -> Problem {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Edit {
     bio: String,
 }
@@ -1457,5 +1458,13 @@ mod tests {
             block(profiles.republish_all()).expect("republish");
         }
         assert_eq!(store.files.keys(), [others[0], BOB[0], others[1], BOB[1]]);
+    }
+
+    #[test]
+    fn edit_rejects_unknown_fields() {
+        let err = serde_json::from_str::<Edit>(r#"{"bio":"hi","extra":1}"#)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("unknown field"), "{err}");
     }
 }
