@@ -273,3 +273,59 @@ fn test_egui_rgba_conversion_and_palette_wcag_aa_contrast() {
         }
     }
 }
+
+mod proptests {
+    use proptest::prelude::*;
+    use spodeian_tokens::{ColorRgba, FontScale, ThemeMode};
+
+    fn arb_theme_mode() -> impl Strategy<Value = ThemeMode> {
+        prop_oneof![
+            Just(ThemeMode::Dark),
+            Just(ThemeMode::Light),
+            Just(ThemeMode::HighContrastDark),
+            Just(ThemeMode::HighContrastLight),
+        ]
+    }
+
+    fn arb_color() -> impl Strategy<Value = ColorRgba> {
+        (any::<u8>(), any::<u8>(), any::<u8>(), any::<u8>())
+            .prop_map(|(r, g, b, a)| ColorRgba::rgba(r, g, b, a))
+    }
+
+    proptest! {
+        #[test]
+        fn color_luminance_and_contrast_invariants(c1 in arb_color(), c2 in arb_color()) {
+            let l1 = c1.relative_luminance();
+            let l2 = c2.relative_luminance();
+            prop_assert!((0.0..=1.0).contains(&l1));
+            prop_assert!((0.0..=1.0).contains(&l2));
+
+            let r12 = ColorRgba::contrast_ratio(c1, c2);
+            let r21 = ColorRgba::contrast_ratio(c2, c1);
+            prop_assert!((r12 - r21).abs() < 1e-12);
+            prop_assert!((1.0..=21.0 + 1e-9).contains(&r12));
+
+            let self_ratio = ColorRgba::contrast_ratio(c1, c1);
+            prop_assert!((self_ratio - 1.0).abs() < 1e-12);
+
+            if ColorRgba::is_wcag_aaa(c1, c2) {
+                prop_assert!(ColorRgba::is_wcag_aa(c1, c2));
+            }
+        }
+
+        #[test]
+        fn font_scale_always_finite_and_clamped(x in any::<f32>()) {
+            let scale = FontScale::new(x);
+            let v = scale.value();
+            prop_assert!(v.is_finite());
+            prop_assert!((FontScale::MIN..=FontScale::MAX).contains(&v));
+        }
+
+        #[test]
+        fn theme_mode_round_trips_and_cycles(mode in arb_theme_mode()) {
+            prop_assert_eq!(ThemeMode::from_str(mode.as_str()), mode);
+            let cycled = mode.next().next().next().next();
+            prop_assert_eq!(cycled, mode);
+        }
+    }
+}

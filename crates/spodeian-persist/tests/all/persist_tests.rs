@@ -407,3 +407,41 @@ fn a_commit_history_with_no_intact_ancestor_is_an_error() {
         Err(DagError::NoIntactAncestor(_))
     ));
 }
+
+mod proptests {
+    use proptest::prelude::*;
+    use serde::{Deserialize, Serialize};
+    use spodeian_persist::StateMigrator;
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    struct PropPayload {
+        count: u64,
+        label: String,
+        enabled: bool,
+    }
+
+    proptest! {
+        #[test]
+        fn state_migrator_versioned_round_trip(
+            schema_version in any::<u32>(),
+            timestamp in -1e12f64..=1e12f64,
+            count in any::<u64>(),
+            label in ".*",
+            enabled in any::<bool>(),
+        ) {
+            let payload = PropPayload { count, label, enabled };
+            let json = StateMigrator::serialize_versioned(&payload, schema_version, timestamp)
+                .expect("serialize_versioned");
+            let decoded: PropPayload =
+                StateMigrator::deserialize_versioned_or_raw(&json).expect("deserialize");
+            prop_assert_eq!(decoded, payload);
+        }
+
+        #[test]
+        fn state_migrator_fallback_never_panics(s in ".*") {
+            let _ = StateMigrator::deserialize_with_fallback::<PropPayload, _>(&s, |_| {
+                Err("fallback failed".to_string())
+            });
+        }
+    }
+}

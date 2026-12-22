@@ -147,3 +147,68 @@ fn drafts_fail_only_in_production() {
         site.validate();
     }
 }
+
+mod proptests {
+    use proptest::prelude::*;
+    use spodeian_site::prefs::{
+        ColorblindMode, FontScale, MotionPreference, Preferences, ThemeMode,
+    };
+
+    fn arb_theme() -> impl Strategy<Value = Option<ThemeMode>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(ThemeMode::Dark)),
+            Just(Some(ThemeMode::Light)),
+            Just(Some(ThemeMode::HighContrastDark)),
+            Just(Some(ThemeMode::HighContrastLight)),
+        ]
+    }
+
+    fn arb_motion() -> impl Strategy<Value = Option<MotionPreference>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(MotionPreference::Reduced)),
+            Just(Some(MotionPreference::Full)),
+        ]
+    }
+
+    fn arb_colorblind() -> impl Strategy<Value = ColorblindMode> {
+        prop_oneof![
+            Just(ColorblindMode::None),
+            Just(ColorblindMode::Deuteranopia),
+            Just(ColorblindMode::Protanopia),
+            Just(ColorblindMode::Tritanopia),
+            Just(ColorblindMode::Monochrome),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn preferences_encode_decode_round_trips(
+            theme in arb_theme(),
+            dyslexia in any::<bool>(),
+            motion in arb_motion(),
+            raw_scale in 0.5f32..=2.5f32,
+            colorblind in arb_colorblind(),
+        ) {
+            let prefs = Preferences {
+                theme,
+                dyslexia,
+                motion,
+                font_scale: FontScale::new(raw_scale),
+                colorblind,
+            };
+            let encoded = prefs.encode();
+            let decoded = Preferences::decode(&encoded);
+            prop_assert_eq!(decoded, prefs);
+        }
+
+        #[test]
+        fn preferences_decode_never_panics(s in ".*") {
+            let decoded = Preferences::decode(&s);
+            let v = decoded.font_scale.value();
+            prop_assert!(v.is_finite());
+            prop_assert!((FontScale::MIN..=FontScale::MAX).contains(&v));
+        }
+    }
+}
