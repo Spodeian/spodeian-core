@@ -19,8 +19,43 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  prepare:
+    name: Build doc-site tool & overview
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/doc-site
+          key: doc-site-tool
+
+      - name: Test doc-site Tool
+        run: cargo test --manifest-path tools/doc-site/Cargo.toml
+
+      - name: Build doc-site Tool
+        run: cargo build --release --manifest-path tools/doc-site/Cargo.toml
+
+      - name: Render Overview Markdown with rustdoc
+        run: |
+          mkdir -p _prep
+          rustdoc --markdown-no-toc -o _prep docs/API_DOCS.md
+          cp tools/doc-site/target/release/doc-site _prep/doc-site
+
+      - name: Upload doc-site Tool Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: doc-site-tool
+          path: _prep
+          retention-days: 1
+
   build:
     name: Build docs (${{ matrix.ref }}, ${{ matrix.target }})
+    needs: prepare
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -43,151 +78,54 @@ jobs:
         with:
           key: docs-${{ matrix.ref }}-${{ matrix.target }}
 
+      - name: Download doc-site Tool
+        uses: actions/download-artifact@v7
+        with:
+          name: doc-site-tool
+          path: _tool
+
+      - name: Generate Version/Target Switcher Banner
+        run: |
+          chmod +x _tool/doc-site
+          ./_tool/doc-site banner \
+            --ref "${{ matrix.ref }}" \
+            --target "${{ matrix.target }}" \
+            --base-path /spodeian-core \
+            --header-out _banner/header.html \
+            --before-out _banner/before.html
+
       # Do not use --all-features: spodeian-leptos-ui rejects csr+hydrate together.
       # Omit RUSTDOCFLAGS=-D warnings because some cross-target intra-doc links warn on wasm32/main.
       - name: Build Workspace Rustdoc (native)
         if: matrix.target == 'native'
+        env:
+          RUSTDOCFLAGS: --html-in-header ${{ github.workspace }}/_banner/header.html --html-before-content ${{ github.workspace }}/_banner/before.html
         run: |
           cargo doc --no-deps --workspace \
             --features spodeian-export/safetensors,spodeian-leptos-ui/ssr,spodeian-site/build,spodeian-site/native,spodeian-site/server,spodeian-site/accounts,spodeian-ui/site
 
       - name: Build Workspace Rustdoc (wasm32)
         if: matrix.target == 'wasm'
+        env:
+          RUSTDOCFLAGS: --html-in-header ${{ github.workspace }}/_banner/header.html --html-before-content ${{ github.workspace }}/_banner/before.html
         run: |
           cargo doc --no-deps --workspace --target wasm32-unknown-unknown \
             --features spodeian-export/safetensors,spodeian-leptos-ui/hydrate,spodeian-site/web,spodeian-site/server,spodeian-site/accounts,spodeian-ui/surface
 
       - name: Generate Branch Index and Metadata
-        env:
-          DOC_REF: ${{ matrix.ref }}
-          DOC_TARGET: ${{ matrix.target }}
         run: |
-          python3 - <<'PY'
-          import html
-          import json
-          import os
-          import pathlib
-          import subprocess
-          import tomllib
-
-          ref = os.environ["DOC_REF"]
-          target = os.environ["DOC_TARGET"]
-          doc_dir = pathlib.Path("target/wasm32-unknown-unknown/doc" if target == "wasm" else "target/doc")
-          meta = json.loads(
-              subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], text=True)
-          )
-          sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
-
-          tag = ""
-          if ref == "main":
-              try:
-                  tag = subprocess.check_output(
-                      ["git", "describe", "--tags", "--abbrev=0"], text=True, stderr=subprocess.DEVNULL
-                  ).strip()
-              except subprocess.CalledProcessError:
-                  tag = ""
-
-          root_cargo = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))
-          workspace_version = root_cargo.get("workspace", {}).get("package", {}).get("version", "")
-          version = tag or (f"v{workspace_version}" if workspace_version else "")
-
-          crates = []
-          for pkg in meta["packages"]:
-              lib_target = next(
-                  (t for t in pkg["targets"] if any(k in ("lib", "rlib", "proc-macro") for k in t["kind"])),
-                  None,
-              )
-              if not lib_target:
-                  continue
-              lib = lib_target["name"].replace("-", "_")
-              if not (doc_dir / lib / "index.html").is_file():
-                  continue
-              crates.append(
-                  {
-                      "name": pkg["name"],
-                      "lib": lib,
-                      "version": pkg["version"],
-                      "description": (pkg.get("description") or "").strip(),
-                  }
-              )
-
-          crates.sort(key=lambda c: c["name"])
-          payload = {
-              "ref": ref,
-              "target": target,
-              "sha": sha,
-              "version": version,
-              "tag": tag,
-              "crates": crates,
-          }
-          (doc_dir / "meta.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-
-          other_ref = "dev" if ref == "main" else "main"
-          other_label = "Development (dev)" if other_ref == "dev" else "Latest release (main)"
-          target_label = "wasm32" if target == "wasm" else "native"
-          if target == "wasm":
-              nav_links = (
-                  f'<a href="../../">All versions</a>\n'
-                  f'      <a href="../">Native docs</a>\n'
-                  f'      <a href="../../{html.escape(other_ref)}/wasm/">Switch to {html.escape(other_label)} (wasm32)</a>'
-              )
-          else:
-              nav_links = (
-                  f'<a href="../">All versions</a>\n'
-                  f'      <a href="./wasm/">wasm32 docs</a>\n'
-                  f'      <a href="../{html.escape(other_ref)}/">Switch to {html.escape(other_label)}</a>'
-              )
-
-          title_suffix = f"{ref} ({target_label}, {version}, {sha})" if version else f"{ref} ({target_label}, {sha})"
-          rows = "\n".join(
-              f'      <tr>'
-              f'<td><a href="./{html.escape(c["lib"])}/index.html"><code>{html.escape(c["name"])}</code></a></td>'
-              f'<td><code>{html.escape(c["version"])}</code></td>'
-              f'<td>{html.escape(c["description"])}</td>'
-              f'</tr>'
-              for c in crates
-          )
-
-          page = f"""<!doctype html>
-          <html lang="en">
-          <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Spodeian Core API Docs — {html.escape(title_suffix)}</title>
-            <style>
-              :root {{ color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }}
-              body {{ max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }}
-              nav a {{ margin-right: 1rem; }}
-              table {{ width: 100%; border-collapse: collapse; margin-top: 1.5rem; }}
-              th, td {{ text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); vertical-align: top; }}
-              th {{ font-weight: 600; }}
-              code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.95em; }}
-              .meta {{ opacity: 0.8; }}
-            </style>
-          </head>
-          <body>
-            <header>
-              <nav aria-label="Documentation versions">
-                {nav_links}
-              </nav>
-              <h1>Spodeian Core — <code>{html.escape(ref)}</code> ({html.escape(target_label)})</h1>
-              <p class="meta">{html.escape(version + " · " if version else "")}Commit <code>{html.escape(sha)}</code></p>
-            </header>
-            <main>
-              <table>
-                <thead>
-                  <tr><th>Crate</th><th>Version</th><th>Description</th></tr>
-                </thead>
-                <tbody>
-          {rows}
-                </tbody>
-              </table>
-            </main>
-          </body>
-          </html>
-          """
-          (doc_dir / "index.html").write_text(page, encoding="utf-8")
-          PY
+          if [ "${{ matrix.target }}" = "wasm" ]; then
+            DOC_DIR="target/wasm32-unknown-unknown/doc"
+          else
+            DOC_DIR="target/doc"
+          fi
+          ./_tool/doc-site branch-index \
+            --ref "${{ matrix.ref }}" \
+            --target "${{ matrix.target }}" \
+            --doc-dir "$DOC_DIR" \
+            --base-path /spodeian-core \
+            --banner-header _banner/header.html \
+            --banner-before _banner/before.html
 
       - name: Upload Branch Docs Artifact
         uses: actions/upload-artifact@v6
@@ -198,7 +136,7 @@ jobs:
 
   deploy:
     name: Deploy to GitHub Pages
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -206,6 +144,12 @@ jobs:
     steps:
       - name: Setup Pages
         uses: actions/configure-pages@v6
+
+      - name: Download doc-site Tool
+        uses: actions/download-artifact@v7
+        with:
+          name: doc-site-tool
+          path: _tool
 
       - name: Download main native Docs
         uses: actions/download-artifact@v7
@@ -233,118 +177,11 @@ jobs:
 
       - name: Generate Root Landing Page
         run: |
-          python3 - <<'PY'
-          import html
-          import json
-          import pathlib
-
-          site = pathlib.Path("_site")
-          (site / ".nojekyll").write_text("", encoding="utf-8")
-
-          main_native = json.loads((site / "main" / "meta.json").read_text(encoding="utf-8"))
-          main_wasm = json.loads((site / "main" / "wasm" / "meta.json").read_text(encoding="utf-8"))
-          dev_native = json.loads((site / "dev" / "meta.json").read_text(encoding="utf-8"))
-          dev_wasm = json.loads((site / "dev" / "wasm" / "meta.json").read_text(encoding="utf-8"))
-
-          mn = {c["name"]: c for c in main_native["crates"]}
-          mw = {c["name"]: c for c in main_wasm["crates"]}
-          dn = {c["name"]: c for c in dev_native["crates"]}
-          dw = {c["name"]: c for c in dev_wasm["crates"]}
-          all_names = sorted(set(mn) | set(mw) | set(dn) | set(dw))
-
-          def badge(meta):
-              parts = []
-              if meta.get("tag"):
-                  parts.append(meta["tag"])
-              elif meta.get("version"):
-                  parts.append(meta["version"])
-              parts.append(meta["sha"])
-              return " · ".join(parts)
-
-          def branch_cell(prefix, native_c, wasm_c):
-              parts = []
-              if native_c:
-                  parts.append(
-                      f'<a href="./{prefix}/{html.escape(native_c["lib"])}/index.html">native</a>'
-                  )
-              if wasm_c:
-                  parts.append(
-                      f'<a href="./{prefix}/wasm/{html.escape(wasm_c["lib"])}/index.html">wasm32</a>'
-                  )
-              return " / ".join(parts) if parts else "—"
-
-          rows = []
-          for name in all_names:
-              mc_n, mc_w = mn.get(name), mw.get(name)
-              dc_n, dc_w = dn.get(name), dw.get(name)
-              desc = (dc_n or dc_w or mc_n or mc_w)["description"]
-              ver = (dc_n or dc_w or mc_n or mc_w)["version"]
-              rows.append(
-                  f'      <tr><td><code>{html.escape(name)}</code></td>'
-                  f'<td><code>{html.escape(ver)}</code></td>'
-                  f'<td>{branch_cell("main", mc_n, mc_w)}</td>'
-                  f'<td>{branch_cell("dev", dc_n, dc_w)}</td>'
-                  f'<td>{html.escape(desc)}</td></tr>'
-              )
-
-          page = f"""<!doctype html>
-          <html lang="en">
-          <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Spodeian Core API Documentation</title>
-            <style>
-              :root {{ color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }}
-              body {{ max-width: 68rem; margin: 2rem auto; padding: 0 1rem; }}
-              .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }}
-              .card {{ padding: 1rem 1.25rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0.5rem; }}
-              .card h2 {{ margin: 0 0 0.25rem; font-size: 1.15rem; }}
-              .meta {{ margin: 0 0 0.5rem; opacity: 0.8; font-size: 0.95rem; }}
-              .links a {{ margin-right: 1rem; }}
-              table {{ width: 100%; border-collapse: collapse; margin-top: 1.5rem; }}
-              th, td {{ text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); vertical-align: top; }}
-              th {{ font-weight: 600; }}
-              code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.95em; }}
-            </style>
-          </head>
-          <body>
-            <header>
-              <h1>Spodeian Core API Documentation</h1>
-              <p>Rust documentation for both the latest release (<code>main</code>) and development (<code>dev</code>) branches, built for native and <code>wasm32-unknown-unknown</code> targets.</p>
-            </header>
-            <main>
-              <section class="cards" aria-label="Documentation branches">
-                <div class="card">
-                  <h2>Latest Release (<code>main</code>)</h2>
-                  <p class="meta">{html.escape(badge(main_native))}</p>
-                  <div class="links">
-                    <a href="./main/">Native docs</a>
-                    <a href="./main/wasm/">wasm32 docs</a>
-                  </div>
-                </div>
-                <div class="card">
-                  <h2>Development (<code>dev</code>)</h2>
-                  <p class="meta">{html.escape(badge(dev_native))}</p>
-                  <div class="links">
-                    <a href="./dev/">Native docs</a>
-                    <a href="./dev/wasm/">wasm32 docs</a>
-                  </div>
-                </div>
-              </section>
-              <table>
-                <thead>
-                  <tr><th>Crate</th><th>Version</th><th>main</th><th>dev</th><th>Description</th></tr>
-                </thead>
-                <tbody>
-          {chr(10).join(rows)}
-                </tbody>
-              </table>
-            </main>
-          </body>
-          </html>
-          """
-          (site / "index.html").write_text(page, encoding="utf-8")
-          PY
+          chmod +x _tool/doc-site
+          ./_tool/doc-site root-index \
+            --site-dir _site \
+            --base-path /spodeian-core \
+            --overview-html _tool/API_DOCS.html
 
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v5

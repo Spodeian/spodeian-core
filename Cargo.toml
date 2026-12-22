@@ -15,7 +15,7 @@ members = [
     "crates/spodeian-audit",
 ]
 # Vendored and fixture crates are their own thing.
-exclude = ["fixtures", "vendor"]
+exclude = ["fixtures", "vendor", "tools/doc-site"]
 
 [workspace.package]
 # Release version of the workspace as a whole: each release is tagged `v<version>`. Every
