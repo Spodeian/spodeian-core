@@ -151,13 +151,13 @@ impl ContentAddressedStorage {
 
     /// Stores raw binary data addressed by its SHA-256 hash.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[allow(clippy::disallowed_types)] // native filesystem API (File::set_modified)
     pub fn put(&self, data: &[u8]) -> Result<String, CacheError> {
         let hash = Self::compute_sha256(data);
         let file_path = self.root_dir.join(&hash);
         if file_path.exists() {
             // Mark reused content as fresh, so `collect_garbage` keeps it while the caller
             // writes the reference that will point at it.
-            #[allow(clippy::disallowed_types)] // native filesystem API (File::set_modified)
             std::fs::File::options()
                 .write(true)
                 .open(&file_path)?
@@ -333,13 +333,13 @@ impl ContentAddressedStorage {
     /// swept. Unnamed content stored with [`Self::put`] counts as unreferenced: keep it in a
     /// directory of its own.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.3"]
+    #[allow(clippy::disallowed_types)] // native filesystem API (Metadata::modified)
     pub fn collect_garbage(&self) -> Result<usize, CacheError> {
         let referenced: std::collections::HashSet<String> = self
             .list_names()?
             .iter()
             .filter_map(|name| self.resolve_name(name))
             .collect();
-        #[allow(clippy::disallowed_types)] // native filesystem API (Metadata::modified)
         let cutoff = std::time::SystemTime::now()
             .checked_sub(GARBAGE_GRACE)
             .unwrap_or(std::time::UNIX_EPOCH);
