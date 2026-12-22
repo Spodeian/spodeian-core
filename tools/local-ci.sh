@@ -403,6 +403,22 @@ shared_unchanged() {
   return $status
 }
 [ ! -f tools/shared.sums ] || fresh "shared files" shared_unchanged
+
+# Expiring advisory/licence ignores in deny.toml carry "review by YYYY-MM-DD" (plan Z1a).
+deny_expiry_ok() {
+  local today status=0 line date
+  today=$(date +%F)
+  while IFS= read -r line; do
+    date=$(printf '%s\n' "$line" | sed -n 's/.*review by \([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\).*/\1/p')
+    if [ -n "$date" ] && [[ "$date" < "$today" ]]; then
+      echo "deny.toml ignore expired ($date < $today): $line"
+      status=1
+    fi
+  done < <(tr -d '\r' <deny.toml | grep -v '^[[:space:]]*#' | grep -E 'review by [0-9]{4}-[0-9]{2}-[0-9]{2}' || true)
+  return $status
+}
+[ ! -f deny.toml ] || fresh "deny ignore expiry" deny_expiry_ok
+
 [ ! -f tools/repo.toml ] || fresh "repo settings" bash tools/coverage.sh check
 
 . tools/ci-steps.sh

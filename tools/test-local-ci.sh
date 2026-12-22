@@ -296,4 +296,13 @@ grep -qx mine "$tmp/own/CLAUDE.md" && [ ! -f "$tmp/own/AGENTS.md" ] || fail "and
 rm "$tmp/own/CLAUDE.md"
 bash "$here/tools/shared.sh" copy "$tmp/own" >"$tmp/out" 2>&1 || fail "a repo without one gets both"
 bash "$here/tools/shared.sh" copy "$tmp/own" >"$tmp/out" 2>&1 || fail "and can be updated"
+# Expiring ignores in deny.toml: comments and future dates pass; past dates fail.
+printf '# { id = "RUSTSEC-2020-0001", reason = "example; review by 2020-01-01" }\nignore = [{ id = "RUSTSEC-2099-0001", reason = "waiting; review by 2099-01-01" }]\n' >deny.toml
+git add deny.toml && git commit -qm "add valid deny.toml"
+run --quick >"$tmp/out" 2>&1 || fail "commented and future deny ignores pass"
+printf 'ignore = [{ id = "RUSTSEC-2020-0001", reason = "stale; review by 2020-01-01" }]\n' >deny.toml
+git add deny.toml && git commit -qm "add expired deny.toml"
+if run --quick >"$tmp/out" 2>&1; then fail "expired deny ignore fails"; fi
+grep -q 'deny.toml ignore expired' .git/local-ci/logs/deny_ignore_expiry.log || fail "expired deny ignore explains why"
+git rm -qf deny.toml && git commit -qm "remove temp deny.toml"
 echo "local-ci.sh, coverage.sh and shared.sh: all checks passed"

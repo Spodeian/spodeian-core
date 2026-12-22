@@ -162,8 +162,8 @@ jobs:
         with:
           tool: cargo-deny
 
-      - name: Check dependency licenses, advisories and bans
-        run: cargo deny --all-features check licenses advisories bans
+      - name: Check dependency licenses, advisories, bans and sources
+        run: cargo deny --all-features check
 
   semver-checks:
     name: Semver Stability Gate

@@ -82,7 +82,7 @@ else
   slow missing "fixture sites" Node
 fi
 
-fresh "licences and advisories" cargo deny --all-features check licenses advisories bans
+fresh "licences and advisories" cargo deny --all-features check
 
 if command -v cargo-semver-checks >/dev/null; then
   # The target folder is outside the checkout because the deep paths in it pass Windows' 260
