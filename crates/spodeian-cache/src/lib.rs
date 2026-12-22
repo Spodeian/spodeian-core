@@ -151,7 +151,7 @@ impl ContentAddressedStorage {
 
     /// Stores raw binary data addressed by its SHA-256 hash.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    #[allow(clippy::disallowed_types)] // native filesystem API (File::set_modified)
+    #[allow(clippy::disallowed_types)] // no-cover: native filesystem API (File::set_modified)
     pub fn put(&self, data: &[u8]) -> Result<String, CacheError> {
         let hash = Self::compute_sha256(data);
         let file_path = self.root_dir.join(&hash);
@@ -333,7 +333,7 @@ impl ContentAddressedStorage {
     /// swept. Unnamed content stored with [`Self::put`] counts as unreferenced: keep it in a
     /// directory of its own.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.3"]
-    #[allow(clippy::disallowed_types)] // native filesystem API (Metadata::modified)
+    #[allow(clippy::disallowed_types)] // no-cover: native filesystem API (Metadata::modified)
     pub fn collect_garbage(&self) -> Result<usize, CacheError> {
         let referenced: std::collections::HashSet<String> = self
             .list_names()?
