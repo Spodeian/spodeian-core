@@ -1031,7 +1031,8 @@ fn token(request: &Request) -> Option<&str> {
 /// Intentionally does not implement `Serialize` or `Display`.
 pub struct SecretString(String); // no-cover: struct declaration
 
-impl SecretString { // no-cover: impl header
+impl SecretString {
+    // no-cover: impl header
     /// Wraps a sensitive string so it is zeroized when dropped.
     #[must_use] // no-cover: attribute line
     pub fn new(value: impl Into<String>) -> Self {
@@ -1052,7 +1053,8 @@ impl SecretString { // no-cover: impl header
     }
 } // no-cover: closing brace
 
-impl std::fmt::Debug for SecretString { // no-cover: impl header
+impl std::fmt::Debug for SecretString {
+    // no-cover: impl header
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("[REDACTED]")
     }
