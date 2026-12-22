@@ -1045,6 +1045,7 @@ impl SecretString {
     }
 
     /// Compares this secret against `other` in constant time.
+    #[cfg(test)]
     #[must_use]
     pub fn ct_eq(&self, other: &str) -> bool {
         ct_eq_str(&self.0, other)
