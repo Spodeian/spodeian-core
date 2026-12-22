@@ -413,3 +413,73 @@ fn test_ratt_v2_roundtrip_influence_and_ledger_tombstones() {
     overflow_v2[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(RattDictionary::new(&overflow_v2).is_none());
 }
+
+mod proptests {
+    use proptest::prelude::*;
+    use spodeian_provenance::SubmissionIntent;
+    use spodeian_provenance::ratt::{
+        RattDictionary, RattInfluenceInput, RattRecordInput, compile_ratt_v2,
+    };
+
+    fn hex64() -> impl Strategy<Value = String> {
+        prop::string::string_regex("[0-9a-f]{64}").unwrap()
+    }
+
+    fn safe_str() -> impl Strategy<Value = String> {
+        prop::string::string_regex("[a-zA-Z0-9_-]{1,16}").unwrap()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn ratt_v2_round_trips_and_looks_up(
+            records in prop::collection::vec((hex64(), safe_str(), safe_str(), any::<u8>(), safe_str()), 1..=6),
+            probe in safe_str(),
+            score in -10.0f32..=10.0f32,
+            checkpoints in any::<u16>(),
+        ) {
+            let mut seen_prefixes = std::collections::BTreeSet::new();
+            let mut inputs = Vec::new();
+            for (sha, creator, license, tier, cat) in records {
+                if seen_prefixes.insert(sha[..32].to_string()) {
+                    inputs.push(RattRecordInput {
+                        sha256_hex: sha,
+                        creator,
+                        license,
+                        license_tier: tier,
+                        category: cat,
+                        host_uploader: None,
+                        submitter: None,
+                        submitter_credit_opt_in: false,
+                        source_url: None,
+                        intent: SubmissionIntent::Grant,
+                    });
+                }
+            }
+            let influences = vec![RattInfluenceInput {
+                sha256_hex: inputs[0].sha256_hex.clone(),
+                probe_label: probe,
+                score,
+                checkpoint_count: checkpoints,
+            }];
+
+            let bytes = compile_ratt_v2(inputs.clone(), influences);
+            let dict = RattDictionary::new(&bytes).expect("valid RATT v2");
+            prop_assert_eq!(dict.len(), inputs.len());
+            prop_assert_eq!(dict.influence_len(), 1);
+            for rec in &inputs {
+                let found = dict.lookup_by_hex(&rec.sha256_hex).expect("lookup_by_hex");
+                prop_assert_eq!(found.creator, rec.creator.as_str());
+                prop_assert_eq!(found.license, rec.license.as_str());
+                let by_prefix = dict.lookup_by_prefix(found.sha_prefix).expect("lookup_by_prefix");
+                prop_assert_eq!(by_prefix.creator, rec.creator.as_str());
+            }
+        }
+
+        #[test]
+        fn ratt_dictionary_never_panics_on_arbitrary_bytes(bytes in prop::collection::vec(any::<u8>(), 0..=256)) {
+            let _ = RattDictionary::new(&bytes);
+        }
+    }
+}

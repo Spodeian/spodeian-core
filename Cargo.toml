@@ -55,6 +55,7 @@ miniz_oxide = "0.8"
 crc32fast = "1"
 toml = "0.8"
 rayon = "1.10"
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 # Logging & Telemetry
 tracing = "0.1"
