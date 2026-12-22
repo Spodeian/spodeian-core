@@ -45,7 +45,7 @@ A project that enables `spodeian-site`'s `accounts` feature must also patch `web
 
 Guides: [egui apps](docs/EGUI_APPS.md) and
 [template integration](docs/TEMPLATE_INTEGRATION_GUIDE.md).
-API documentation: [latest release (`main`)](https://spodeian.github.io/spodeian-core/main/) and [`dev`](https://spodeian.github.io/spodeian-core/dev/) ([index](https://spodeian.github.io/spodeian-core/)).
+API documentation: [latest release (`main`)](https://spodeian.github.io/spodeian-core/main/) ([`wasm32`](https://spodeian.github.io/spodeian-core/main/wasm/)) and [`dev`](https://spodeian.github.io/spodeian-core/dev/) ([`wasm32`](https://spodeian.github.io/spodeian-core/dev/wasm/)) ([index](https://spodeian.github.io/spodeian-core/)).
 
 ---
 

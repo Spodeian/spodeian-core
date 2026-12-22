@@ -20,12 +20,13 @@ env:
 
 jobs:
   build:
-    name: Build docs (${{ matrix.ref }})
+    name: Build docs (${{ matrix.ref }}, ${{ matrix.target }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         ref: [main, dev]
+        target: [native, wasm]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,22 +35,32 @@ jobs:
 
       - name: Install Rust Toolchain
         uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: wasm32-unknown-unknown
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: docs-${{ matrix.ref }}
+          key: docs-${{ matrix.ref }}-${{ matrix.target }}
 
       # Do not use --all-features: spodeian-leptos-ui rejects csr+hydrate together.
-      # Omit RUSTDOCFLAGS=-D warnings so current main builds cleanly before the next release.
-      - name: Build Workspace Rustdoc
+      # Omit RUSTDOCFLAGS=-D warnings because some cross-target intra-doc links warn on wasm32/main.
+      - name: Build Workspace Rustdoc (native)
+        if: matrix.target == 'native'
         run: |
           cargo doc --no-deps --workspace \
             --features spodeian-export/safetensors,spodeian-leptos-ui/ssr,spodeian-site/build,spodeian-site/native,spodeian-site/server,spodeian-site/accounts,spodeian-ui/site
 
+      - name: Build Workspace Rustdoc (wasm32)
+        if: matrix.target == 'wasm'
+        run: |
+          cargo doc --no-deps --workspace --target wasm32-unknown-unknown \
+            --features spodeian-export/safetensors,spodeian-leptos-ui/hydrate,spodeian-site/web,spodeian-site/server,spodeian-site/accounts,spodeian-ui/surface
+
       - name: Generate Branch Index and Metadata
         env:
           DOC_REF: ${{ matrix.ref }}
+          DOC_TARGET: ${{ matrix.target }}
         run: |
           python3 - <<'PY'
           import html
@@ -60,7 +71,8 @@ jobs:
           import tomllib
 
           ref = os.environ["DOC_REF"]
-          doc_dir = pathlib.Path("target/doc")
+          target = os.environ["DOC_TARGET"]
+          doc_dir = pathlib.Path("target/wasm32-unknown-unknown/doc" if target == "wasm" else "target/doc")
           meta = json.loads(
               subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"], text=True)
           )
@@ -102,6 +114,7 @@ jobs:
           crates.sort(key=lambda c: c["name"])
           payload = {
               "ref": ref,
+              "target": target,
               "sha": sha,
               "version": version,
               "tag": tag,
@@ -111,7 +124,21 @@ jobs:
 
           other_ref = "dev" if ref == "main" else "main"
           other_label = "Development (dev)" if other_ref == "dev" else "Latest release (main)"
-          title_suffix = f"{ref} ({version}, {sha})" if version else f"{ref} ({sha})"
+          target_label = "wasm32" if target == "wasm" else "native"
+          if target == "wasm":
+              nav_links = (
+                  f'<a href="../../">All versions</a>\n'
+                  f'      <a href="../">Native docs</a>\n'
+                  f'      <a href="../../{html.escape(other_ref)}/wasm/">Switch to {html.escape(other_label)} (wasm32)</a>'
+              )
+          else:
+              nav_links = (
+                  f'<a href="../">All versions</a>\n'
+                  f'      <a href="./wasm/">wasm32 docs</a>\n'
+                  f'      <a href="../{html.escape(other_ref)}/">Switch to {html.escape(other_label)}</a>'
+              )
+
+          title_suffix = f"{ref} ({target_label}, {version}, {sha})" if version else f"{ref} ({target_label}, {sha})"
           rows = "\n".join(
               f'      <tr>'
               f'<td><a href="./{html.escape(c["lib"])}/index.html"><code>{html.escape(c["name"])}</code></a></td>'
@@ -141,10 +168,9 @@ jobs:
           <body>
             <header>
               <nav aria-label="Documentation versions">
-                <a href="../">All versions</a>
-                <a href="../{html.escape(other_ref)}/">Switch to {html.escape(other_label)}</a>
+                {nav_links}
               </nav>
-              <h1>Spodeian Core — <code>{html.escape(ref)}</code></h1>
+              <h1>Spodeian Core — <code>{html.escape(ref)}</code> ({html.escape(target_label)})</h1>
               <p class="meta">{html.escape(version + " · " if version else "")}Commit <code>{html.escape(sha)}</code></p>
             </header>
             <main>
@@ -166,8 +192,8 @@ jobs:
       - name: Upload Branch Docs Artifact
         uses: actions/upload-artifact@v6
         with:
-          name: docs-${{ matrix.ref }}
-          path: target/doc
+          name: docs-${{ matrix.ref }}-${{ matrix.target }}
+          path: ${{ matrix.target == 'wasm' && 'target/wasm32-unknown-unknown/doc' || 'target/doc' }}
           retention-days: 1
 
   deploy:
@@ -181,17 +207,29 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
-      - name: Download main Docs
+      - name: Download main native Docs
         uses: actions/download-artifact@v7
         with:
-          name: docs-main
+          name: docs-main-native
           path: _site/main
 
-      - name: Download dev Docs
+      - name: Download main wasm32 Docs
         uses: actions/download-artifact@v7
         with:
-          name: docs-dev
+          name: docs-main-wasm
+          path: _site/main/wasm
+
+      - name: Download dev native Docs
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-dev-native
           path: _site/dev
+
+      - name: Download dev wasm32 Docs
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-dev-wasm
+          path: _site/dev/wasm
 
       - name: Generate Root Landing Page
         run: |
@@ -203,12 +241,16 @@ jobs:
           site = pathlib.Path("_site")
           (site / ".nojekyll").write_text("", encoding="utf-8")
 
-          main_meta = json.loads((site / "main" / "meta.json").read_text(encoding="utf-8"))
-          dev_meta = json.loads((site / "dev" / "meta.json").read_text(encoding="utf-8"))
+          main_native = json.loads((site / "main" / "meta.json").read_text(encoding="utf-8"))
+          main_wasm = json.loads((site / "main" / "wasm" / "meta.json").read_text(encoding="utf-8"))
+          dev_native = json.loads((site / "dev" / "meta.json").read_text(encoding="utf-8"))
+          dev_wasm = json.loads((site / "dev" / "wasm" / "meta.json").read_text(encoding="utf-8"))
 
-          main_by_name = {c["name"]: c for c in main_meta["crates"]}
-          dev_by_name = {c["name"]: c for c in dev_meta["crates"]}
-          all_names = sorted(set(main_by_name) | set(dev_by_name))
+          mn = {c["name"]: c for c in main_native["crates"]}
+          mw = {c["name"]: c for c in main_wasm["crates"]}
+          dn = {c["name"]: c for c in dev_native["crates"]}
+          dw = {c["name"]: c for c in dev_wasm["crates"]}
+          all_names = sorted(set(mn) | set(mw) | set(dn) | set(dw))
 
           def badge(meta):
               parts = []
@@ -219,24 +261,29 @@ jobs:
               parts.append(meta["sha"])
               return " · ".join(parts)
 
+          def branch_cell(prefix, native_c, wasm_c):
+              parts = []
+              if native_c:
+                  parts.append(
+                      f'<a href="./{prefix}/{html.escape(native_c["lib"])}/index.html">native</a>'
+                  )
+              if wasm_c:
+                  parts.append(
+                      f'<a href="./{prefix}/wasm/{html.escape(wasm_c["lib"])}/index.html">wasm32</a>'
+                  )
+              return " / ".join(parts) if parts else "—"
+
           rows = []
           for name in all_names:
-              mc = main_by_name.get(name)
-              dc = dev_by_name.get(name)
-              desc = (dc or mc)["description"]
-              main_cell = (
-                  f'<a href="./main/{html.escape(mc["lib"])}/index.html"><code>{html.escape(mc["version"])}</code></a>'
-                  if mc
-                  else "—"
-              )
-              dev_cell = (
-                  f'<a href="./dev/{html.escape(dc["lib"])}/index.html"><code>{html.escape(dc["version"])}</code></a>'
-                  if dc
-                  else "—"
-              )
+              mc_n, mc_w = mn.get(name), mw.get(name)
+              dc_n, dc_w = dn.get(name), dw.get(name)
+              desc = (dc_n or dc_w or mc_n or mc_w)["description"]
+              ver = (dc_n or dc_w or mc_n or mc_w)["version"]
               rows.append(
                   f'      <tr><td><code>{html.escape(name)}</code></td>'
-                  f'<td>{main_cell}</td><td>{dev_cell}</td>'
+                  f'<td><code>{html.escape(ver)}</code></td>'
+                  f'<td>{branch_cell("main", mc_n, mc_w)}</td>'
+                  f'<td>{branch_cell("dev", dc_n, dc_w)}</td>'
                   f'<td>{html.escape(desc)}</td></tr>'
               )
 
@@ -248,12 +295,12 @@ jobs:
             <title>Spodeian Core API Documentation</title>
             <style>
               :root {{ color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }}
-              body {{ max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }}
+              body {{ max-width: 68rem; margin: 2rem auto; padding: 0 1rem; }}
               .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; margin: 1.5rem 0; }}
-              .card {{ display: block; padding: 1rem 1.25rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0.5rem; text-decoration: none; color: inherit; }}
-              .card:hover, .card:focus-visible {{ border-color: LinkText; outline: 2px solid LinkText; outline-offset: 2px; }}
+              .card {{ padding: 1rem 1.25rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0.5rem; }}
               .card h2 {{ margin: 0 0 0.25rem; font-size: 1.15rem; }}
-              .meta {{ margin: 0; opacity: 0.8; font-size: 0.95rem; }}
+              .meta {{ margin: 0 0 0.5rem; opacity: 0.8; font-size: 0.95rem; }}
+              .links a {{ margin-right: 1rem; }}
               table {{ width: 100%; border-collapse: collapse; margin-top: 1.5rem; }}
               th, td {{ text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); vertical-align: top; }}
               th {{ font-weight: 600; }}
@@ -263,22 +310,30 @@ jobs:
           <body>
             <header>
               <h1>Spodeian Core API Documentation</h1>
-              <p>Rust documentation for both the latest release (<code>main</code>) and development (<code>dev</code>) branches.</p>
+              <p>Rust documentation for both the latest release (<code>main</code>) and development (<code>dev</code>) branches, built for native and <code>wasm32-unknown-unknown</code> targets.</p>
             </header>
             <main>
               <section class="cards" aria-label="Documentation branches">
-                <a class="card" href="./main/">
+                <div class="card">
                   <h2>Latest Release (<code>main</code>)</h2>
-                  <p class="meta">{html.escape(badge(main_meta))}</p>
-                </a>
-                <a class="card" href="./dev/">
+                  <p class="meta">{html.escape(badge(main_native))}</p>
+                  <div class="links">
+                    <a href="./main/">Native docs</a>
+                    <a href="./main/wasm/">wasm32 docs</a>
+                  </div>
+                </div>
+                <div class="card">
                   <h2>Development (<code>dev</code>)</h2>
-                  <p class="meta">{html.escape(badge(dev_meta))}</p>
-                </a>
+                  <p class="meta">{html.escape(badge(dev_native))}</p>
+                  <div class="links">
+                    <a href="./dev/">Native docs</a>
+                    <a href="./dev/wasm/">wasm32 docs</a>
+                  </div>
+                </div>
               </section>
               <table>
                 <thead>
-                  <tr><th>Crate</th><th>main</th><th>dev</th><th>Description</th></tr>
+                  <tr><th>Crate</th><th>Version</th><th>main</th><th>dev</th><th>Description</th></tr>
                 </thead>
                 <tbody>
           {chr(10).join(rows)}
