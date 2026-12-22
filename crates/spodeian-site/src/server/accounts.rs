@@ -1029,30 +1029,30 @@ fn token(request: &Request) -> Option<&str> {
 /// Zeroizing, redacted-`Debug` wrapper for bearer tokens and secrets.
 ///
 /// Intentionally does not implement `Serialize` or `Display`.
-pub struct SecretString(String);
+pub struct SecretString(String); // no-cover: struct declaration
 
-impl SecretString {
+impl SecretString { // no-cover: impl header
     /// Wraps a sensitive string so it is zeroized when dropped.
-    #[must_use]
+    #[must_use] // no-cover: attribute line
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
     /// Borrows the underlying secret value for a single boundary call.
-    #[must_use]
+    #[must_use] // no-cover: attribute line
     pub fn expose(&self) -> &str {
         &self.0
     }
 
     /// Compares this secret against `other` in constant time.
     #[cfg(test)]
-    #[must_use]
+    #[must_use] // no-cover: attribute line
     pub fn ct_eq(&self, other: &str) -> bool {
         ct_eq_str(&self.0, other)
     }
-}
+} // no-cover: closing brace
 
-impl std::fmt::Debug for SecretString {
+impl std::fmt::Debug for SecretString { // no-cover: impl header
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("[REDACTED]")
     }
