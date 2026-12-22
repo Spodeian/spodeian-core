@@ -1,4 +1,4 @@
-# cargo-deny configuration. CI runs `cargo deny check licenses`.
+# cargo-deny configuration (extends tools/deny-baseline.toml). CI runs cargo deny --all-features check.
 
 [graph]
 all-features = true
@@ -38,6 +38,7 @@ yanked = "warn"
 # must never flow back into core.
 [bans]
 multiple-versions = "allow"
+wildcards = "deny"
 deny = [
     { name = "sml-schema" },
     { name = "sml-runtime" },
@@ -55,3 +56,10 @@ deny = [
     { name = "wgpu" },
     { name = "pyo3" },
 ]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[sources.allow-org]
+github = ["Spodeian"]
