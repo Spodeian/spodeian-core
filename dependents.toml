@@ -27,7 +27,7 @@ repo = "Spodeian/behaviour-that-works"
 branch = "dev"
 
 [[dependent]]
-repo = "Spodeian/suzanne-loubris-counselling"
+repo = "Spodeian/leah-dique-associates"
 branch = "dev"
 
 [[dependent]]
