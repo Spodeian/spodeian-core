@@ -83,8 +83,7 @@ The egui template draws with `wgpu` by default. For hardware without Vulkan, Met
 WebGPU, build with `glow` instead:
 `--no-default-features --features accesskit,persistence,glow`.
 
-Core has no GPU compute crate. The WGSL kernel helpers (`sml-kernel`) live in `spodeian-ml`, and
-neither template depends on them. In a browser, `spodeian_web_utils::has_webgpu_support()` tells
+Core has no GPU compute crate; WGSL compute kernels live in downstream crates, and neither template depends on them. In a browser, `spodeian_web_utils::has_webgpu_support()` tells
 you whether `navigator.gpu` exists before you start an async GPU setup.
 
 ---

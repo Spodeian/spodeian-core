@@ -25,9 +25,7 @@
 | [`spodeian-provenance`](crates/spodeian-provenance) | `0.2.0` | SPDX license verification, an asset and model-weight provenance ledger, and `ATTRIBUTIONS.txt` generation. |
 | [`spodeian-audit`](crates/spodeian-audit) | `0.1.0` | Static auditor (`cargo-spodeian-audit`) for license scope, legal and privacy routes, cookies, CSP and leaked secrets. |
 
-The ML crates (`sml-*`) now live in `spodeian-ml`, the statistics and forecasting crates in
-`spodeian-labs`, and the audio crate in RainAI. The `spodeian-core` umbrella crate and its
-feature presets were removed: depend on the crates you use.
+Domain-specific ML, statistics, and application crates live in separate repositories. The `spodeian-core` umbrella crate and its feature presets were removed: depend on the crates you use.
 
 ---
 

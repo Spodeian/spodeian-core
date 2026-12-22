@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 description = "Whole-token and compound SPDX license verification, multi-modal asset/model-weight provenance ledger, and deterministic ATTRIBUTIONS.txt generation"
 repository.workspace = true
+readme = "README.md"
 
 [lints]
 workspace = true

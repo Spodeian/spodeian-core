@@ -1,7 +1,6 @@
 # Moving an egui app onto the site kit
 
-What `efficient-egui-template` did (plan P7b and P7c), for RainAI, ai-designer and
-algebra-engine to follow. The template is the worked example; this note lists what to change
+What `efficient-egui-template` did (plan P7b and P7c), as the reference guide for downstream egui applications. The template is the worked example; this note lists what to change
 and what went wrong on the way. Use core v5.1.0 or later.
 
 ## Steps
