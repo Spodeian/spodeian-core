@@ -579,13 +579,13 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             .put_ceremony(&token_hash, &to_json(&ceremony)?, now() + LINK_SECONDS)
             .await
             .map_err(storage)?;
+        let link = token.expose();
         let text = format!(
             "Sign in to {name}:\n\n{origin}{page}#{link}\n\nThe link works once, for 15 \
              minutes. If you did not ask for it, ignore this email.\n",
             name = self.site_name,
             origin = self.origin,
             page = mail.page,
-            link = token.expose(),
         );
         (mail.send)(Email {
             from: mail.from.clone(),
@@ -1035,7 +1035,7 @@ impl SecretString {
     }
 
     /// Compares this secret against `other` in constant time.
-    #[cfg(test)]
+    #[cfg(test)] // no-cover: cfg attribute
     #[must_use] // no-cover: attribute line
     pub fn ct_eq(&self, other: &str) -> bool {
         ct_eq_str(&self.0, other)
@@ -1052,7 +1052,7 @@ impl Drop for SecretString {
     fn drop(&mut self) {
         zeroize::Zeroize::zeroize(&mut self.0);
     }
-}
+} // no-cover: closing brace
 
 fn ct_eq_str(a: &str, b: &str) -> bool {
     use subtle::ConstantTimeEq as _;
