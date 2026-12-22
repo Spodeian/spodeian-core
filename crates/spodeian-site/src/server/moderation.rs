@@ -321,11 +321,13 @@ fn body<'a, T: Deserialize<'a>>(request: &'a Request) -> Result<T, Problem> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Target {
     handle: String,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Complaint {
     handle: String,
     #[serde(default)]
@@ -333,6 +335,7 @@ struct Complaint {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Decision {
     id: String,
     action: String,
@@ -1260,5 +1263,13 @@ mod tests {
             );
         }
         assert_eq!(queue(&s).len(), REPORTS_OPEN_MAX);
+    }
+
+    #[test]
+    fn target_rejects_unknown_fields() {
+        let err = serde_json::from_str::<Target>(r#"{"handle":"alice","extra":1}"#)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("unknown field"), "{err}");
     }
 }

@@ -277,6 +277,7 @@ struct Widget {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Finish<C> {
     ceremony: String,
     credential: C,
@@ -601,6 +602,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
 
     async fn link_finish(&self, request: Request) -> Result<Response, Problem> {
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct Open {
             token: String,
             /// The address the page showed the visitor.
@@ -854,6 +856,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
 
     async fn end_session(&self, request: Request) -> Result<Response, Problem> {
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct End {
             session: String,
         }
