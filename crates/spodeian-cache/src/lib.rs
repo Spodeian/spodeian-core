@@ -157,6 +157,7 @@ impl ContentAddressedStorage {
         if file_path.exists() {
             // Mark reused content as fresh, so `collect_garbage` keeps it while the caller
             // writes the reference that will point at it.
+            #[allow(clippy::disallowed_types)] // native filesystem API (File::set_modified)
             std::fs::File::options()
                 .write(true)
                 .open(&file_path)?
@@ -338,6 +339,7 @@ impl ContentAddressedStorage {
             .iter()
             .filter_map(|name| self.resolve_name(name))
             .collect();
+        #[allow(clippy::disallowed_types)] // native filesystem API (Metadata::modified)
         let cutoff = std::time::SystemTime::now()
             .checked_sub(GARBAGE_GRACE)
             .unwrap_or(std::time::UNIX_EPOCH);
