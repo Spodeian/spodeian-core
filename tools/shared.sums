@@ -1,7 +1,7 @@
 25227e7785e46481b9e90b7394de1b82d809bb86 .githooks/commit-msg
 006fbf8132598eb08fb09a125d23de130cd5494a .githooks/pre-push
 28e3dcbc403ad4a74d292318a34d3e3cd971d3d6 .github/pull_request_template.md
-5e686433e7706446fe9bc24a41cfc9fccaa60281 AGENTS.md
+afaec8d06209a3b2c31c3e3275d944752c396ad4 AGENTS.md
 43c994c2d3617f947bcb5adf1933e21dabe46bb5 CLAUDE.md
 61a175936f64373cd3be7c3f510e4b23091794f0 tools/coverage.sh
 071ee845af74c6d535f223336de6e018aebbc340 tools/deny-baseline.toml

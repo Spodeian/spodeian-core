@@ -57,8 +57,8 @@ No API was removed. Some things are stricter; see Changed.
 - `spodeian-parallel`: on the web, and without the `parallel` feature, slice methods now need `Sync` items to
   read and `Send` items to change or sort, and sort closures must be `Fn + Sync`, as native builds with the
   feature always did.
-- `spodeian-site`: `xtask check` and `build` fail for a Worker project whose preview shares a binding with
-  production, and an unknown `SITE_ENV` is an error.
+- `spodeian-site`: `xtask check` and `build` fail for a Worker project whose preview is missing, or shares a
+  binding or route with production, and an unknown `SITE_ENV` is an error.
 - `spodeian-ui`: `site::draft` is left out of builds with `--cfg spodeian_production`.
 - `spodeian-web-utils`: `pwa::populate_service_worker` returns `Ok(None)` when `sw.js` has no `'__BUILD_ID__'`
   to fill in. It still writes the list of files to cache.
