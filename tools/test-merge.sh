@@ -126,6 +126,8 @@ echo "NONE Reviewed $(git rev-parse HEAD): pass" >"$MERGE_STUB/comments"
 refused "no review yet" "a review by an outsider"
 echo "OWNER Reviewed $(git rev-parse HEAD): changes needed" >"$MERGE_STUB/comments"
 refused "asks for changes" "a failed review"
+printf 'OWNER Reviewed %s: pass\nOWNER Reviewed %s: fail\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD)" >"$MERGE_STUB/comments"
+refused "asks for changes" "any verdict but pass, after a pass"
 { for _ in $(seq 100); do echo "OWNER Reviewed $(git rev-parse HEAD): pass"; done
   echo "OWNER Reviewed $(git rev-parse HEAD): changes needed"; } >"$MERGE_STUB/comments"
 refused "asks for changes" "a failed review on the second page of comments"
