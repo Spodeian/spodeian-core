@@ -3,6 +3,7 @@ name = "spodeian-export"
 version = "2.1.2"
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Universal bounded serialization: CSV/TSV, JSON, JSONL, SafeTensors, WAV, bounded Zlib BSON, PKZIP archives (.charx/.spx), and lossless PNG tEXt/iTXt codecs"
 repository.workspace = true
@@ -28,10 +29,10 @@ bson = { workspace = true, optional = true }
 crc32fast = { workspace = true, optional = true }
 miniz_oxide = { workspace = true, optional = true }
 safetensors = { workspace = true, optional = true }
-serde = { workspace = true }
-serde_json = { workspace = true, optional = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"], optional = true }
 spodeian-parallel = { workspace = true }
-thiserror = { workspace = true }
+thiserror = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 criterion = { workspace = true }

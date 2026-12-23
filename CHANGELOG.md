@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Changed
+
+- Every crate now states its minimum Rust version (`rust-version = "1.98.1"`).
+- Shared dependencies (`serde`, `serde_json`, `thiserror`, `tracing`, `sha2`) no longer turn their
+  default features on for the whole workspace; each crate asks for what it needs.
+- `spodeian-parallel` has a `std` feature, implied by `parallel`. The crate is `no_std` without it.
+
 ### Fixed
 
 - `tools/merge.sh` reads and comments on pull requests through GitHub's REST API, so it runs where

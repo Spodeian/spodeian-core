@@ -21,7 +21,7 @@
 //! assert_eq!(sum, 30);
 //! ```
 
-#![cfg_attr(not(feature = "parallel"), no_std)]
+#![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(not(feature = "parallel"))]
 extern crate alloc;

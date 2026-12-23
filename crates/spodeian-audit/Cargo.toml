@@ -3,6 +3,7 @@ name = "spodeian-audit"
 version = "0.1.1"
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Ecosystem static auditor for ProjectScope license-vs-revenue hygiene, legal/privacy routes, essential-only cookies, safe DOM/CSP, and secret leakage"
 repository.workspace = true
@@ -12,9 +13,9 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
 spodeian-parallel = { workspace = true }
 spodeian-provenance = { workspace = true }
-thiserror = { workspace = true }
+thiserror = { workspace = true, features = ["std"] }
 toml = { workspace = true }
