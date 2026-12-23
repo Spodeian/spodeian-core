@@ -438,101 +438,41 @@ impl TelemetrySummary {
     }
 }
 
+pub use spodeian_tokens::normalize_shortcut_hint;
+
+/// What [`generate_json_ld_webapp`] says about an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebApp<'a> {
+    /// Display name.
+    pub name: &'a str,
+    /// Canonical address.
+    pub url: &'a str,
+    /// One-sentence summary.
+    pub description: &'a str,
+    /// Released version.
+    pub version: &'a str,
+}
+
 /// Generates a deterministic Schema.org `WebApplication` JSON-LD payload for static edge SSR
 /// `<head>` injection (`<script type="application/ld+json">...`).
-pub fn generate_json_ld_webapp(name: &str, url: &str, description: &str, version: &str) -> String {
+pub fn generate_json_ld_webapp(app: &WebApp<'_>) -> String {
     let payload = serde_json::json!({
         "@context": "https://schema.org",
         "@type": "WebApplication",
-        "name": name,
-        "url": url,
-        "description": description,
-        "softwareVersion": version,
+        "name": app.name,
+        "url": app.url,
+        "description": app.description,
+        "softwareVersion": app.version,
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Web, Linux, macOS, Windows"
     });
     serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
 }
 
-/// Normalizes a keyboard shortcut hint (such as `"ctrl + k"`) into canonical display order
-/// (`"Ctrl+Shift+Alt+Meta+<Key>"`).
-pub fn normalize_shortcut_hint(hint: &str) -> String {
-    let trimmed = hint.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-
-    let mut has_ctrl = false;
-    let mut has_shift = false;
-    let mut has_alt = false;
-    let mut has_meta = false;
-    let mut key_part: Option<String> = None;
-
-    for raw_part in trimmed.split('+') {
-        let token = raw_part.trim();
-        if token.is_empty() {
-            continue;
-        }
-        match token.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => has_ctrl = true,
-            "shift" => has_shift = true,
-            "alt" | "option" => has_alt = true,
-            "meta" | "cmd" | "command" | "super" | "win" => has_meta = true,
-            "esc" | "escape" => key_part = Some("Esc".to_string()),
-            "enter" | "return" => key_part = Some("Enter".to_string()),
-            "space" | "spacebar" => key_part = Some("Space".to_string()),
-            "del" | "delete" => key_part = Some("Delete".to_string()),
-            other => {
-                if other.len() == 1 {
-                    key_part = Some(other.to_ascii_uppercase());
-                } else if let Some(rest) = other.strip_prefix('f')
-                    && !rest.is_empty()
-                    && rest.chars().all(|c| c.is_ascii_digit())
-                {
-                    key_part = Some(format!("F{rest}"));
-                } else {
-                    key_part = Some(token.to_string());
-                }
-            }
-        }
-    }
-
-    let mut parts = Vec::with_capacity(5);
-    if has_ctrl {
-        parts.push("Ctrl".to_string());
-    }
-    if has_shift {
-        parts.push("Shift".to_string());
-    }
-    if has_alt {
-        parts.push("Alt".to_string());
-    }
-    if has_meta {
-        parts.push("Meta".to_string());
-    }
-    if let Some(key) = key_part {
-        parts.push(key);
-    }
-
-    parts.join("+")
-}
-
 /// Detects duplicate normalized keyboard shortcut bindings across `(command_id, shortcut_hint)`
 /// pairs without requiring `egui`.
 pub fn detect_shortcut_conflicts(shortcuts: &[(&str, &str)]) -> Vec<(String, Vec<String>)> {
-    let mut grouped: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
-    for &(id, hint) in shortcuts {
-        let normalized = normalize_shortcut_hint(hint);
-        if normalized.is_empty() {
-            continue;
-        }
-        grouped.entry(normalized).or_default().push(id.to_string());
-    }
-    grouped
-        .into_iter()
-        .filter(|(_, ids)| ids.len() > 1)
-        .collect()
+    spodeian_tokens::detect_shortcut_conflicts(shortcuts.iter().copied())
 }
 
 #[cfg(test)]
@@ -618,12 +558,12 @@ mod tests {
 
     #[test]
     fn json_ld_and_shortcut_conflict_helpers_work() {
-        let json_ld = generate_json_ld_webapp(
-            "Edge App",
-            "https://edge.spodeian.trade",
-            "Static SSR + WASM template",
-            "0.1.0",
-        );
+        let json_ld = generate_json_ld_webapp(&WebApp {
+            name: "Edge App",
+            url: "https://edge.spodeian.trade",
+            description: "Static SSR + WASM template",
+            version: "0.1.0",
+        });
         assert!(json_ld.contains("\"@type\":\"WebApplication\""));
         assert!(json_ld.contains("\"name\":\"Edge App\""));
 

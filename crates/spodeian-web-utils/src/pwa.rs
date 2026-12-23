@@ -1,7 +1,6 @@
 //! Static-site post-processing helpers for Content Security Policy inline-script hashing
 //! and deterministic build-ID service-worker (`sw.js`) precache population.
 
-use crate::WebUtilsError;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -10,85 +9,6 @@ use std::path::{Path, PathBuf};
 
 /// Placeholder replaced in `_headers` with `'sha256-...'` hashes of inline `<script>` tags.
 pub const CSP_PLACEHOLDER: &str = "__INLINE_SCRIPT_HASHES__";
-
-/// HTML attribute marking unresolved draft placeholder sections caught during static site builds.
-pub const PLACEHOLDER_ATTR: &str = "data-spodeian-placeholder";
-
-/// Recorded occurrence of an unresolved `data-spodeian-placeholder` section inside a rendered page.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlaceholderMatch {
-    /// Path to the HTML file containing the placeholder.
-    pub file: PathBuf,
-    /// Human-readable label from the `data-spodeian-placeholder` attribute value.
-    pub label: String,
-}
-
-/// Extracts all `data-spodeian-placeholder="..."` attribute values from `html`.
-pub fn find_placeholders(html: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut rest = html;
-    while let Some(pos) = rest.find(PLACEHOLDER_ATTR) {
-        let after_attr = &rest[pos + PLACEHOLDER_ATTR.len()..];
-        let trimmed = after_attr.trim_start();
-        let Some(after_eq) = trimmed.strip_prefix('=') else {
-            rest = after_attr;
-            continue;
-        };
-        let after_eq = after_eq.trim_start();
-        let quote = match after_eq.as_bytes().first().copied() {
-            Some(b'"') => '"',
-            Some(b'\'') => '\'',
-            _ => {
-                found.push("Unresolved placeholder".to_string());
-                rest = after_eq;
-                continue;
-            }
-        };
-        let inner = &after_eq[1..];
-        let Some(end) = inner.find(quote) else {
-            break;
-        };
-        let label = inner[..end].trim();
-        found.push(if label.is_empty() {
-            "Unresolved placeholder".to_string()
-        } else {
-            label.to_string()
-        });
-        rest = &inner[end + 1..];
-    }
-    found
-}
-
-/// Scans rendered `pages` for [`PLACEHOLDER_ATTR`]. Returns `Ok(matches)` in preview/dev mode
-/// (`strict == false`), or `Err` listing every match in production (`strict == true`).
-pub fn check_placeholders(
-    pages: &[PathBuf],
-    strict: bool,
-) -> Result<Vec<PlaceholderMatch>, WebUtilsError> {
-    let mut matches = Vec::new();
-    for page in pages {
-        let html = std::fs::read_to_string(page).map_err(|e| {
-            WebUtilsError::Failed(format!("failed to read {}: {e}", page.display()))
-        })?;
-        for label in find_placeholders(&html) {
-            matches.push(PlaceholderMatch {
-                file: page.clone(),
-                label,
-            });
-        }
-    }
-    if strict && !matches.is_empty() {
-        let details = matches
-            .iter()
-            .map(|m| format!("{}: {}", m.file.display(), m.label))
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(WebUtilsError::Failed(format!(
-            "unresolved draft placeholders in production build: {details}"
-        )));
-    }
-    Ok(matches)
-}
 
 /// Extracts Base64-encoded SHA-256 digests of every non-empty inline `<script>` body in `html`
 /// (skipping external scripts that carry a `src=` attribute).
@@ -531,29 +451,5 @@ mod tests {
         let updated = apply_noindex_header(headers);
         assert!(updated.contains("/*\n  X-Robots-Tag: noindex, nofollow\n  X-Frame-Options:"));
         assert_eq!(apply_noindex_header(&updated), updated);
-    }
-
-    #[test]
-    fn placeholder_check_warns_in_dev_and_fails_in_production() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = check_placeholders(&[dir.path().join("gone.html")], false);
-        assert!(missing.unwrap_err().to_string().contains("gone.html"));
-        let page = dir.path().join("index.html");
-        std::fs::write(
-            &page,
-            r#"<section data-spodeian-placeholder="Client testimonials pending"><p>TBD</p></section>"#,
-        )
-        .unwrap();
-
-        let dev_matches = check_placeholders(std::slice::from_ref(&page), false).unwrap();
-        assert_eq!(dev_matches.len(), 1);
-        assert_eq!(dev_matches[0].label, "Client testimonials pending");
-
-        let prod_err = check_placeholders(&[page], true).unwrap_err();
-        assert!(prod_err.to_string().contains("Client testimonials pending"));
-
-        let clean = dir.path().join("clean.html");
-        std::fs::write(&clean, "<section><p>Ready</p></section>").unwrap();
-        assert!(check_placeholders(&[clean], true).unwrap().is_empty());
     }
 }

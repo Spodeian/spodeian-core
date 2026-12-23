@@ -13,7 +13,7 @@ const PAGES: &[PageDef] = &[page(
     "Weekly pottery classes and weekend workshops for adults.",
 )];
 
-const SITE: SiteManifest = SiteManifest {
+pub(crate) const SITE: SiteManifest = SiteManifest {
     id: "pottery",
     brand: Brand {
         name: "Pottery",

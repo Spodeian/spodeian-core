@@ -159,34 +159,50 @@ pub async fn write_clipboard_text(text: &str) -> Result<(), WebUtilsError> {
 /// Triggers a client-side text file download (JSON, CSV, markdown, etc.)
 ///
 /// Failures are logged, not returned; prefer [`try_trigger_text_download`].
-#[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[doc = "**Stability: Stable** — semver-guaranteed since v6.0"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
-pub fn trigger_text_download(filename: &str, content: &str, mime_type: &str) {
+pub fn trigger_text_download_or_log(filename: &str, content: &str, mime_type: &str) {
     match try_trigger_text_download(filename, content, mime_type) {
         Ok(()) => info!("Started download of '{}'", filename),
         Err(e) => error!("Download of '{}' failed: {}", filename, e),
     }
 }
 
+/// Alias of [`trigger_text_download_or_log`], whose name says that failures are only logged.
+#[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+#[inline]
+pub fn trigger_text_download(filename: &str, content: &str, mime_type: &str) {
+    trigger_text_download_or_log(filename, content, mime_type);
+}
+
 /// Triggers a client-side binary file download (e.g. Compressed BSON, Parquet, Safetensors)
 ///
 /// Failures are logged, not returned; prefer [`try_trigger_binary_download`].
-#[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[doc = "**Stability: Stable** — semver-guaranteed since v6.0"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
-pub fn trigger_binary_download(filename: &str, bytes: &[u8], mime_type: &str) {
+pub fn trigger_binary_download_or_log(filename: &str, bytes: &[u8], mime_type: &str) {
     match try_trigger_binary_download(filename, bytes, mime_type) {
         Ok(()) => info!("Started download of '{}'", filename),
         Err(e) => error!("Download of '{}' failed: {}", filename, e),
     }
 }
 
+/// Alias of [`trigger_binary_download_or_log`], whose name says that failures are only logged.
+#[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+#[inline]
+pub fn trigger_binary_download(filename: &str, bytes: &[u8], mime_type: &str) {
+    trigger_binary_download_or_log(filename, bytes, mime_type);
+}
+
 /// Copies text into the system clipboard.
 ///
 /// Fire-and-forget: the browser may still refuse the write, and failures are only logged.
 /// Prefer [`write_clipboard_text`], which reports the outcome.
-#[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[doc = "**Stability: Stable** — semver-guaranteed since v6.0"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
-pub fn copy_to_clipboard(text: &str) {
+pub fn copy_to_clipboard_or_log(text: &str) {
     #[cfg(target_arch = "wasm32")]
     {
         let text = text.to_string();
@@ -202,6 +218,14 @@ pub fn copy_to_clipboard(text: &str) {
     {
         info!("Native clipboard requested ({} bytes)", text.len());
     }
+}
+
+/// Alias of [`copy_to_clipboard_or_log`], whose name says that failures are only logged.
+#[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+#[inline]
+pub fn copy_to_clipboard(text: &str) {
+    copy_to_clipboard_or_log(text);
 }
 
 /// Detected host or browser runtime environment across Desktop, Tauri, and WebAssembly Edge targets.
