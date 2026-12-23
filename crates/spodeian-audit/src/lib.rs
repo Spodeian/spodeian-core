@@ -863,6 +863,8 @@ pub fn audit_workspace(root: &Path, config: &AuditConfig) -> Result<AuditReport,
 
 /// Runs [`audit_doc_truth`] over the files of the repository at `root`.
 ///
+/// **Stability: Experimental**. **Contexts: native, build**.
+///
 /// # Errors
 ///
 /// Returns [`AuditError::Io`] when a directory cannot be read.
