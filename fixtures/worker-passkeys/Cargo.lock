@@ -1897,7 +1897,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "spodeian-tokens",
- "tokio",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",

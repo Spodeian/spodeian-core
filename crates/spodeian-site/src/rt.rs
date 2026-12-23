@@ -1,9 +1,11 @@
 //! Async runtime facade: one API for browser, Cloudflare Worker and native builds.
 //!
 //! Kit crates call [`rt`](self) instead of depending on `wasm-bindgen-futures`, `js-sys`,
-//! `worker` or `tokio` directly. Futures passed to [`spawn`] and [`timeout`] need no `Send` bound,
-//! so the same code works on single-threaded `wasm32` targets and native [`tokio::task::LocalSet`]
+//! `worker` or `tokio` directly. Futures passed to `spawn` and `timeout` need no `Send` bound,
+//! so the same code works on single-threaded `wasm32` targets and native `tokio::task::LocalSet`
 //! runtimes.
+//!
+//! Outside wasm32, everything but [`now`] and [`Instant`] needs the `rt` feature (`tokio`).
 //!
 //! **Cloudflare Worker caveat:** in `workerd`, [`Instant::now`] is frozen within a request and
 //! advances only across I/O. Never use [`now`] deltas to time synchronous CPU work inside a
@@ -13,7 +15,10 @@
 //!
 //! **Contexts: build | browser | worker | native**
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "rt"),
+    all(target_arch = "wasm32", any(feature = "web", feature = "server"))
+))]
 use std::{
     fmt,
     future::{Future, poll_fn},
@@ -38,18 +43,27 @@ pub fn now() -> Instant {
 /// Error returned by [`timeout`] when the deadline expires before the future completes.
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
-#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "rt"),
+    all(target_arch = "wasm32", any(feature = "web", feature = "server"))
+))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Elapsed;
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "rt"),
+    all(target_arch = "wasm32", any(feature = "web", feature = "server"))
+))]
 impl fmt::Display for Elapsed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("operation timed out")
     }
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "rt"),
+    all(target_arch = "wasm32", any(feature = "web", feature = "server"))
+))]
 impl std::error::Error for Elapsed {}
 
 #[cfg(all(target_arch = "wasm32", any(feature = "web", feature = "server")))]
@@ -144,7 +158,10 @@ mod wasm_sleep {
 /// Suspends the current task for `duration`.
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
-#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "rt"),
+    all(target_arch = "wasm32", any(feature = "web", feature = "server"))
+))]
 pub async fn sleep(duration: Duration) {
     #[cfg(target_arch = "wasm32")]
     wasm_sleep::WasmSleep::new(duration).await;
@@ -159,7 +176,10 @@ pub async fn sleep(duration: Duration) {
 /// until `future` ends: from a UI thread use [`spawn_background`].
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
-#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "rt"),
+    all(target_arch = "wasm32", any(feature = "web", feature = "server"))
+))]
 pub fn spawn(future: impl Future<Output = ()> + 'static) {
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(future);
@@ -182,7 +202,10 @@ pub fn spawn(future: impl Future<Output = ()> + 'static) {
 /// background thread when called outside Tokio (e.g. an immediate-mode UI thread).
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
-#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "rt"),
+    all(target_arch = "wasm32", any(feature = "web", feature = "server"))
+))]
 pub fn spawn_background(future: impl Future<Output = ()> + Send + 'static) {
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(future);
@@ -207,7 +230,10 @@ pub fn spawn_background(future: impl Future<Output = ()> + Send + 'static) {
 /// Awaits `future` until it completes or `duration` elapses.
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
-#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+#[cfg(any(
+    all(not(target_arch = "wasm32"), feature = "rt"),
+    all(target_arch = "wasm32", any(feature = "web", feature = "server"))
+))]
 pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Output, Elapsed> {
     let mut future = pin!(future);
     let mut timer = pin!(sleep(duration));
@@ -223,7 +249,7 @@ pub async fn timeout<F: Future>(duration: Duration, future: F) -> Result<F::Outp
     .await
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "rt"))]
 mod tests {
     use std::{cell::Cell, rc::Rc};
 

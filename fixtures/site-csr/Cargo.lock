@@ -1546,7 +1546,6 @@ dependencies = [
  "spodeian-parallel",
  "spodeian-tokens",
  "spodeian-web-utils",
- "tokio",
  "toml 0.8.23",
  "web-time",
 ]

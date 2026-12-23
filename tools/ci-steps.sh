@@ -25,7 +25,7 @@ features() {
       [ "$f" = default ] && continue
       cargo check -p "spodeian-$c" --no-default-features ${f:+--features "$f"} || status=1
       case $c:$f in
-        *:web | *:server | *:hydrate | *:csr | ui:accesskit | ui:site | site:accounts) CLIPPY_CONF_DIR="$(pwd -W 2>/dev/null || pwd)/tools/wasm-clippy" cargo clippy -p "spodeian-$c" --features "$f" \
+        *:web | *:server | *:hydrate | *:csr | ui:accesskit | ui:site | ui:persist | ui:telemetry | leptos-ui:telemetry | site:accounts) CLIPPY_CONF_DIR="$(pwd -W 2>/dev/null || pwd)/tools/wasm-clippy" cargo clippy -p "spodeian-$c" --features "$f" \
           --target wasm32-unknown-unknown -- -D warnings || status=1 ;;
       esac
     done

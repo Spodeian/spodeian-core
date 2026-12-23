@@ -5,6 +5,7 @@
 
 use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{Color32, Context, PopupCloseBehavior, RichText, Theme, Ui};
+#[cfg(feature = "persist")]
 use spodeian_persist::StorageDiagnostics;
 use spodeian_site::manifest::{Nav, NoticeKind, SiteManifest};
 use spodeian_site::prefs::{
@@ -330,6 +331,7 @@ pub fn draft<R>(ui: &mut Ui, label: &str, add_contents: impl FnOnce(&mut Ui) -> 
 }
 
 /// Where the app's data is kept and whether the browser may clear it.
+#[cfg(feature = "persist")]
 pub fn storage_panel(ui: &mut Ui, diagnostics: &StorageDiagnostics) {
     ui.label(format!("Stored in: {}", diagnostics.backend.label()));
     ui.label(match diagnostics.is_persisted {
@@ -455,6 +457,7 @@ mod tests {
             about_window(ui.ctx(), &SITE, &mut state.about_open);
             #[cfg(not(spodeian_production))]
             draft(ui, "prices", |ui| ui.label("TBC"));
+            #[cfg(feature = "persist")]
             storage_panel(ui, &StorageDiagnostics::default());
         });
         // No renderer takes the font atlas here.

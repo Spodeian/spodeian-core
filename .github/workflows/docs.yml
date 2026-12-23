@@ -102,7 +102,7 @@ jobs:
           RUSTDOCFLAGS: --html-in-header ${{ github.workspace }}/_banner/header.html --html-before-content ${{ github.workspace }}/_banner/before.html
         run: |
           cargo doc --no-deps --workspace \
-            --features spodeian-export/safetensors,spodeian-export/build,spodeian-web-utils/build,spodeian-leptos-ui/ssr,spodeian-site/build,spodeian-site/native,spodeian-site/server,spodeian-site/accounts,spodeian-ui/site
+            --features spodeian-export/safetensors,spodeian-export/build,spodeian-web-utils/build,spodeian-leptos-ui/ssr,spodeian-site/build,spodeian-site/native,spodeian-site/server,spodeian-site/accounts,spodeian-ui/site,spodeian-ui/persist,spodeian-ui/telemetry,spodeian-leptos-ui/telemetry,spodeian-site/rt
 
       - name: Build Workspace Rustdoc (wasm32)
         if: matrix.target == 'wasm'
@@ -110,7 +110,7 @@ jobs:
           RUSTDOCFLAGS: --html-in-header ${{ github.workspace }}/_banner/header.html --html-before-content ${{ github.workspace }}/_banner/before.html
         run: |
           cargo doc --no-deps --workspace --target wasm32-unknown-unknown \
-            --features spodeian-export/safetensors,spodeian-leptos-ui/hydrate,spodeian-site/web,spodeian-site/server,spodeian-site/accounts,spodeian-ui/surface
+            --features spodeian-export/safetensors,spodeian-leptos-ui/hydrate,spodeian-site/web,spodeian-site/server,spodeian-site/accounts,spodeian-ui/surface,spodeian-ui/persist,spodeian-ui/telemetry,spodeian-leptos-ui/telemetry
 
       - name: Generate Branch Index and Metadata
         run: |

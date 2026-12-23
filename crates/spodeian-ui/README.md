@@ -28,3 +28,9 @@ if constraints.is_mobile {
     // Switch to single-column stacked layout
 }
 ```
+
+## Features
+
+- `persist`: `undo`, `UndoStack` and `site::storage_panel`.
+- `telemetry`: the log viewer and telemetry dashboard.
+- `site`, `accesskit`, `surface`: the site kit adapter, AccessKit wiring and the in-page runner.

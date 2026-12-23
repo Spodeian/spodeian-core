@@ -10,11 +10,13 @@ repository.workspace = true
 readme = "README.md"
 
 [features]
+# `TelemetrySummary` and `telemetry_kpi_cards`, over `spodeian-telemetry`.
+telemetry = ["dep:spodeian-telemetry"]
 # The `site` module. A project picks one of `ssr`, `hydrate` or `csr`, each of which implies it.
 site = ["dep:leptos", "dep:leptos_meta", "dep:spodeian-site"]
 ssr = ["site", "leptos/ssr", "leptos_meta/ssr", "dep:any_spawner", "dep:futures", "dep:hydration_context"]
-hydrate = ["site", "leptos/hydrate", "spodeian-telemetry/web"]
-csr = ["site", "leptos/csr", "spodeian-telemetry/web"]
+hydrate = ["site", "leptos/hydrate", "spodeian-telemetry?/web"]
+csr = ["site", "leptos/csr", "spodeian-telemetry?/web"]
 
 # docs.rs builds with `ssr` only, since `csr` and `hydrate` cannot be on together.
 [package.metadata.docs.rs]
@@ -27,7 +29,7 @@ workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true, features = ["std"] }
 spodeian-tokens = { workspace = true }
-spodeian-telemetry = { workspace = true }
+spodeian-telemetry = { workspace = true, optional = true }
 spodeian-site = { workspace = true, optional = true }
 leptos = { version = "0.8", optional = true }
 leptos_meta = { version = "0.8", optional = true }
@@ -41,7 +43,7 @@ required-features = ["ssr"]
 
 [dev-dependencies]
 # So that `cargo test --workspace` covers the components without `--all-features`.
-spodeian-leptos-ui = { path = ".", features = ["ssr"] }
+spodeian-leptos-ui = { path = ".", features = ["ssr", "telemetry"] }
 spodeian-site = { workspace = true, features = ["build"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
