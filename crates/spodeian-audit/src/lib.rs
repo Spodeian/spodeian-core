@@ -40,7 +40,7 @@ pub struct AuditFinding {
     pub message: String,
 }
 
-/// Aggregated audit outcome returned by [`audit_virtual_files`] or [`audit_workspace`].
+/// Aggregated audit outcome returned by [`audit_virtual_files`] or `audit_workspace` (native only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditReport {
     pub scope: ProjectScope,

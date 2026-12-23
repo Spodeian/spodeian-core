@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-23
+
+New API in most crates. `spodeian-parallel` is 1.1.0, `spodeian-tokens` and `spodeian-telemetry` 1.3.0,
+`spodeian-ui` 1.5.0, `spodeian-site` and `spodeian-leptos-ui` 0.3.2, `spodeian-persist` 0.2.2, `spodeian-audit`
+0.1.1, and `spodeian-cache`, `spodeian-export`, `spodeian-provenance` and `spodeian-web-utils` go up one patch.
+No API was removed. Two things are stricter; see Changed.
+
 ### Added
 
 - Rust API documentation (`cargo doc`) for both `main` and `dev`, built for both native
@@ -35,6 +42,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `spodeian-site`: `SiteManifest::page(&self, id: &str)` const lookup helper and
   `GuardRules::for_build` (strips guard terms on non-test `wasm32` builds so forbidden
   words are not compiled into shipped `.wasm` binaries).
+- `spodeian-site`: `build::html` renders pages and `Block`s to static HTML without `leptos`, and
+  `SURFACE_LOADER_JS` is the one copy of the surface loader.
+- `spodeian-audit`: `doc_truth::{DocTruthConfig, audit_doc_truth}` finds private names in public docs,
+  crates missing from the README table, broken relative links and template leftovers.
+- `spodeian-tokens`: the token enums also read kebab-case names, and most getters are `const fn`.
+  `spodeian-persist`: `StorageDiagnostics` has serde. `spodeian-site`: so do `Preferences`, `Icon` and `ApiMode`.
+- `tools/local-ci.sh` fails when an ignore in `deny.toml` is past its `review by YYYY-MM-DD` date, and
+  `tools/deny-baseline.toml` is a starting `deny.toml`. Both reach every repo with the bump.
+
+### Changed
+
+- `spodeian-site`: the account, profile and moderation routes refuse a request body with a field they do
+  not know. Core's own pages send none; a project with its own client should check what it sends.
+- `spodeian-parallel`: on the web, and without the `parallel` feature, slice methods now need `Sync` items to
+  read and `Send` items to sort, as native builds with the feature always did.
+- `spodeian-tokens`: a stored `FontScale` outside the allowed range is brought into it when read.
 
 ### Fixed
 
@@ -55,6 +78,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `Cargo.toml` version (`[workspace.package].version` or `[package].version`) instead of
   `spodeian-site`'s crate version, and `finalise` no longer duplicates `'wasm-unsafe-eval'`
   in `_headers` when already present.
+- `tools/local-ci.sh` runs a step once more, with half the jobs, when it failed for lack of memory.
 
 ### Removed
 
