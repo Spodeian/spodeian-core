@@ -13,6 +13,7 @@ compile_error!(
 pub mod site;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "telemetry")]
 use spodeian_telemetry::{TelemetryMetrics, metrics_snapshot};
 use spodeian_tokens::ThemeMode;
 
@@ -352,6 +353,7 @@ pub fn format_relative_age_millis(entry_millis: u64, newest_millis: u64) -> Stri
     format!("{}s ago", newest_millis.saturating_sub(entry_millis) / 1000)
 }
 
+#[cfg(feature = "telemetry")]
 /// Builds the canonical 4 KPI cards (`Uptime`, `Events`, `Warnings`, `Errors`) from
 /// [`TelemetryMetrics`].
 pub fn telemetry_kpi_cards(metrics: &TelemetryMetrics) -> Vec<KpiCardSpec> {
@@ -387,6 +389,7 @@ pub fn telemetry_kpi_cards(metrics: &TelemetryMetrics) -> Vec<KpiCardSpec> {
     ]
 }
 
+#[cfg(feature = "telemetry")]
 /// Captures KPI cards and tabular summary rows from [`TelemetryMetrics`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelemetrySummary {
@@ -401,6 +404,7 @@ pub struct TelemetrySummary {
     pub rows: Vec<TelemetrySummaryRow>,
 }
 
+#[cfg(feature = "telemetry")]
 impl TelemetrySummary {
     /// Captures a fresh summary directly from `spodeian_telemetry::metrics_snapshot()`.
     pub fn capture() -> Self {
@@ -566,6 +570,7 @@ mod tests {
         assert!(!trap_tab_within_element("nonexistent-modal", false));
     }
 
+    #[cfg(feature = "telemetry")]
     #[test]
     fn telemetry_summary_formats_kpis_and_uptime() {
         assert_eq!(format_uptime_millis(999), "0s");

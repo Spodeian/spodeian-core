@@ -18,7 +18,9 @@ build = ["dep:serde", "dep:serde_json", "dep:spodeian-parallel", "dep:spodeian-w
 # The typed API client's shared part: endpoints, errors, request and response handling.
 client = ["dep:serde", "dep:serde_json"]
 # The same client for apps outside the browser, over `reqwest`.
-native = ["client", "dep:reqwest", "dep:uuid"]
+native = ["client", "rt", "dep:reqwest", "dep:uuid"]
+# `rt::sleep`, `spawn`, `spawn_background` and `timeout` outside wasm32, over `tokio`.
+rt = ["dep:tokio"]
 # Browser APIs and runtime.
 web = [
     "client",
@@ -86,12 +88,12 @@ worker = { version = "0.9", features = ["http"], optional = true }
 wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
 
 [dev-dependencies]
 # So that `cargo test --workspace` covers the pipeline without `--all-features`.
-spodeian-site = { path = ".", features = ["accounts", "build", "server"] }
+spodeian-site = { path = ".", features = ["accounts", "build", "rt", "server"] }
 serde_json = { workspace = true, features = ["std"] }
 trybuild = "1"
 tokio = { version = "1", features = ["rt"] }

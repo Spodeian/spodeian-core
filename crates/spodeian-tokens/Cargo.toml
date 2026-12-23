@@ -13,13 +13,15 @@ readme = "README.md"
 workspace = true
 
 [features]
-default = ["std"]
+default = ["std", "serde"]
+# `Serialize` / `Deserialize` on the token types.
+serde = ["dep:serde"]
 # Without it the crate is `no_std` (it still needs `alloc`), and `CliAccessibility::new`,
 # which reads the environment, is left out.
-std = ["serde/std"]
+std = ["serde?/std"]
 
 [dependencies]
-serde = { workspace = true, features = ["alloc"] }
+serde = { workspace = true, features = ["alloc"], optional = true }
 libm = "0.2"
 
 [dev-dependencies]
