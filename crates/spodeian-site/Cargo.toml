@@ -18,7 +18,7 @@ default = ["std", "serde"]
 serde = ["dep:serde", "spodeian-tokens/serde"]
 # Without it the crate is `no_std` (it still needs `alloc`): the manifest, its validation, the
 # preference scripts, the icons and the content guard. `rt` and everything built on it need it.
-std = ["dep:web-time", "serde?/std", "spodeian-tokens/std"]
+std = ["dep:thiserror", "dep:web-time", "serde?/std", "spodeian-tokens/std"]
 # The build pipeline, for a project's `xtask`. Never enable it in browser or Worker crates.
 build = ["std", "serde", "dep:serde_json", "dep:spodeian-parallel", "dep:spodeian-web-utils", "spodeian-web-utils/build", "dep:toml"]
 # The typed API client's shared part: endpoints, errors, request and response handling.
@@ -63,6 +63,7 @@ accounts = [
 
 [dependencies]
 spodeian-tokens = { workspace = true }
+thiserror = { workspace = true, features = ["std"], optional = true }
 web-time = { workspace = true, optional = true }
 serde = { workspace = true, features = ["alloc"], optional = true }
 serde_json = { workspace = true, features = ["std"], optional = true }

@@ -4,6 +4,7 @@
 //!
 //! **Contexts: build | worker | native**
 
+use crate::SiteError;
 use std::{cell::RefCell, collections::BTreeMap};
 
 use http::{StatusCode, header};
@@ -35,7 +36,7 @@ pub struct Email {
 #[expect(async_fn_in_trait, reason = "no `Send` bound by design (§10.4 rule 2)")]
 pub trait Mailer {
     /// Delivers one message. The error is for the log, never for the caller of the API.
-    async fn send(&self, email: &Email) -> Result<(), String>;
+    async fn send(&self, email: &Email) -> Result<(), SiteError>;
 }
 
 /// Where preview mail is kept for the owner to read, instead of being sent.
@@ -44,9 +45,9 @@ pub trait Mailer {
 #[expect(async_fn_in_trait, reason = "no `Send` bound by design (§10.4 rule 2)")]
 pub trait Outbox {
     /// Records one message.
-    async fn push(&self, email: &Email) -> Result<(), String>;
+    async fn push(&self, email: &Email) -> Result<(), SiteError>;
     /// The recorded messages, newest first.
-    async fn list(&self) -> Result<Vec<Email>, String>;
+    async fn list(&self) -> Result<Vec<Email>, SiteError>;
 }
 
 /// An [`Outbox`] in memory, for tests and native tools.
@@ -56,12 +57,12 @@ pub trait Outbox {
 pub struct MemoryOutbox(RefCell<Vec<Email>>);
 
 impl Outbox for MemoryOutbox {
-    async fn push(&self, email: &Email) -> Result<(), String> {
+    async fn push(&self, email: &Email) -> Result<(), SiteError> {
         self.0.borrow_mut().push(email.clone());
         Ok(())
     }
 
-    async fn list(&self) -> Result<Vec<Email>, String> {
+    async fn list(&self) -> Result<Vec<Email>, SiteError> {
         Ok(self.0.borrow().iter().rev().cloned().collect())
     }
 }
@@ -73,7 +74,7 @@ impl Outbox for MemoryOutbox {
 pub struct PreviewMailer<O>(pub O);
 
 impl<O: Outbox> Mailer for PreviewMailer<O> {
-    async fn send(&self, email: &Email) -> Result<(), String> {
+    async fn send(&self, email: &Email) -> Result<(), SiteError> {
         self.0.push(email).await
     }
 }
@@ -107,7 +108,7 @@ impl<L, P> ByMode<L, P> {
 }
 
 impl<L: Turnstile, P: Turnstile> Turnstile for ByMode<L, P> {
-    async fn verify(&self, token: &str, ip: Option<&str>) -> Result<bool, String> {
+    async fn verify(&self, token: &str, ip: Option<&str>) -> Result<bool, SiteError> {
         match self {
             Self::Live(live) => live.verify(token, ip).await,
             Self::Preview(preview) => preview.verify(token, ip).await,
@@ -116,7 +117,7 @@ impl<L: Turnstile, P: Turnstile> Turnstile for ByMode<L, P> {
 }
 
 impl<L: Mailer, P: Mailer> Mailer for ByMode<L, P> {
-    async fn send(&self, email: &Email) -> Result<(), String> {
+    async fn send(&self, email: &Email) -> Result<(), SiteError> {
         match self {
             Self::Live(live) => live.send(email).await,
             Self::Preview(preview) => preview.send(email).await,
@@ -336,7 +337,8 @@ pub async fn enquiry(
         .verify(&token, client_ip(&request))
         .await
         .map_err(|why| {
-            log_error(&why);
+            // Never the message itself: it holds personal details.
+            super::log_failure("enquiry mail failed", &why);
             unavailable()
         })?;
     if !passed {
@@ -353,18 +355,11 @@ pub async fn enquiry(
         .send(&enquiry.to_email(config))
         .await
         .map_err(|why| {
-            log_error(&why);
+            // Never the message itself: it holds personal details.
+            super::log_failure("enquiry mail failed", &why);
             unavailable()
         })?;
     Ok(accepted())
-}
-
-fn log_error(why: &str) {
-    // Never the message itself: it holds personal details.
-    #[cfg(target_arch = "wasm32")]
-    worker::console_error!("enquiry mail failed: {why}");
-    #[cfg(not(target_arch = "wasm32"))]
-    eprintln!("enquiry mail failed: {why}");
 }
 
 fn thanks_page(brand: &str) -> Response {
@@ -412,6 +407,7 @@ mod cloudflare {
     use worker::{SendEmail, SendEmailBuilder, kv::KvStore};
 
     use super::{Email, Mailer, Outbox};
+    use crate::SiteError;
 
     /// The live [`Mailer`]: Cloudflare's `send_email` binding.
     ///
@@ -419,7 +415,7 @@ mod cloudflare {
     pub struct CloudflareMailer(pub SendEmail);
 
     impl Mailer for CloudflareMailer {
-        async fn send(&self, email: &Email) -> Result<(), String> {
+        async fn send(&self, email: &Email) -> Result<(), SiteError> {
             let mut builder =
                 SendEmailBuilder::builder(&email.from, &email.to, &email.subject).text(&email.text);
             if let Some(reply_to) = &email.reply_to {
@@ -429,7 +425,7 @@ mod cloudflare {
                 .send_with_builder(&builder.build())
                 .await
                 .map(|_| ())
-                .map_err(|err| format!("{err:?}"))
+                .map_err(|err| SiteError::backend(format!("{err:?}")))
         }
     }
 
@@ -442,8 +438,8 @@ mod cloudflare {
     const KEEP_SECONDS: u64 = 7 * 24 * 60 * 60;
 
     impl Outbox for KvOutbox {
-        async fn push(&self, email: &Email) -> Result<(), String> {
-            let body = serde_json::to_string(email).map_err(|e| e.to_string())?;
+        async fn push(&self, email: &Email) -> Result<(), SiteError> {
+            let body = serde_json::to_string(email).map_err(SiteError::backend)?;
             // Not logged: even preview mail can hold a real visitor's details.
             worker::console_log!("preview mail recorded in the outbox, not sent");
             // KV lists keys in order, so counting down puts the newest first; the random part
@@ -455,14 +451,14 @@ mod cloudflare {
             );
             self.0
                 .put(&key, body)
-                .map_err(|e| e.to_string())?
+                .map_err(SiteError::backend)?
                 .expiration_ttl(KEEP_SECONDS)
                 .execute()
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(SiteError::backend)
         }
 
-        async fn list(&self) -> Result<Vec<Email>, String> {
+        async fn list(&self) -> Result<Vec<Email>, SiteError> {
             // shortcut: newest 100 messages, one read each; page when a preview needs more.
             let keys = self
                 .0
@@ -471,7 +467,7 @@ mod cloudflare {
                 .limit(100)
                 .execute()
                 .await
-                .map_err(|e| e.to_string())?
+                .map_err(SiteError::backend)?
                 .keys;
             let mut mail = Vec::new();
             for key in keys {
@@ -480,7 +476,7 @@ mod cloudflare {
                     .get(&key.name)
                     .json()
                     .await
-                    .map_err(|e| e.to_string())?
+                    .map_err(SiteError::backend)?
                 {
                     mail.push(email);
                 }
@@ -502,7 +498,7 @@ mod tests {
     struct Tripwire<'a>(&'a Cell<u32>);
 
     impl Mailer for Tripwire<'_> {
-        async fn send(&self, _: &Email) -> Result<(), String> {
+        async fn send(&self, _: &Email) -> Result<(), SiteError> {
             self.0.set(self.0.get() + 1);
             Ok(())
         }
@@ -512,7 +508,7 @@ mod tests {
     struct Token;
 
     impl Turnstile for Token {
-        async fn verify(&self, token: &str, _: Option<&str>) -> Result<bool, String> {
+        async fn verify(&self, token: &str, _: Option<&str>) -> Result<bool, SiteError> {
             Ok(token == "ok")
         }
     }
@@ -642,6 +638,38 @@ mod tests {
             r#"{"name":"Sam","email":"s@example.test","message":" "}"#,
         ] {
             assert_eq!(status("application/json", body), 422, "{body}");
+        }
+    }
+
+    /// An outside service that is down.
+    struct Down;
+
+    impl Mailer for Down {
+        async fn send(&self, _: &Email) -> Result<(), SiteError> {
+            Err(SiteError::backend("mail is down"))
+        }
+    }
+
+    impl Turnstile for Down {
+        async fn verify(&self, _: &str, _: Option<&str>) -> Result<bool, SiteError> {
+            Err(SiteError::backend("siteverify is down"))
+        }
+    }
+
+    #[test]
+    fn a_service_that_is_down_gives_the_address_to_write_to() {
+        let checks: [ByMode<Down, Token>; 2] = [ByMode::Live(Down), ByMode::Preview(Token)];
+        for turnstile in &checks {
+            let problem = block(enquiry(
+                post("application/json", GOOD),
+                &config(),
+                Some(&Down),
+                Some(turnstile),
+            ))
+            .unwrap_err();
+            assert_eq!(problem.status, 503);
+            assert!(problem.detail.contains("owner@example.test"));
+            assert!(!problem.detail.contains("down"), "{}", problem.detail);
         }
     }
 }

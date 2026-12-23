@@ -4,6 +4,7 @@
 //!
 //! **Contexts: build | worker | native**
 
+use crate::SiteError;
 use std::{cell::RefCell, collections::HashMap, future::Future, pin::Pin};
 
 use serde::{Deserialize, Serialize};
@@ -94,7 +95,7 @@ pub const TURNSTILE_TEST_SITEKEY: &str = "1x00000000000000000000AA";
 #[expect(async_fn_in_trait, reason = "no `Send` bound by design (§10.4 rule 2)")]
 pub trait Turnstile {
     /// Whether the token passes. `Err` means the check could not be made.
-    async fn verify(&self, token: &str, ip: Option<&str>) -> Result<bool, String>;
+    async fn verify(&self, token: &str, ip: Option<&str>) -> Result<bool, SiteError>;
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -102,6 +103,7 @@ mod cloudflare {
     use worker::{Env, Fetch, Method, Request, RequestInit, kv::KvStore};
 
     use super::{Claim, LocalFuture, RateLimit, Replays, Stored, Turnstile};
+    use crate::SiteError;
 
     /// Cloudflare's published secret that passes every test token: for preview only.
     const TEST_SECRET: &str = "1x0000000000000000000000000000000AA";
@@ -127,7 +129,7 @@ mod cloudflare {
     }
 
     impl Turnstile for CloudflareTurnstile {
-        async fn verify(&self, token: &str, ip: Option<&str>) -> Result<bool, String> {
+        async fn verify(&self, token: &str, ip: Option<&str>) -> Result<bool, SiteError> {
             #[derive(serde::Deserialize)]
             struct Outcome {
                 success: bool,
@@ -138,7 +140,7 @@ mod cloudflare {
             let headers = worker::Headers::new();
             headers
                 .set("content-type", "application/json")
-                .map_err(|e| e.to_string())?;
+                .map_err(SiteError::backend)?;
             let mut init = RequestInit::new();
             init.with_method(Method::Post)
                 .with_headers(headers)
@@ -147,12 +149,12 @@ mod cloudflare {
                 "https://challenges.cloudflare.com/turnstile/v0/siteverify",
                 &init,
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(SiteError::backend)?;
             let mut response = Fetch::Request(request)
                 .send()
                 .await
-                .map_err(|e| e.to_string())?;
-            let outcome: Outcome = response.json().await.map_err(|e| e.to_string())?;
+                .map_err(SiteError::backend)?;
+            let outcome: Outcome = response.json().await.map_err(SiteError::backend)?;
             Ok(outcome.success)
         }
     }
@@ -186,15 +188,15 @@ mod cloudflare {
     pub struct KvReplays(pub KvStore);
 
     impl KvReplays {
-        async fn put(&self, key: &str, claim: &Claim, seconds: u64) -> Result<(), String> {
-            let value = serde_json::to_string(claim).map_err(|e| e.to_string())?;
+        async fn put(&self, key: &str, claim: &Claim, seconds: u64) -> Result<(), SiteError> {
+            let value = serde_json::to_string(claim).map_err(SiteError::backend)?;
             self.0
                 .put(key, value)
-                .map_err(|e| e.to_string())?
+                .map_err(SiteError::backend)?
                 .expiration_ttl(seconds)
                 .execute()
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(SiteError::backend)
         }
     }
 
@@ -218,7 +220,7 @@ mod cloudflare {
             Box::pin(async move {
                 let result = match answer {
                     Some(answer) => self.put(key, &Claim::Done(answer), 24 * 60 * 60).await,
-                    None => self.0.delete(key).await.map_err(|e| e.to_string()),
+                    None => self.0.delete(key).await.map_err(SiteError::backend),
                 };
                 if let Err(err) = result {
                     worker::console_error!("replay store unavailable: {err}");

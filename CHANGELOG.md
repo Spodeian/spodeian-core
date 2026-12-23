@@ -9,13 +9,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 For the next major release (6.0.0).
 
+- `spodeian-site`'s server traits and methods (stores, `Mailer`, `Outbox`, `Turnstile`, replay
+  store, data holders, `Accounts::new`) return `SiteError` where they returned `String`. Implement
+  them with `SiteError::backend(cause)`.
+- A failing profile, moderation or upload store no longer shows its own error message to the
+  visitor; they see a fixed sentence, and the message is logged by the store.
 - Parameter order: `spodeian_site::web::apply_for_site(site, prefs)` and
   `spodeian_ui::render_telemetry_dashboard_modal(ctx, data, open)`.
 - `spodeian-persist` has one `SaveOutcome`: `WebStateStore::take_outcome` now reports
-  `Failed(StorageError)`, with a full quota as `StorageError::QuotaExceeded`. It is no longer
+  `Failed(StorageError)`, with a full quota as `StorageError::QuotaExceeded`, so its message text
+  differs. It is no longer
   `Clone` or `PartialEq`.
-- `spodeian-web-utils`' `check_placeholders` returns `WebUtilsError`, which is now
-  `#[non_exhaustive]`. `LazyFile::set_content` returns `ExportError`, and the fallback parser given to
+- `spodeian-web-utils`' `check_placeholders` returns `WebUtilsError`. `LazyFile::set_content` returns `ExportError`, and the fallback parser given to
   `deserialize_with_fallback` returns `StorageError`.
 - Browser code is behind a `web` feature in `spodeian-web-utils`, `spodeian-cache` and
   `spodeian-telemetry`. Turn it on if a wasm32 crate calls their browser functions or wants console
