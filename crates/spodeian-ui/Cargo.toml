@@ -4,7 +4,8 @@ version = "1.5.0"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The embedded Atkinson Hyperlegible font (assets/) is under OFL-1.1.
+license = "PolyForm-Noncommercial-1.0.0 AND OFL-1.1"
 description = "Universal egui shell components: responsive layout ScreenConstraints, display-Hz ReactiveFramePacer, WCAG AAA theme engine, and accessibility presets"
 repository.workspace = true
 readme = "README.md"

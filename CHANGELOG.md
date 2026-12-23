@@ -9,6 +9,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 For the next major release (6.0.0).
 
+- `spodeian-ui`'s license field is now `PolyForm-Noncommercial-1.0.0 AND OFL-1.1`, for the
+  embedded font. A dependent's `cargo deny` fails until its `deny.toml` has the exception
+  `{ crate = "spodeian-ui", allow = ["OFL-1.1"] }`.
 - `spodeian-site`'s server traits and methods (stores, `Mailer`, `Outbox`, `Turnstile`, replay
   store, data holders, `Accounts::new`) return `SiteError` where they returned `String`. Implement
   them with `SiteError::backend(cause)`.
