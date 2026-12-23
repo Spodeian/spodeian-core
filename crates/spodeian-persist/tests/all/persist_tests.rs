@@ -444,7 +444,9 @@ mod proptests {
         #[test]
         fn state_migrator_fallback_never_panics(s in ".*") {
             let _ = StateMigrator::deserialize_with_fallback::<PropPayload, _>(&s, |_| {
-                Err(StorageError::DeserializationFailed("fallback failed".into()))
+                Err(spodeian_persist::StorageError::DeserializationFailed(
+                    "fallback failed".into(),
+                ))
             });
         }
     }
