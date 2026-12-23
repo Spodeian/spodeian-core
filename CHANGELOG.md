@@ -32,6 +32,8 @@ For the next major release (6.0.0).
 
 ### Fixed
 
+- The coverage gate no longer asks for tests of a changed attribute line, and removes a coverage build
+  folder that cargo cannot clean instead of counting its stale results.
 - `spodeian-export` builds with `safetensors` or `jsonl` on its own; `safetensors` did not compile
   at all.
 - `tools/merge.sh` reads and comments on pull requests through GitHub's REST API, so it runs where
