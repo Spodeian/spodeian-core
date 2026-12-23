@@ -83,8 +83,9 @@ For the next major release (6.0.0).
 
 ### Added
 
-- Sign-in links and session tokens in `spodeian_site::server` are held in a wrapper that is
-  zeroed on drop and redacts `Debug`; the in-memory session lookup compares in constant time.
+- Newly issued sign-in links and session tokens in `spodeian_site::server` are held in a wrapper
+  that is zeroed on drop and redacts `Debug`; the in-memory session lookup compares in constant
+  time.
 - `RattDictionary`'s getters and `LedgerRecord::is_tombstoned` are `const fn`.
 - `spodeian-tokens` has `normalize_shortcut_hint` and `detect_shortcut_conflicts`; the egui and
   Leptos kits now share them.
