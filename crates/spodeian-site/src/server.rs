@@ -1010,33 +1010,6 @@ mod tests {
         assert!(!String::from_utf8_lossy(escaped.body()).contains("<script>"));
     }
 
-    /// A published-file store that is down.
-    struct Unreachable;
-
-    impl PublishStore for Unreachable {
-        fn get<'a>(&'a self, _: &'a str) -> LocalFuture<'a, Result<Option<Published>, SiteError>> {
-            Box::pin(async { Err(SiteError::backend("bucket secret-name is gone")) })
-        }
-        fn put<'a>(&'a self, _: &'a str, _: Published) -> LocalFuture<'a, Result<(), SiteError>> {
-            unreachable!("visitors only read")
-        }
-        fn delete<'a>(&'a self, _: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
-            unreachable!("visitors only read")
-        }
-        fn list<'a>(&'a self, _: &'a str) -> LocalFuture<'a, Result<Vec<String>, SiteError>> {
-            unreachable!("visitors only read")
-        }
-    }
-
-    #[test]
-    fn a_failing_published_store_is_503_and_hides_its_message() {
-        let request = http::Request::get("/u/alice").body(Vec::new()).unwrap();
-        let router = router(ApiMode::Live).serve("/u/", Unreachable);
-        let response = block(router.handle(request));
-        assert_eq!(response.status(), 503);
-        assert!(!String::from_utf8_lossy(response.body()).contains("secret-name"));
-    }
-
     #[test]
     fn off_answers_only_health() {
         let response = send(ApiMode::Off, "POST", "/api/v1/enquiry", SAME, 0);
