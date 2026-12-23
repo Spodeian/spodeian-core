@@ -21,6 +21,7 @@
 //!
 //! **Contexts: build | worker | native**
 
+use crate::SiteError;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use http::{HeaderValue, StatusCode, header};
@@ -127,10 +128,11 @@ pub trait UserData {
     /// Its key in the export.
     fn name(&self) -> &'static str;
     /// Everything it holds about `user`.
-    fn export<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>>;
+    fn export<'a>(&'a self, user: &'a str)
+    -> LocalFuture<'a, Result<serde_json::Value, SiteError>>;
     /// Removes it all, files included. Called again after a failure, so it must cope with
     /// having already removed some or all of it.
-    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
+    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>>;
     /// The account `user`, named `handle`, is gone: removes what a request that was already
     /// running saved after [`erase`](Self::erase). It erases again unless overridden, which a
     /// holder must do if its data cannot be found by `user` once the account has gone.
@@ -139,7 +141,7 @@ pub trait UserData {
         &'a self,
         user: &'a str,
         _handle: &'a str,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         self.erase(user)
     }
 }
@@ -167,29 +169,29 @@ pub trait AccountStore {
         id: &'a str,
         data: &'a str,
         expires_at: u64,
-    ) -> LocalFuture<'a, Result<(), String>>;
+    ) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Removes and returns it unless expired. This must be atomic: a challenge is answered
     /// once, so a captured answer cannot be replayed.
     fn take_ceremony<'a>(
         &'a self,
         id: &'a str,
         now: u64,
-    ) -> LocalFuture<'a, Result<Option<String>, String>>;
+    ) -> LocalFuture<'a, Result<Option<String>, SiteError>>;
     /// The account with this handle.
-    fn user<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<Option<User>, String>>;
+    fn user<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<Option<User>, SiteError>>;
     /// Creates an account with its first passkey; `false` if the handle or the credential
     /// is already registered.
     fn create_user<'a>(
         &'a self,
         user: &'a User,
         credential_id: &'a str,
-    ) -> LocalFuture<'a, Result<bool, String>>;
+    ) -> LocalFuture<'a, Result<bool, SiteError>>;
     /// Saves a passkey whose counter or backup state changed.
     fn update_passkey<'a>(
         &'a self,
         credential_id: &'a str,
         passkey: &'a str,
-    ) -> LocalFuture<'a, Result<(), String>>;
+    ) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Starts a session for `user`, known only by the hash of its token.
     fn create_session<'a>(
         &'a self,
@@ -197,42 +199,47 @@ pub trait AccountStore {
         user: &'a str,
         session: &'a Session,
         expires_at: u64,
-    ) -> LocalFuture<'a, Result<(), String>>;
+    ) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Whose unexpired session has this token hash.
     fn session<'a>(
         &'a self,
         token_hash: &'a str,
         now: u64,
-    ) -> LocalFuture<'a, Result<Option<SignedIn>, String>>;
+    ) -> LocalFuture<'a, Result<Option<SignedIn>, SiteError>>;
     /// The unexpired sessions of `user`.
     fn sessions<'a>(
         &'a self,
         user: &'a str,
         now: u64,
-    ) -> LocalFuture<'a, Result<Vec<Session>, String>>;
+    ) -> LocalFuture<'a, Result<Vec<Session>, SiteError>>;
     /// Ends the session with this public id, only if it is `user`'s.
-    fn end_session<'a>(&'a self, user: &'a str, id: &'a str)
-    -> LocalFuture<'a, Result<(), String>>;
+    fn end_session<'a>(
+        &'a self,
+        user: &'a str,
+        id: &'a str,
+    ) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Takes `key` until `expires_at`; `false` if it is already taken. Atomic.
     fn claim<'a>(
         &'a self,
         key: &'a str,
         now: u64,
         expires_at: u64,
-    ) -> LocalFuture<'a, Result<bool, String>>;
+    ) -> LocalFuture<'a, Result<bool, SiteError>>;
     /// The account with this proven address; its passkeys are not needed.
-    fn user_by_email<'a>(&'a self, email: &'a str)
-    -> LocalFuture<'a, Result<Option<User>, String>>;
+    fn user_by_email<'a>(
+        &'a self,
+        email: &'a str,
+    ) -> LocalFuture<'a, Result<Option<User>, SiteError>>;
     /// Creates an account without a passkey; `false` if the handle or address is in use.
     fn create_email_user<'a>(
         &'a self,
         user: &'a User,
         email: &'a str,
-    ) -> LocalFuture<'a, Result<bool, String>>;
+    ) -> LocalFuture<'a, Result<bool, SiteError>>;
     /// What this store holds about `user`.
-    fn account<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Account>, String>>;
+    fn account<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Account>, SiteError>>;
     /// Removes the account, its passkeys and its sessions together; nothing if it is gone.
-    fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
+    fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Adds an address to an account that has none; `false` if the account has another, or
     /// another account has this one. Never replaces: a stolen session must not move an
     /// account to the thief's address.
@@ -240,7 +247,7 @@ pub trait AccountStore {
         &'a self,
         user: &'a str,
         email: &'a str,
-    ) -> LocalFuture<'a, Result<bool, String>>;
+    ) -> LocalFuture<'a, Result<bool, SiteError>>;
 }
 
 /// An open challenge. The browser only ever holds its id.
@@ -296,12 +303,12 @@ pub struct Passkeys<S> {
     holders: Vec<Box<dyn UserData>>,
 }
 
-type Human = Box<dyn Fn(String, Option<String>) -> LocalFuture<'static, Result<bool, String>>>;
+type Human = Box<dyn Fn(String, Option<String>) -> LocalFuture<'static, Result<bool, SiteError>>>;
 
 struct Mail {
     from: String,
     page: String,
-    send: Box<dyn Fn(Email) -> LocalFuture<'static, Result<(), String>>>,
+    send: Box<dyn Fn(Email) -> LocalFuture<'static, Result<(), SiteError>>>,
 }
 
 impl<S: AccountStore + 'static> Passkeys<S> {
@@ -318,14 +325,16 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         site_name: &str,
         store: S,
         turnstile: Option<T>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, SiteError> {
         let turnstile = turnstile.map(Rc::new);
-        let url = Url::parse(origin).map_err(|e| e.to_string())?;
-        let domain = url.domain().ok_or("The origin needs a domain name.")?;
+        let url = Url::parse(origin).map_err(|e| SiteError::Config(e.to_string()))?;
+        let domain = url
+            .domain()
+            .ok_or_else(|| SiteError::Config("The origin needs a domain name.".into()))?;
         let webauthn = WebauthnBuilder::new(domain, &url)
             .map(|builder| builder.rp_name(site_name))
             .and_then(WebauthnBuilder::build)
-            .map_err(|e| e.to_string())?;
+            .map_err(SiteError::backend)?;
         Ok(Self {
             webauthn,
             store,
@@ -338,7 +347,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
                 Box::pin(async move {
                     match turnstile {
                         Some(turnstile) => turnstile.verify(&token, ip.as_deref()).await,
-                        None => Err("Turnstile is not configured".to_string()),
+                        None => Err(SiteError::Config("Turnstile is not configured".into())),
                     }
                 })
             }),
@@ -515,8 +524,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             .filter(|user| user.id == user_id)
             .ok_or_else(failed)?;
         for json in &user.passkeys {
-            let mut passkey: Passkey =
-                serde_json::from_str(json).map_err(|_| storage(String::new()))?;
+            let mut passkey: Passkey = serde_json::from_str(json).map_err(|_| unavailable())?;
             if passkey.cred_id() != result.cred_id() {
                 continue;
             }
@@ -541,7 +549,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             email: String,
             handle: Option<String>,
         }
-        let mail = self.mail.as_ref().ok_or_else(|| storage(String::new()))?;
+        let mail = self.mail.as_ref().ok_or_else(unavailable)?;
         let ask: Ask = body(&request)?;
         let email = ask.email.trim().to_lowercase();
         // Printable ASCII only: the sign-in page shows the address so the visitor can tell a
@@ -947,7 +955,11 @@ fn taken() -> Problem {
 }
 
 /// The store's own message may name tables or bindings, so the caller doesn't see it.
-fn storage(_: String) -> Problem {
+fn storage(_: SiteError) -> Problem {
+    unavailable()
+}
+
+fn unavailable() -> Problem {
     Problem::new(
         StatusCode::SERVICE_UNAVAILABLE,
         "Sign-in is not available right now.",
@@ -961,7 +973,7 @@ fn to_json<T: Serialize>(value: &T) -> Result<String, Problem> {
 fn passkeys(user: &User) -> Result<Vec<Passkey>, Problem> {
     user.passkeys
         .iter()
-        .map(|json| serde_json::from_str(json).map_err(|_| storage(String::new())))
+        .map(|json| serde_json::from_str(json).map_err(|_| unavailable()))
         .collect()
 }
 
@@ -970,7 +982,7 @@ fn counter(json: &str) -> Result<u64, Problem> {
     serde_json::from_str::<serde_json::Value>(json)
         .ok()
         .and_then(|value| value["cred"]["counter"].as_u64())
-        .ok_or_else(|| storage(String::new()))
+        .ok_or_else(unavailable)
 }
 
 /// A key that counts must count upwards, or two copies of it exist. Synced passkeys always
@@ -1077,7 +1089,7 @@ impl AccountStore for MemoryAccounts {
         id: &'a str,
         data: &'a str,
         expires_at: u64,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             self.ceremonies
                 .borrow_mut()
@@ -1090,14 +1102,14 @@ impl AccountStore for MemoryAccounts {
         &'a self,
         id: &'a str,
         now: u64,
-    ) -> LocalFuture<'a, Result<Option<String>, String>> {
+    ) -> LocalFuture<'a, Result<Option<String>, SiteError>> {
         Box::pin(async move {
             let taken = self.ceremonies.borrow_mut().remove(id);
             Ok(taken.filter(|(_, until)| *until >= now).map(|(d, _)| d))
         })
     }
 
-    fn user<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<Option<User>, String>> {
+    fn user<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<Option<User>, SiteError>> {
         Box::pin(async move {
             let users = self.users.borrow();
             let found = users.iter().find(|(u, _)| u.handle == handle);
@@ -1109,7 +1121,7 @@ impl AccountStore for MemoryAccounts {
         &'a self,
         user: &'a User,
         credential_id: &'a str,
-    ) -> LocalFuture<'a, Result<bool, String>> {
+    ) -> LocalFuture<'a, Result<bool, SiteError>> {
         Box::pin(async move {
             let mut users = self.users.borrow_mut();
             if users
@@ -1127,7 +1139,7 @@ impl AccountStore for MemoryAccounts {
         &'a self,
         credential_id: &'a str,
         passkey: &'a str,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             for (user, id) in self.users.borrow_mut().iter_mut() {
                 if id == credential_id {
@@ -1144,7 +1156,7 @@ impl AccountStore for MemoryAccounts {
         user: &'a str,
         session: &'a Session,
         expires_at: u64,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             self.sessions.borrow_mut().push((
                 token_hash.to_string(),
@@ -1160,7 +1172,7 @@ impl AccountStore for MemoryAccounts {
         &'a self,
         token_hash: &'a str,
         now: u64,
-    ) -> LocalFuture<'a, Result<Option<SignedIn>, String>> {
+    ) -> LocalFuture<'a, Result<Option<SignedIn>, SiteError>> {
         Box::pin(async move {
             let sessions = self.sessions.borrow();
             let users = self.users.borrow();
@@ -1182,7 +1194,7 @@ impl AccountStore for MemoryAccounts {
         &'a self,
         user: &'a str,
         now: u64,
-    ) -> LocalFuture<'a, Result<Vec<Session>, String>> {
+    ) -> LocalFuture<'a, Result<Vec<Session>, SiteError>> {
         Box::pin(async move {
             let sessions = self.sessions.borrow();
             Ok(sessions
@@ -1193,7 +1205,7 @@ impl AccountStore for MemoryAccounts {
         })
     }
 
-    fn account<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Account>, String>> {
+    fn account<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Account>, SiteError>> {
         Box::pin(async move {
             Ok(self
                 .users
@@ -1210,7 +1222,7 @@ impl AccountStore for MemoryAccounts {
         })
     }
 
-    fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             self.users.borrow_mut().retain(|(u, _)| u.id != user);
             self.sessions.borrow_mut().retain(|(_, u, _, _)| u != user);
@@ -1223,7 +1235,7 @@ impl AccountStore for MemoryAccounts {
         &'a self,
         user: &'a str,
         id: &'a str,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             self.sessions
                 .borrow_mut()
@@ -1237,7 +1249,7 @@ impl AccountStore for MemoryAccounts {
         key: &'a str,
         now: u64,
         expires_at: u64,
-    ) -> LocalFuture<'a, Result<bool, String>> {
+    ) -> LocalFuture<'a, Result<bool, SiteError>> {
         Box::pin(async move {
             let mut ceremonies = self.ceremonies.borrow_mut();
             if ceremonies.get(key).is_some_and(|(_, until)| *until >= now) {
@@ -1251,7 +1263,7 @@ impl AccountStore for MemoryAccounts {
     fn user_by_email<'a>(
         &'a self,
         email: &'a str,
-    ) -> LocalFuture<'a, Result<Option<User>, String>> {
+    ) -> LocalFuture<'a, Result<Option<User>, SiteError>> {
         Box::pin(async move {
             let emails = self.emails.borrow();
             let users = self.users.borrow();
@@ -1266,7 +1278,7 @@ impl AccountStore for MemoryAccounts {
         &'a self,
         user: &'a User,
         email: &'a str,
-    ) -> LocalFuture<'a, Result<bool, String>> {
+    ) -> LocalFuture<'a, Result<bool, SiteError>> {
         Box::pin(async move {
             let mut users = self.users.borrow_mut();
             let mut emails = self.emails.borrow_mut();
@@ -1285,7 +1297,7 @@ impl AccountStore for MemoryAccounts {
         &'a self,
         user: &'a str,
         email: &'a str,
-    ) -> LocalFuture<'a, Result<bool, String>> {
+    ) -> LocalFuture<'a, Result<bool, SiteError>> {
         Box::pin(async move {
             let mut emails = self.emails.borrow_mut();
             let other = emails.iter().any(|(u, e)| u != user && e == email);
@@ -1304,6 +1316,7 @@ mod d1 {
     use worker::{D1Database, D1PreparedStatement, wasm_bindgen::JsValue};
 
     use super::{Account, AccountStore, LocalFuture, Session, SignedIn, User, now};
+    use crate::SiteError;
 
     /// [`AccountStore`] in D1, with the tables of [`super::ACCOUNTS_SCHEMA`].
     ///
@@ -1334,13 +1347,17 @@ mod d1 {
         id: String,
     }
 
-    fn text(error: worker::Error) -> String {
+    fn text(error: worker::Error) -> SiteError {
         worker::console_error!("accounts: {error}");
-        error.to_string()
+        SiteError::backend(error)
     }
 
     impl D1Accounts {
-        fn statement(&self, sql: &str, values: &[JsValue]) -> Result<D1PreparedStatement, String> {
+        fn statement(
+            &self,
+            sql: &str,
+            values: &[JsValue],
+        ) -> Result<D1PreparedStatement, SiteError> {
             self.0.prepare(sql).bind(values).map_err(text)
         }
     }
@@ -1351,7 +1368,7 @@ mod d1 {
             id: &'a str,
             data: &'a str,
             expires_at: u64,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 let sweep = self.statement(
                     "DELETE FROM ceremonies WHERE expires_at < ?1",
@@ -1370,7 +1387,7 @@ mod d1 {
             &'a self,
             id: &'a str,
             now: u64,
-        ) -> LocalFuture<'a, Result<Option<String>, String>> {
+        ) -> LocalFuture<'a, Result<Option<String>, SiteError>> {
             Box::pin(async move {
                 let row = self
                     .statement(
@@ -1384,7 +1401,7 @@ mod d1 {
             })
         }
 
-        fn user<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<Option<User>, String>> {
+        fn user<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<Option<User>, SiteError>> {
             Box::pin(async move {
                 let rows: Vec<Row> = self
                     .statement(
@@ -1408,7 +1425,7 @@ mod d1 {
             &'a self,
             user: &'a User,
             credential_id: &'a str,
-        ) -> LocalFuture<'a, Result<bool, String>> {
+        ) -> LocalFuture<'a, Result<bool, SiteError>> {
             Box::pin(async move {
                 let at = JsValue::from(now() as f64);
                 let account = self.statement(
@@ -1442,7 +1459,7 @@ mod d1 {
             &'a self,
             credential_id: &'a str,
             passkey: &'a str,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 self.statement(
                     // Never lowers the count, whichever of two sign-ins writes last.
@@ -1463,7 +1480,7 @@ mod d1 {
             user: &'a str,
             session: &'a Session,
             expires_at: u64,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 let sweep = self.statement(
                     "DELETE FROM sessions WHERE expires_at < ?1",
@@ -1490,7 +1507,7 @@ mod d1 {
             &'a self,
             token_hash: &'a str,
             now: u64,
-        ) -> LocalFuture<'a, Result<Option<SignedIn>, String>> {
+        ) -> LocalFuture<'a, Result<Option<SignedIn>, SiteError>> {
             #[derive(Deserialize)]
             struct Found {
                 user: String,
@@ -1520,7 +1537,7 @@ mod d1 {
             &'a self,
             user: &'a str,
             now: u64,
-        ) -> LocalFuture<'a, Result<Vec<Session>, String>> {
+        ) -> LocalFuture<'a, Result<Vec<Session>, SiteError>> {
             Box::pin(async move {
                 self.statement(
                     "SELECT id, label, created_at FROM sessions \
@@ -1537,7 +1554,7 @@ mod d1 {
         fn account<'a>(
             &'a self,
             user: &'a str,
-        ) -> LocalFuture<'a, Result<Option<Account>, String>> {
+        ) -> LocalFuture<'a, Result<Option<Account>, SiteError>> {
             Box::pin(async move {
                 let rows: Vec<AccountRow> = self
                     .statement(
@@ -1570,7 +1587,7 @@ mod d1 {
             })
         }
 
-        fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        fn delete_user<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 // One transaction, children first: a half-deleted account cannot be left.
                 let mut steps = Vec::new();
@@ -1593,7 +1610,7 @@ mod d1 {
             &'a self,
             user: &'a str,
             id: &'a str,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 self.statement(
                     "DELETE FROM sessions WHERE user_id = ?1 AND id = ?2",
@@ -1611,7 +1628,7 @@ mod d1 {
             key: &'a str,
             now: u64,
             expires_at: u64,
-        ) -> LocalFuture<'a, Result<bool, String>> {
+        ) -> LocalFuture<'a, Result<bool, SiteError>> {
             Box::pin(async move {
                 let taken = self
                     .statement(
@@ -1634,7 +1651,7 @@ mod d1 {
         fn user_by_email<'a>(
             &'a self,
             email: &'a str,
-        ) -> LocalFuture<'a, Result<Option<User>, String>> {
+        ) -> LocalFuture<'a, Result<Option<User>, SiteError>> {
             #[derive(Deserialize)]
             struct Found {
                 id: String,
@@ -1661,7 +1678,7 @@ mod d1 {
             &'a self,
             user: &'a User,
             email: &'a str,
-        ) -> LocalFuture<'a, Result<bool, String>> {
+        ) -> LocalFuture<'a, Result<bool, SiteError>> {
             Box::pin(async move {
                 let insert = self.statement(
                     "INSERT INTO users (id, handle, created_at, email) VALUES (?1, ?2, ?3, ?4)",
@@ -1684,7 +1701,7 @@ mod d1 {
             &'a self,
             user: &'a str,
             email: &'a str,
-        ) -> LocalFuture<'a, Result<bool, String>> {
+        ) -> LocalFuture<'a, Result<bool, SiteError>> {
             Box::pin(async move {
                 let update = self.statement(
                     "UPDATE users SET email = ?2 \
@@ -1727,7 +1744,7 @@ mod tests {
     struct Token;
 
     impl Turnstile for Token {
-        async fn verify(&self, token: &str, _: Option<&str>) -> Result<bool, String> {
+        async fn verify(&self, token: &str, _: Option<&str>) -> Result<bool, SiteError> {
             Ok(token == "ok")
         }
     }
@@ -1856,14 +1873,14 @@ mod tests {
         fn export<'a>(
             &'a self,
             user: &'a str,
-        ) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+        ) -> LocalFuture<'a, Result<serde_json::Value, SiteError>> {
             Box::pin(async move { Ok(serde_json::json!([format!("note of {user}")])) })
         }
 
-        fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 if self.broken {
-                    return Err("storage is down".into());
+                    return Err(SiteError::backend("storage is down"));
                 }
                 self.erased.borrow_mut().push(user.to_string());
                 Ok(())
@@ -1986,11 +2003,14 @@ mod tests {
             "late"
         }
 
-        fn export<'a>(&'a self, _: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+        fn export<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> LocalFuture<'a, Result<serde_json::Value, SiteError>> {
             Box::pin(async { Ok(serde_json::Value::Null) })
         }
 
-        fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 let profile = Profile {
                     handle: "alice".into(),
@@ -2007,8 +2027,8 @@ mod tests {
             &'a self,
             _: &'a str,
             _: &'a str,
-        ) -> LocalFuture<'a, Result<(), String>> {
-            Box::pin(async { Err("storage is down".into()) })
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
+            Box::pin(async { Err(SiteError::backend("storage is down")) })
         }
     }
 
@@ -2114,7 +2134,7 @@ mod tests {
     struct Inbox(Rc<RefCell<Vec<Email>>>);
 
     impl Mailer for Inbox {
-        async fn send(&self, email: &Email) -> Result<(), String> {
+        async fn send(&self, email: &Email) -> Result<(), SiteError> {
             self.0.borrow_mut().push(email.clone());
             Ok(())
         }

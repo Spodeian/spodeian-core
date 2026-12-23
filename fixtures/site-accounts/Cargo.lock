@@ -2844,6 +2844,7 @@ dependencies = [
  "spodeian-parallel",
  "spodeian-tokens",
  "spodeian-web-utils",
+ "thiserror 2.0.21",
  "toml 0.8.23",
  "uuid",
  "wasm-bindgen",

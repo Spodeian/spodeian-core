@@ -1,6 +1,7 @@
 //! A Worker with only passkey sign-in, for the browser test in `e2e/`.
 #![cfg(target_arch = "wasm32")]
 
+use spodeian_site::SiteError;
 use spodeian_site::manifest::{ApiRoute, Auth, Limit, Method, SiteManifest, Trust};
 use spodeian_site::server::{
     D1Accounts, DELETE_ACCOUNT, END_SESSION, EXPORT, KvOutbox, LINK_FINISH, LINK_START, ME, Outbox,
@@ -56,7 +57,7 @@ static SITE: SiteManifest = SiteManifest {
 struct TestTurnstile;
 
 impl Turnstile for TestTurnstile {
-    async fn verify(&self, token: &str, _ip: Option<&str>) -> Result<bool, String> {
+    async fn verify(&self, token: &str, _ip: Option<&str>) -> Result<bool, SiteError> {
         Ok(token == "ok")
     }
 }
@@ -74,14 +75,14 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
         let mails = KvOutbox(env.kv("OUTBOX")?)
             .list()
             .await
-            .map_err(worker::Error::RustError)?;
+            .map_err(|why| worker::Error::RustError(why.to_string()))?;
         let text = mails.first().map_or("", |mail| mail.text.as_str());
         return Ok(worker::Response::ok(text)?.try_into()?);
     }
     let origin = env.var("ORIGIN")?.to_string();
     let accounts = D1Accounts(env.d1("DB")?);
     let passkeys = Passkeys::new(&origin, "Passkeys", accounts, Some(TestTurnstile))
-        .map_err(worker::Error::RustError)?
+        .map_err(|why| worker::Error::RustError(why.to_string()))?
         .email_links(
             "hello@passkeys.test",
             "/sign-in",

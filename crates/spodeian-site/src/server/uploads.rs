@@ -14,6 +14,7 @@
 //!
 //! **Stability: Experimental** · **Contexts: build | worker | native**
 
+use crate::SiteError;
 use std::rc::Rc;
 
 use http::{StatusCode, header};
@@ -269,7 +270,13 @@ impl<P: PublishStore + 'static> Uploads<P> {
             .and_then(|v| v.to_str().ok());
         let image = check(request.body(), claimed, &self.limits)?;
         let folder = folder(&who.user);
-        let storage = |e: String| Problem::new(StatusCode::SERVICE_UNAVAILABLE, e);
+        // The store's own message is logged where it happens, never shown to the visitor.
+        let storage = |_: SiteError| {
+            Problem::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Uploads are not available right now.",
+            )
+        };
         // shortcut: list-then-put, so parallel uploads can overshoot `max_files` by the number
         // in flight; upgrade to a D1 counter if the quota must be exact.
         let held = self.files.list(&folder).await.map_err(storage)?;
@@ -330,11 +337,14 @@ impl<P: PublishStore + 'static> UserData for Rc<Uploads<P>> {
         "uploads"
     }
 
-    fn export<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+    fn export<'a>(
+        &'a self,
+        user: &'a str,
+    ) -> LocalFuture<'a, Result<serde_json::Value, SiteError>> {
         Box::pin(async move { Ok(serde_json::json!(self.files.list(&folder(user)).await?)) })
     }
 
-    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             for key in self.files.list(&folder(user)).await? {
                 self.files.delete(&key).await?;

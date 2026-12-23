@@ -11,6 +11,7 @@
 //!
 //! **Stability: Experimental** · **Contexts: build | worker | native**
 
+use crate::SiteError;
 use std::{cell::RefCell, rc::Rc};
 
 use http::StatusCode;
@@ -115,41 +116,42 @@ impl Outcome {
 pub trait ModerationStore {
     /// Files a report; `false` if this member already has one open on that profile or has too
     /// many open.
-    fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, String>>;
+    fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, SiteError>>;
     /// Every report `user` filed, open or closed.
-    fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, String>>;
+    fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, SiteError>>;
     /// Open reports, oldest first.
-    fn open_reports(&self, limit: usize) -> LocalFuture<'_, Result<Vec<Report>, String>>;
+    fn open_reports(&self, limit: usize) -> LocalFuture<'_, Result<Vec<Report>, SiteError>>;
     /// The open report with this id.
-    fn open_report<'a>(&'a self, id: &'a str) -> LocalFuture<'a, Result<Option<Report>, String>>;
+    fn open_report<'a>(&'a self, id: &'a str)
+    -> LocalFuture<'a, Result<Option<Report>, SiteError>>;
     /// Closes a report. Every open report on the same profile is closed with it.
     fn close<'a>(
         &'a self,
         handle: &'a str,
         outcome: Outcome,
-    ) -> LocalFuture<'a, Result<(), String>>;
+    ) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Adds a relation; `false` if the member is at the limit.
     fn relate<'a>(
         &'a self,
         user: &'a str,
         kind: Relation,
         handle: &'a str,
-    ) -> LocalFuture<'a, Result<bool, String>>;
+    ) -> LocalFuture<'a, Result<bool, SiteError>>;
     /// Removes a relation; nothing if there is none.
     fn unrelate<'a>(
         &'a self,
         user: &'a str,
         kind: Relation,
         handle: &'a str,
-    ) -> LocalFuture<'a, Result<(), String>>;
+    ) -> LocalFuture<'a, Result<(), SiteError>>;
     /// The handles `user` has this relation to.
     fn related<'a>(
         &'a self,
         user: &'a str,
         kind: Relation,
-    ) -> LocalFuture<'a, Result<Vec<String>, String>>;
+    ) -> LocalFuture<'a, Result<Vec<String>, SiteError>>;
     /// Removes `user`'s relations and detaches them from their reports. Safe to repeat.
-    fn forget<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
+    fn forget<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>>;
 }
 
 /// Reports and relations in memory.
@@ -162,7 +164,7 @@ pub struct MemoryModeration {
 }
 
 impl ModerationStore for MemoryModeration {
-    fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, String>> {
+    fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, SiteError>> {
         Box::pin(async move {
             let mut all = self.reports.borrow_mut();
             let mine =
@@ -176,7 +178,7 @@ impl ModerationStore for MemoryModeration {
         })
     }
 
-    fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, String>> {
+    fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, SiteError>> {
         Box::pin(async move {
             Ok(self
                 .reports
@@ -188,7 +190,7 @@ impl ModerationStore for MemoryModeration {
         })
     }
 
-    fn open_reports(&self, limit: usize) -> LocalFuture<'_, Result<Vec<Report>, String>> {
+    fn open_reports(&self, limit: usize) -> LocalFuture<'_, Result<Vec<Report>, SiteError>> {
         Box::pin(async move {
             let mut open: Vec<_> = self
                 .reports
@@ -203,7 +205,10 @@ impl ModerationStore for MemoryModeration {
         })
     }
 
-    fn open_report<'a>(&'a self, id: &'a str) -> LocalFuture<'a, Result<Option<Report>, String>> {
+    fn open_report<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> LocalFuture<'a, Result<Option<Report>, SiteError>> {
         Box::pin(async move {
             Ok(self
                 .reports
@@ -218,7 +223,7 @@ impl ModerationStore for MemoryModeration {
         &'a self,
         handle: &'a str,
         outcome: Outcome,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             for (r, state) in self.reports.borrow_mut().iter_mut() {
                 if state.is_none() && r.handle == handle {
@@ -234,7 +239,7 @@ impl ModerationStore for MemoryModeration {
         user: &'a str,
         kind: Relation,
         handle: &'a str,
-    ) -> LocalFuture<'a, Result<bool, String>> {
+    ) -> LocalFuture<'a, Result<bool, SiteError>> {
         Box::pin(async move {
             let mut all = self.relations.borrow_mut();
             let mine = |r: &&(String, &str, String)| r.0 == user && r.1 == kind.name();
@@ -254,7 +259,7 @@ impl ModerationStore for MemoryModeration {
         user: &'a str,
         kind: Relation,
         handle: &'a str,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             self.relations
                 .borrow_mut()
@@ -267,7 +272,7 @@ impl ModerationStore for MemoryModeration {
         &'a self,
         user: &'a str,
         kind: Relation,
-    ) -> LocalFuture<'a, Result<Vec<String>, String>> {
+    ) -> LocalFuture<'a, Result<Vec<String>, SiteError>> {
         Box::pin(async move {
             let mut handles: Vec<_> = self
                 .relations
@@ -281,7 +286,7 @@ impl ModerationStore for MemoryModeration {
         })
     }
 
-    fn forget<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn forget<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             self.relations.borrow_mut().retain(|r| r.0 != user);
             // Closed reports are gone with the account; open ones stay for staff, unattached.
@@ -304,8 +309,12 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn storage(error: String) -> Problem {
-    Problem::new(StatusCode::SERVICE_UNAVAILABLE, error)
+/// The store's own message is logged where it happens, never shown to the visitor.
+fn storage(_: SiteError) -> Problem {
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Moderation is not available right now.",
+    )
 }
 
 fn me(request: &Request) -> Result<&SignedIn, Problem> {
@@ -550,7 +559,10 @@ where
         "moderation"
     }
 
-    fn export<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+    fn export<'a>(
+        &'a self,
+        user: &'a str,
+    ) -> LocalFuture<'a, Result<serde_json::Value, SiteError>> {
         Box::pin(async move {
             Ok(serde_json::json!({
                 "blocked": self.store.related(user, Relation::Block).await?,
@@ -560,7 +572,7 @@ where
         })
     }
 
-    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move { self.store.forget(user).await })
     }
 }
@@ -576,6 +588,7 @@ mod d1 {
     use super::{
         LocalFuture, ModerationStore, Outcome, RELATIONS_MAX, REPORTS_OPEN_MAX, Relation, Report,
     };
+    use crate::SiteError;
 
     /// Reports and relations in D1, with the tables of
     /// [`ACCOUNTS_SCHEMA`](super::super::ACCOUNTS_SCHEMA).
@@ -614,9 +627,9 @@ mod d1 {
         }
     }
 
-    fn text(error: worker::Error) -> String {
+    fn text(error: worker::Error) -> SiteError {
         worker::console_error!("moderation: {error}");
-        error.to_string()
+        SiteError::backend(error)
     }
 
     impl D1Moderation {
@@ -624,7 +637,7 @@ mod d1 {
             &self,
             sql: &str,
             values: &[JsValue],
-        ) -> Result<Vec<T>, String> {
+        ) -> Result<Vec<T>, SiteError> {
             self.0
                 .prepare(sql)
                 .bind(values)
@@ -635,7 +648,7 @@ mod d1 {
                 .map_err(text)
         }
 
-        async fn run(&self, sql: &str, values: &[JsValue]) -> Result<(), String> {
+        async fn run(&self, sql: &str, values: &[JsValue]) -> Result<(), SiteError> {
             self.0
                 .prepare(sql)
                 .bind(values)
@@ -648,7 +661,7 @@ mod d1 {
     }
 
     impl ModerationStore for D1Moderation {
-        fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, String>> {
+        fn report<'a>(&'a self, report: &'a Report) -> LocalFuture<'a, Result<bool, SiteError>> {
             Box::pin(async move {
                 let open: Vec<Count> = self
                     .rows(
@@ -684,13 +697,13 @@ mod d1 {
                 match inserted {
                     Ok(()) => Ok(true),
                     // A second request won the race; the one report stands.
-                    Err(error) if error.contains("UNIQUE") => Ok(false),
+                    Err(error) if error.to_string().contains("UNIQUE") => Ok(false),
                     Err(error) => Err(error),
                 }
             })
         }
 
-        fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, String>> {
+        fn filed<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Vec<Report>, SiteError>> {
             Box::pin(async move {
                 let rows: Vec<Row> = self
                     .rows(
@@ -702,7 +715,7 @@ mod d1 {
             })
         }
 
-        fn open_reports(&self, limit: usize) -> LocalFuture<'_, Result<Vec<Report>, String>> {
+        fn open_reports(&self, limit: usize) -> LocalFuture<'_, Result<Vec<Report>, SiteError>> {
             Box::pin(async move {
                 let rows: Vec<Row> = self
                     .rows(
@@ -717,7 +730,7 @@ mod d1 {
         fn open_report<'a>(
             &'a self,
             id: &'a str,
-        ) -> LocalFuture<'a, Result<Option<Report>, String>> {
+        ) -> LocalFuture<'a, Result<Option<Report>, SiteError>> {
             Box::pin(async move {
                 let rows: Vec<Row> = self
                     .rows(
@@ -733,7 +746,7 @@ mod d1 {
             &'a self,
             handle: &'a str,
             outcome: Outcome,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 self.run(
                     "UPDATE reports SET state = ?2 WHERE handle = ?1 AND state = 'open'",
@@ -748,7 +761,7 @@ mod d1 {
             user: &'a str,
             kind: Relation,
             handle: &'a str,
-        ) -> LocalFuture<'a, Result<bool, String>> {
+        ) -> LocalFuture<'a, Result<bool, SiteError>> {
             Box::pin(async move {
                 let held: Vec<Count> = self
                     .rows(
@@ -780,7 +793,7 @@ mod d1 {
             user: &'a str,
             kind: Relation,
             handle: &'a str,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 self.run(
                     "DELETE FROM relations WHERE user_id = ?1 AND kind = ?2 AND handle = ?3",
@@ -794,7 +807,7 @@ mod d1 {
             &'a self,
             user: &'a str,
             kind: Relation,
-        ) -> LocalFuture<'a, Result<Vec<String>, String>> {
+        ) -> LocalFuture<'a, Result<Vec<String>, SiteError>> {
             Box::pin(async move {
                 let rows: Vec<Handle> = self
                     .rows(
@@ -806,7 +819,7 @@ mod d1 {
             })
         }
 
-        fn forget<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        fn forget<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 self.run("DELETE FROM relations WHERE user_id = ?1", &[user.into()])
                     .await?;

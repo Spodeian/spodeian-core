@@ -16,6 +16,10 @@ extern crate alloc;
 pub mod build;
 #[cfg(feature = "client")]
 pub mod client;
+#[cfg(feature = "std")]
+mod error;
+#[cfg(feature = "std")]
+pub use error::SiteError;
 pub mod guard;
 pub mod icons;
 pub mod manifest;
