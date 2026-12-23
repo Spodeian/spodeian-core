@@ -183,28 +183,28 @@ impl<'a> RattDictionary<'a> {
     /// Returns the RATT format version (`1` or `2`).
     #[inline]
     #[must_use]
-    pub fn version(&self) -> u16 {
+    pub const fn version(&self) -> u16 {
         self.version
     }
 
     /// Number of asset records in the dictionary.
     #[inline]
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.num_entries
     }
 
     /// Whether the dictionary contains zero asset records.
     #[inline]
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.num_entries == 0
     }
 
     /// Number of TracIn influence entries in the dictionary (`0` for v1).
     #[inline]
     #[must_use]
-    pub fn influence_len(&self) -> usize {
+    pub const fn influence_len(&self) -> usize {
         self.num_influences
     }
 

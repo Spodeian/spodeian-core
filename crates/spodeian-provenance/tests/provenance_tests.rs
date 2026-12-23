@@ -331,6 +331,7 @@ fn test_ratt_v2_roundtrip_influence_and_ledger_tombstones() {
     let dict = BinaryAttributionDictionary::new(&bytes).expect("valid RATT v2");
     assert_eq!(dict.version(), 2);
     assert_eq!(dict.len(), 3);
+    assert!(!dict.is_empty());
     assert_eq!(dict.influence_len(), 2);
 
     let alice = dict.lookup_by_hex(sha_a).expect("alice found");

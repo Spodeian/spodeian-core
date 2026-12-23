@@ -575,22 +575,21 @@ impl<S: AccountStore + 'static> Passkeys<S> {
         if !free {
             return Ok(sent);
         }
-        let token = format!(
-            "{}.{}",
-            random_token(),
-            form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>()
-        );
+        let encoded_email = form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>();
+        let token = SecretString::new(format!("{}.{encoded_email}", random_token()));
+        let token_hash = hash(token.expose());
         let ceremony = Ceremony::Link {
             email: email.clone(),
             handle,
             add_to: self.signed_in(&request).await?.map(|me| me.user),
         };
         self.store
-            .put_ceremony(&hash(&token), &to_json(&ceremony)?, now() + LINK_SECONDS)
+            .put_ceremony(&token_hash, &to_json(&ceremony)?, now() + LINK_SECONDS)
             .await
             .map_err(storage)?;
+        let link = token.expose();
         let text = format!(
-            "Sign in to {name}:\n\n{origin}{page}#{token}\n\nThe link works once, for 15 \
+            "Sign in to {name}:\n\n{origin}{page}#{link}\n\nThe link works once, for 15 \
              minutes. If you did not ask for it, ignore this email.\n",
             name = self.site_name,
             origin = self.origin,
@@ -708,7 +707,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
                 .await
                 .map_err(storage)?;
         }
-        let token = random_token();
+        let token = SecretString::new(random_token());
         let label = request
             .headers()
             .get(header::USER_AGENT)
@@ -722,12 +721,13 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             label,
             created_at: now(),
         };
+        let token_hash = hash(token.expose());
         self.store
-            .create_session(&hash(&token), &user.id, &session, now() + SESSION_SECONDS)
+            .create_session(&token_hash, &user.id, &session, now() + SESSION_SECONDS)
             .await
             .map_err(storage)?;
         let mut response = signed(status, &user.id, &user.handle);
-        set_cookie(&mut response, &token, SESSION_SECONDS)?;
+        set_cookie(&mut response, token.expose(), SESSION_SECONDS)?;
         Ok(response)
     }
 
@@ -1029,6 +1029,42 @@ fn token(request: &Request) -> Option<&str> {
         .filter(|token| !token.is_empty())
 }
 
+/// Zeroizing, redacted-`Debug` wrapper for bearer tokens and secrets.
+///
+/// Intentionally does not implement `Serialize` or `Display`.
+struct SecretString(String);
+
+impl SecretString {
+    /// Wraps a sensitive string so it is zeroized when dropped.
+    #[must_use]
+    fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// Borrows the underlying secret value for a single boundary call.
+    #[must_use]
+    fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretString {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl Drop for SecretString {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+fn ct_eq_str(a: &str, b: &str) -> bool {
+    use subtle::ConstantTimeEq as _;
+    bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+}
+
 fn hash(token: &str) -> String {
     use std::fmt::Write as _;
     Sha256::digest(token.as_bytes())
@@ -1179,7 +1215,7 @@ impl AccountStore for MemoryAccounts {
             let users = self.users.borrow();
             let found = sessions
                 .iter()
-                .find(|(h, _, _, until)| h == token_hash && *until >= now);
+                .find(|(h, _, _, until)| ct_eq_str(h, token_hash) && *until >= now);
             Ok(found.and_then(|(_, user, session, _)| {
                 let (owner, _) = users.iter().find(|(u, _)| &u.id == user)?;
                 Some(SignedIn {
@@ -2373,5 +2409,15 @@ mod tests {
         }
         let unknown = post(serde_json::json!({"handle": "nobody"}));
         assert_eq!(status(block(passkeys.sign_in_start(unknown))), 401);
+    }
+
+    #[test]
+    fn secret_string_redacts_debug_and_compares_in_constant_time() {
+        let secret = SecretString::new("top-secret-token");
+        assert_eq!(format!("{secret:?}"), "[REDACTED]");
+        assert!(!format!("{secret:?}").contains("top-secret"));
+        assert!(ct_eq_str(secret.expose(), "top-secret-token"));
+        assert!(!ct_eq_str(secret.expose(), "top-secret-tokeN"));
+        assert!(!ct_eq_str(secret.expose(), "short"));
     }
 }

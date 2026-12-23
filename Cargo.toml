@@ -30,6 +30,8 @@ description = "Spodeian Core · Cross-project shared ecosystem foundation: prefe
 repository = "https://github.com/Spodeian/spodeian-core"
 
 [workspace.dependencies]
+subtle = { version = "2", default-features = false }
+zeroize = { version = "1", default-features = false }
 # Internal crates: keep each requirement equal to that crate's own version.
 spodeian-parallel = { path = "crates/spodeian-parallel", version = "1.1.0" }
 spodeian-cache = { path = "crates/spodeian-cache", version = "1.4.1" }
