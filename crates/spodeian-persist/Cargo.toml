@@ -23,6 +23,8 @@ spodeian-cache = { workspace = true }
 spodeian-web-utils = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+spodeian-cache = { workspace = true, features = ["web"] }
+spodeian-web-utils = { workspace = true, features = ["web"] }
 wasm-bindgen = { workspace = true }
 js-sys = { workspace = true }
 web-sys = { workspace = true }

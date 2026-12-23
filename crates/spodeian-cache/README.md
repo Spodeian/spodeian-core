@@ -44,6 +44,7 @@ if let Some(factors) = cache.get(&"factor_momentum_1d") {
 ```rust,ignore
 use spodeian_cache::PreferentialStore;
 
+// wasm32 needs the `web` feature.
 #[cfg(target_arch = "wasm32")]
 let store = PreferentialStore::open_web("my-app").await?;
 #[cfg(not(target_arch = "wasm32"))]

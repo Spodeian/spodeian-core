@@ -13,6 +13,7 @@
 
 #[cfg(all(feature = "audio-wav", feature = "json"))]
 pub mod audio_meta;
+#[cfg(feature = "build")]
 pub mod dir_walk;
 #[cfg(feature = "jsonl")]
 pub mod jsonl;
@@ -29,6 +30,7 @@ pub use audio_meta::{
     encode_id3v24_tag, encode_vorbis_comment_block, extract_wav_metadata,
     parse_c2pa_jumbf_manifest,
 };
+#[cfg(feature = "build")]
 pub use dir_walk::{Directory, LazyFile};
 #[cfg(feature = "jsonl")]
 pub use jsonl::{export_to_jsonl, import_from_jsonl_bounded};

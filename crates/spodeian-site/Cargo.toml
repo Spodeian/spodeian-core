@@ -14,7 +14,7 @@ workspace = true
 
 [features]
 # The build pipeline, for a project's `xtask`. Never enable it in browser or Worker crates.
-build = ["dep:serde", "dep:serde_json", "dep:spodeian-parallel", "dep:spodeian-web-utils", "dep:toml"]
+build = ["dep:serde", "dep:serde_json", "dep:spodeian-parallel", "dep:spodeian-web-utils", "spodeian-web-utils/build", "dep:toml"]
 # The typed API client's shared part: endpoints, errors, request and response handling.
 client = ["dep:serde", "dep:serde_json"]
 # The same client for apps outside the browser, over `reqwest`.

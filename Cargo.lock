@@ -5397,6 +5397,7 @@ dependencies = [
  "safetensors",
  "serde",
  "serde_json",
+ "spodeian-export",
  "spodeian-parallel",
  "thiserror 2.0.21",
 ]
@@ -5413,11 +5414,9 @@ dependencies = [
  "serde",
  "serde_json",
  "spodeian-leptos-ui",
- "spodeian-persist",
  "spodeian-site",
  "spodeian-telemetry",
  "spodeian-tokens",
- "spodeian-web-utils",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -5551,6 +5550,7 @@ dependencies = [
  "js-sys",
  "pollster",
  "sha2 0.10.9",
+ "spodeian-web-utils",
  "tempfile",
  "tracing",
  "wasm-bindgen",

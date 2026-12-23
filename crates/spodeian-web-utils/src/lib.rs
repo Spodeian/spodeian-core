@@ -9,6 +9,7 @@
 //! interface can tell users the truth instead of assuming success. The original
 //! fire-and-forget functions remain and log their errors.
 
+#[cfg(feature = "build")]
 pub mod pwa;
 
 #[allow(unused_imports)]
@@ -37,7 +38,7 @@ impl std::fmt::Display for WebUtilsError {
 
 impl std::error::Error for WebUtilsError {}
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 fn js_failure(context: &str, value: wasm_bindgen::JsValue) -> WebUtilsError {
     use wasm_bindgen::JsCast;
     let detail = value
@@ -50,7 +51,7 @@ fn js_failure(context: &str, value: wasm_bindgen::JsValue) -> WebUtilsError {
 
 /// Starts a browser download of `blob` named `filename`. The object URL is revoked a
 /// second later: revoking it immediately can cancel the download in some browsers.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 fn download_blob(filename: &str, blob: &web_sys::Blob) -> Result<(), WebUtilsError> {
     use wasm_bindgen::JsCast;
     let window = web_sys::window().ok_or_else(|| WebUtilsError::Unavailable("no window".into()))?;
@@ -81,6 +82,7 @@ fn download_blob(filename: &str, blob: &web_sys::Blob) -> Result<(), WebUtilsErr
 ///
 /// On native targets the file is written to `filename` relative to the working directory.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn try_trigger_text_download(
     filename: &str,
     content: &str,
@@ -109,6 +111,7 @@ pub fn try_trigger_text_download(
 ///
 /// On native targets the file is written to `filename` relative to the working directory.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn try_trigger_binary_download(
     filename: &str,
     bytes: &[u8],
@@ -140,6 +143,7 @@ pub fn try_trigger_binary_download(
 /// should show success only when this returns `Ok`. Native builds have no clipboard
 /// implementation and return [`WebUtilsError::Unavailable`].
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub async fn write_clipboard_text(text: &str) -> Result<(), WebUtilsError> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -165,6 +169,7 @@ pub async fn write_clipboard_text(text: &str) -> Result<(), WebUtilsError> {
 ///
 /// Failures are logged, not returned; prefer [`try_trigger_text_download`].
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn trigger_text_download(filename: &str, content: &str, mime_type: &str) {
     match try_trigger_text_download(filename, content, mime_type) {
         Ok(()) => info!("Started download of '{}'", filename),
@@ -176,6 +181,7 @@ pub fn trigger_text_download(filename: &str, content: &str, mime_type: &str) {
 ///
 /// Failures are logged, not returned; prefer [`try_trigger_binary_download`].
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn trigger_binary_download(filename: &str, bytes: &[u8], mime_type: &str) {
     match try_trigger_binary_download(filename, bytes, mime_type) {
         Ok(()) => info!("Started download of '{}'", filename),
@@ -188,6 +194,7 @@ pub fn trigger_binary_download(filename: &str, bytes: &[u8], mime_type: &str) {
 /// Fire-and-forget: the browser may still refuse the write, and failures are only logged.
 /// Prefer [`write_clipboard_text`], which reports the outcome.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn copy_to_clipboard(text: &str) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -222,6 +229,7 @@ pub enum RuntimeTarget {
 
 impl RuntimeTarget {
     /// Detects the active execution environment at runtime.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
     pub fn detect() -> Self {
         #[cfg(target_arch = "wasm32")]
         {
@@ -253,6 +261,7 @@ impl RuntimeTarget {
 /// Returns `true` when running inside a Tauri v2 desktop/mobile webview (`window.__TAURI_INTERNALS__`
 /// or legacy `window.__TAURI__`), and `false` on standard browsers or native hosts.
 #[doc = "**Stability: Stable** — Tauri v2 runtime detection"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn is_tauri_desktop() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -287,6 +296,7 @@ pub fn is_tauri_desktop() -> bool {
 /// [`WebUtilsError::Unavailable`] outside a Tauri webview (always on native builds),
 /// [`WebUtilsError::Failed`] for invalid JSON arguments or a rejected command.
 #[doc = "**Stability: Unstable** — added in 1.2"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub async fn invoke_tauri_command(command: &str, args_json: &str) -> Result<String, WebUtilsError> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -343,6 +353,7 @@ pub async fn invoke_tauri_command(command: &str, args_json: &str) -> Result<Stri
 
 /// Returns `true` when executing inside a standard browser tab (excluding Tauri webviews and native hosts).
 #[doc = "**Stability: Stable** — browser target detection"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn is_wasm_browser() -> bool {
     matches!(RuntimeTarget::detect(), RuntimeTarget::WebBrowser)
 }
@@ -350,6 +361,7 @@ pub fn is_wasm_browser() -> bool {
 /// Returns `true` when WebGPU (`navigator.gpu` on `wasm32`, or native Vulkan/Metal/DX12 backends)
 /// is potentially available on the current runtime target.
 #[doc = "**Stability: Stable** — WebGPU capability probe"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn has_webgpu_support() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -376,6 +388,7 @@ pub fn has_webgpu_support() -> bool {
 /// Returns logical CPU concurrency (`navigator.hardwareConcurrency` on `wasm32`, or
 /// `std::thread::available_parallelism()` on native targets), clamped to at least `1`.
 #[doc = "**Stability: Stable** — cross-target concurrency probe"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub fn hardware_concurrency() -> usize {
     #[cfg(target_arch = "wasm32")]
     {
@@ -414,6 +427,7 @@ pub fn hardware_concurrency() -> usize {
 /// Native host builds return [`WebUtilsError::Unavailable`] since IPC is only needed across the
 /// webview boundary.
 #[doc = "**Stability: Stable** — Tauri v2 webview IPC helper"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub async fn invoke_tauri_ipc(command: &str, args_json: &str) -> Result<String, WebUtilsError> {
     #[cfg(target_arch = "wasm32")]
     {

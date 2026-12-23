@@ -344,6 +344,7 @@ pub fn install_panic_hook(app_name: &'static str) {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = app_name;
+        #[cfg(feature = "web")]
         console_error_panic_hook::set_once();
     }
 }
@@ -393,6 +394,10 @@ pub fn init_telemetry_with_buffer(
         let filter =
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
 
+        // Without `web` there is no console to write to; the ring buffer still records.
+        #[cfg(not(feature = "web"))]
+        let console_layer = tracing_subscriber::layer::Identity::new();
+        #[cfg(feature = "web")]
         let console_layer = tracing_subscriber::fmt::layer()
             .with_writer(tracing_web::MakeConsoleWriter)
             .without_time()
