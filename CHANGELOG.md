@@ -49,6 +49,8 @@ No API was removed. Some things are stricter; see Changed.
   `spodeian-persist`: `StorageDiagnostics` has serde. `spodeian-site`: so do `Preferences`, `Icon` and `ApiMode`.
 - `tools/local-ci.sh` fails when an ignore in `deny.toml` is past its `review by YYYY-MM-DD` date, and
   `tools/deny-baseline.toml` is a starting `deny.toml`. Both reach every repo with the bump.
+- `tools/local-ci.sh` adds each step's time and result to `.git/local-ci/times.tsv`, so slow steps can be
+  compared across runs.
 
 ### Changed
 
