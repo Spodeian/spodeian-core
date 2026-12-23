@@ -22,6 +22,8 @@ safetensors = ["dep:safetensors"]
 audio-wav = []
 png-card = ["dep:base64", "dep:crc32fast", "dep:miniz_oxide"]
 zip-archive = ["dep:crc32fast", "dep:miniz_oxide"]
+# Native filesystem helpers (`Directory`, `LazyFile`).
+build = []
 
 [dependencies]
 base64 = { workspace = true, optional = true }

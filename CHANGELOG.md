@@ -5,6 +5,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Breaking
+
+For the next major release (6.0.0).
+
+- Browser code is behind a `web` feature in `spodeian-web-utils`, `spodeian-cache` and
+  `spodeian-telemetry`. Turn it on if a wasm32 crate calls their browser functions or wants console
+  logging and panic reports. `spodeian-persist` and `spodeian-ui` turn on what they use, as do
+  `spodeian-leptos-ui`'s `hydrate` and `csr`.
+- `spodeian-web-utils`' `pwa` module and `spodeian-export`'s `Directory` and `LazyFile` need the new
+  `build` feature.
+- `spodeian-leptos-ui` no longer depends on `spodeian-persist` or `spodeian-web-utils`, which it did
+  not use.
+
 ### Changed
 
 - Every crate now states its minimum Rust version (`rust-version = "1.98.1"`).

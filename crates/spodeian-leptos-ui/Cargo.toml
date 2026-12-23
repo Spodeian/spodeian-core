@@ -13,8 +13,8 @@ readme = "README.md"
 # The `site` module. A project picks one of `ssr`, `hydrate` or `csr`, each of which implies it.
 site = ["dep:leptos", "dep:leptos_meta", "dep:spodeian-site"]
 ssr = ["site", "leptos/ssr", "leptos_meta/ssr", "dep:any_spawner", "dep:futures", "dep:hydration_context"]
-hydrate = ["site", "leptos/hydrate"]
-csr = ["site", "leptos/csr"]
+hydrate = ["site", "leptos/hydrate", "spodeian-telemetry/web"]
+csr = ["site", "leptos/csr", "spodeian-telemetry/web"]
 
 # docs.rs builds with `ssr` only, since `csr` and `hydrate` cannot be on together.
 [package.metadata.docs.rs]
@@ -28,8 +28,6 @@ serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true, features = ["std"] }
 spodeian-tokens = { workspace = true }
 spodeian-telemetry = { workspace = true }
-spodeian-persist = { workspace = true }
-spodeian-web-utils = { workspace = true }
 spodeian-site = { workspace = true, optional = true }
 leptos = { version = "0.8", optional = true }
 leptos_meta = { version = "0.8", optional = true }
