@@ -379,6 +379,13 @@ mod tests {
 
         let file = LazyFile::new("test.txt".to_string());
         file.set_content(Some("Hello World".to_string())).unwrap();
+        // Content is set once, and its kind (text or binary) with it.
+        for again in [Some(String::new()), None] {
+            assert!(matches!(
+                file.set_content(again),
+                Err(crate::ExportError::ContentAlreadySet(_))
+            ));
+        }
         let json = serde_json::to_string(&file).unwrap();
         assert_eq!(json, "\"Hello World\"");
     }

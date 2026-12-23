@@ -3,6 +3,7 @@
 //! **Stability: Experimental**
 //!
 //! **Contexts: browser**
+// no-cover-file: wasm32 only; the wasm browser tests run it
 
 /// Browser preference storage, system detection and document application.
 ///

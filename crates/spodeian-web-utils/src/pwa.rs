@@ -536,6 +536,8 @@ mod tests {
     #[test]
     fn placeholder_check_warns_in_dev_and_fails_in_production() {
         let dir = tempfile::tempdir().unwrap();
+        let missing = check_placeholders(&[dir.path().join("gone.html")], false);
+        assert!(missing.unwrap_err().to_string().contains("gone.html"));
         let page = dir.path().join("index.html");
         std::fs::write(
             &page,

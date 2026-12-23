@@ -11,6 +11,7 @@
 //! Immediate-mode UIs (egui) poll [`WebStateStore::take_loaded`] and
 //! [`WebStateStore::take_outcome`] each frame; the `on_change` callback passed to
 //! [`WebStateStore::open`] can request a repaint so those results are picked up promptly.
+// no-cover-file: wasm32 only; the wasm browser tests run it
 
 use crate::StorageError;
 pub use crate::app_store::SaveOutcome;
