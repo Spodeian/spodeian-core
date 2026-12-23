@@ -99,9 +99,17 @@ pub fn apply_prefs(ctx: &Context, site: &SiteManifest, prefs: &Preferences) {
         let factor = if prefs.dyslexia { 1.5 } else { 1.0 / 1.5 };
         ctx.all_styles_mut(|style| style.spacing.item_spacing *= factor);
         #[cfg(feature = "dyslexia-font")]
-        set_dyslexia_font(ctx, prefs.dyslexia);
+        if !prefs.dyslexia {
+            set_dyslexia_font(ctx, false);
+        }
         applied.dyslexia = prefs.dyslexia;
         changed = true;
+    }
+    // Every frame while on, since an app's own `set_fonts` would drop it. egui ignores a font
+    // it already has.
+    #[cfg(feature = "dyslexia-font")]
+    if prefs.dyslexia {
+        set_dyslexia_font(ctx, true);
     }
     if scale != applied.font_scale {
         ctx.set_zoom_factor(scale);
@@ -118,7 +126,7 @@ pub fn apply_prefs(ctx: &Context, site: &SiteManifest, prefs: &Preferences) {
 
 /// The name the embedded font is registered under.
 #[cfg(feature = "dyslexia-font")]
-const DYSLEXIA_FONT: &str = "Atkinson Hyperlegible";
+const DYSLEXIA_FONT: &str = "sk-atkinson-hyperlegible";
 
 /// Puts Atkinson Hyperlegible (SIL OFL 1.1, `assets/`) first for proportional text, or takes it
 /// out again, keeping the app's other fonts.
@@ -178,7 +186,7 @@ pub fn prefs_menu(ui: &mut Ui, prefs: &mut Preferences) -> bool {
             ui.radio_value(&mut prefs.motion, motion, label);
         }
         ui.separator();
-        ui.checkbox(&mut prefs.dyslexia, "Dyslexia-friendly type");
+        ui.checkbox(&mut prefs.dyslexia, "Dyslexia-friendly text");
         // Applied on release: zooming mid-drag would move the slider under the pointer.
         let dragging = egui::Id::unique("sk-text-size");
         let mut scale = ui
@@ -477,6 +485,21 @@ mod tests {
         frame(&on);
         frame(&on);
         assert_eq!(first(), DYSLEXIA_FONT);
+        // The app replaces its fonts while the mode is on.
+        frame(&on);
+        ctx.set_fonts(egui::FontDefinitions::default());
+        for _ in 0..3 {
+            frame(&on);
+        }
+        assert_eq!(first(), DYSLEXIA_FONT);
+        ctx.set_fonts({
+            let mut own = ctx.fonts(|fonts| fonts.definitions().clone());
+            own.families
+                .entry(egui::FontFamily::Name("brand".into()))
+                .or_default()
+                .push("Hack".to_owned());
+            own
+        });
         frame(&off);
         frame(&off);
         assert_eq!(first(), usual);
