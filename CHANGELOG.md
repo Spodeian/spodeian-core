@@ -10,7 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 New API in most crates. `spodeian-parallel` is 1.1.0, `spodeian-tokens` and `spodeian-telemetry` 1.3.0,
 `spodeian-ui` 1.5.0, `spodeian-site` and `spodeian-leptos-ui` 0.3.2, `spodeian-persist` 0.2.2, `spodeian-audit`
 0.1.1, and `spodeian-cache`, `spodeian-export`, `spodeian-provenance` and `spodeian-web-utils` go up one patch.
-No API was removed. Two things are stricter; see Changed.
+No API was removed. Some things are stricter; see Changed.
 
 ### Added
 
@@ -24,8 +24,7 @@ No API was removed. Two things are stricter; see Changed.
   and `ctx.request_repaint()`, plus `web::release_focus_for(canvas_id)` to key web
   surfaces by `canvas_id` instead of a single `OnceCell`.
 - `spodeian-site`: `rt::spawn_background` for `Send` background futures outside a Tokio
-  runtime; `spodeian-persist`: `StoreHandle::flush`; `spodeian-telemetry`: `server` feature
-  to disable the global `RingBufferLayer`.
+  runtime; `spodeian-telemetry`: `server` feature to disable the global `RingBufferLayer`.
 - `spodeian-parallel`: `par_map_min`, `par_for_each_min`, `recommended_threads`, and
   `init_pool_for_env` (respecting `RAYON_NUM_THREADS` and `LOCAL_CI_SLOTS`), plus
   parallel execution in `spodeian-site::build::finalise`, `spodeian-audit::audit_workspace`,
@@ -56,14 +55,19 @@ No API was removed. Two things are stricter; see Changed.
 - `spodeian-site`: the account, profile and moderation routes refuse a request body with a field they do
   not know. Core's own pages send none; a project with its own client should check what it sends.
 - `spodeian-parallel`: on the web, and without the `parallel` feature, slice methods now need `Sync` items to
-  read and `Send` items to sort, as native builds with the feature always did.
+  read and `Send` items to change or sort, and sort closures must be `Fn + Sync`, as native builds with the
+  feature always did.
+- `spodeian-site`: `xtask check` and `build` fail for a Worker project whose preview shares a binding with
+  production, and an unknown `SITE_ENV` is an error.
+- `spodeian-ui`: `site::draft` is left out of builds with `--cfg spodeian_production`.
+- `spodeian-web-utils`: `pwa::populate_service_worker` returns `Ok(None)` when `sw.js` has no `'__BUILD_ID__'`
+  to fill in. It still writes the list of files to cache.
 - `spodeian-tokens`: a stored `FontScale` outside the allowed range is brought into it when read.
 
 ### Fixed
 
-- `spodeian-site`: `rt::spawn` now runs cleanly when called outside a `tokio::task::LocalSet`;
-  `spodeian-persist`: native `StoreHandle<T>` now runs atomic `.tmp` write + `fsync` off the UI
-  thread on a dedicated background writer thread.
+- `spodeian-site`: `rt::spawn` no longer panics outside a Tokio runtime: it runs the task there and
+  then, blocking until it ends. Inside a runtime it still needs a `tokio::task::LocalSet`.
 - `spodeian-parallel`: sequential/`wasm32` fallback `par_sort` / `par_sort_by` now use
   stable sorting and align `Send`/`Sync` bounds with Rayon; `spodeian-web-utils::pwa::populate_service_worker_with_exclusions`
   skips reading/hashing assets when `'__BUILD_ID__'` is already substituted; `spodeian-site::guard`

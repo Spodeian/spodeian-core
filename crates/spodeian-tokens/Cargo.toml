@@ -23,5 +23,6 @@ serde = { version = "1.0", default-features = false, features = ["alloc", "deriv
 libm = "0.2"
 
 [dev-dependencies]
+ron = "0.12"
 serde_json = { workspace = true }
 proptest = { workspace = true }
