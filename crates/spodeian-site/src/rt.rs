@@ -172,7 +172,7 @@ pub async fn sleep(duration: Duration) {
 
 /// Spawns a `!Send` task onto the current runtime.
 ///
-/// Native callers inside Tokio must be in a [`tokio::task::LocalSet`]. Outside Tokio this blocks
+/// Native callers inside Tokio must be in a `tokio::task::LocalSet`. Outside Tokio this blocks
 /// until `future` ends: from a UI thread use [`spawn_background`].
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**

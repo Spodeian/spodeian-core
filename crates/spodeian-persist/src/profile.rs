@@ -161,11 +161,7 @@ pub fn import_profile_blob<T: DeserializeOwned>(
 pub async fn request_storage_persistence() -> Option<bool> {
     #[cfg(target_arch = "wasm32")]
     {
-        let window = web_sys::window()?;
-        let storage = window.navigator().storage();
-        let promise = storage.persist().ok()?;
-        let val = wasm_bindgen_futures::JsFuture::from(promise).await.ok()?;
-        val.as_bool()
+        spodeian_cache::web::request_persistent_storage().await.ok()
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

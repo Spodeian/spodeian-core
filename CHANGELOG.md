@@ -24,7 +24,8 @@ For the next major release (6.0.0).
   `deserialize_with_fallback` returns `StorageError`.
 - `spodeian-web-utils`' `pwa` placeholder scan (`PLACEHOLDER_ATTR`, `PlaceholderMatch`,
   `find_placeholders`, `check_placeholders`) is gone: use `spodeian_site::guard`, which also reports
-  an unterminated attribute.
+  an unterminated attribute. Its `check_placeholders` takes `(name, html)` pairs and only returns
+  what it found, so a caller must read its own files and fail a production build itself.
 - `CliAccessibility::new(plain, json, no_color_flag)` is now
   `CliAccessibility { plain, json, no_color: no_color_flag }.resolve()`.
 - `spodeian_leptos_ui::generate_json_ld_webapp` takes a `WebApp` with named fields.
@@ -78,6 +79,8 @@ For the next major release (6.0.0).
 
 - `spodeian-tokens` has `normalize_shortcut_hint` and `detect_shortcut_conflicts`; the egui and
   Leptos kits now share them.
+- `CliAccessibility` implements `Default`.
+- `estimate_storage_quota` and `request_storage_persistence` also answer in a Web Worker.
 - `trigger_text_download_or_log`, `trigger_binary_download_or_log` and `copy_to_clipboard_or_log`
   in `spodeian-web-utils`. The old names stay.
 
