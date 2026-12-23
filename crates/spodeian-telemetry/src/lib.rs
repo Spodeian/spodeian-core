@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Universal telemetry, logging, in-memory diagnostic buffer, and panic capture system.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -441,23 +442,36 @@ pub fn init_default() {
 /// Performance metric breakdown for a single subsystem telemetry channel.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TelemetryChannelMetric {
+    /// Name of the channel.
     pub name: String,
+    /// Operations recorded on it.
     pub count: usize,
+    /// Latency in milliseconds.
     pub latency_ms: f64,
+    /// Short state label; `Healthy` or `Optimal` draws green, anything else amber.
     pub status: String,
 }
 
 /// Shared structured performance telemetry snapshot consumed by UI dashboard modals and exporters.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TelemetryDashboardData {
+    /// Heading of the dashboard.
     pub title: String,
+    /// When the snapshot was taken, as a Unix timestamp.
     pub timestamp_utc: i64,
+    /// Seconds the process has been running.
     pub uptime_secs: u64,
+    /// Operations recorded across all channels.
     pub total_operations: usize,
+    /// Share of operations that succeeded, as a percentage.
     pub success_rate: f64,
+    /// Operations per second.
     pub throughput_ops_sec: f64,
+    /// Memory in use, in megabytes.
     pub memory_mb: f64,
+    /// Name of the storage backend in use; empty hides the line.
     pub active_backend: String,
+    /// Per-channel breakdown.
     pub channels: Vec<TelemetryChannelMetric>,
 }
 

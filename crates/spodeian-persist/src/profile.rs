@@ -13,8 +13,11 @@ const BUNDLE_MAGIC: &[u8; 8] = b"SPODPROF";
 /// Browser or host storage quota snapshot returned by [`estimate_storage_quota`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageQuotaInfo {
+    /// Bytes in use.
     pub usage_bytes: u64,
+    /// Bytes allowed.
     pub quota_bytes: u64,
+    /// Whether the data is protected from eviction, when known.
     pub persisted: Option<bool>,
 }
 
@@ -41,22 +44,32 @@ impl StorageQuotaInfo {
 /// Receipt record bundled alongside user profiles (e.g. intake/withdrawal receipts).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReceiptRecord {
+    /// Id of the receipt.
     pub id: String,
+    /// What the receipt is for.
     pub kind: String,
+    /// When it was made, as a Unix timestamp.
     pub created_at_unix: u64,
+    /// Token that withdraws the submission, if there is one.
     #[serde(default)]
     pub withdrawal_token: Option<String>,
+    /// The receipt's content, as JSON.
     pub payload_json: String,
 }
 
 /// Verified profile + receipts archive payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileBundle<T> {
+    /// Version of the archive's shape.
     pub schema_version: u32,
+    /// When it was exported, as a Unix timestamp.
     pub exported_at_unix: u64,
+    /// The exported profile.
     pub profile: T,
+    /// Receipts exported with it.
     #[serde(default)]
     pub receipts: Vec<ReceiptRecord>,
+    /// SHA-256 over the archive's content, in hex.
     pub sha256: String,
 }
 

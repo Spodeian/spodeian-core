@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 //! Static Spodeian ecosystem auditor verifying business-practice alignment, license-vs-income
 //! scope, mandatory legal/privacy routes, policy version alignment, AI-content disclosure,
 //! marketing health-claim lints, essential-only cookies, safe DOM/CSP headers,
@@ -17,34 +18,49 @@ use thiserror::Error;
 /// Target product & monetization scope governing what audit rules apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectScope {
+    /// An application.
     App,
+    /// A website.
     Website,
+    /// A commercial product: license scope rules apply.
     CommercialForProfit,
+    /// A non-profit project.
     NonProfit,
+    /// A personal project with no income: legal routes, policy documents and AI disclosure are not
+    /// required.
     ZeroIncomePersonal,
 }
 
 /// Severity of an [`AuditFinding`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FindingSeverity {
+    /// Fails the audit.
     Error,
+    /// Reported without failing the audit.
     Warning,
 }
 
 /// A single static audit finding tied to a rule code and virtual or filesystem path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditFinding {
+    /// Stable rule code, such as `AUDIT_WEAK_CSP`.
     pub rule_id: String,
+    /// Whether the finding fails the audit.
     pub severity: FindingSeverity,
+    /// File the finding is in, or a placeholder such as `<export>`.
     pub path: String,
+    /// What is wrong, for a person to read.
     pub message: String,
 }
 
 /// Aggregated audit outcome returned by [`audit_virtual_files`] or `audit_workspace` (native only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditReport {
+    /// Project scope the rules are applied for.
     pub scope: ProjectScope,
+    /// Number of files the audit was given.
     pub files_scanned: usize,
+    /// Everything the rules reported.
     pub findings: Vec<AuditFinding>,
 }
 
@@ -62,8 +78,10 @@ impl AuditReport {
 /// Errors loading or parsing `spodeian-audit.toml` or walking workspace directories.
 #[derive(Debug, Error)]
 pub enum AuditError {
+    /// Reading a file or directory failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// `spodeian-audit.toml` is not a valid configuration.
     #[error("invalid spodeian-audit.toml configuration: {0}")]
     ConfigParse(#[from] toml::de::Error),
 }
@@ -72,9 +90,14 @@ pub enum AuditError {
 /// and optional expected version (also verified against `<NAME>_VERSION` constants in code).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyVersionCheck {
+    /// Name of the policy, also the prefix of its `<NAME>_VERSION` constant.
     pub name: String,
+    /// Route the app or site must link.
     pub route: String,
+    /// Path of the policy's markdown document.
     pub document_path: String,
+    /// Version the document must state; if unset, a `<NAME>_VERSION` constant in code must match
+    /// the version the document states.
     #[serde(default)]
     pub expected_version: Option<String>,
 }
@@ -83,21 +106,40 @@ pub struct PolicyVersionCheck {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuditConfig {
+    /// Project scope the rules are applied for.
     pub scope: ProjectScope,
+    /// Crate names or `prefix*` patterns allowed under any license in a commercial scope;
+    /// `workspace` waives the workspace license check.
     pub first_party_commercial_allow: Vec<String>,
+    /// Crates published as SDKs: they need a permissive license and must not depend on `spodeian-*`
+    /// or `sml-*` crates.
     pub public_sdk_crates: Vec<String>,
+    /// In a commercial scope, lets a crate itself declare an LGPL license.
     pub allow_dynamic_lgpl_on_desktop: bool,
+    /// Routes every project except a zero-income one must have.
     pub require_legal_routes: Vec<String>,
+    /// Checks that `Set-Cookie` headers in Rust code use `__Host-`, `HttpOnly` and `Secure`.
     pub essential_cookies_only: bool,
+    /// Reports known third-party trackers.
     pub ban_third_party_scripts: bool,
+    /// Reports `.set_inner_html(` calls, `inner_html=` not set from an upper-case constant, and
+    /// `'unsafe-inline'` or `'unsafe-eval'` in `_headers`.
     pub ban_runtime_inner_html: bool,
+    /// Requires hardened features where `spodeian-crypto` turns defaults off.
     pub require_constant_time_crypto: bool,
+    /// Requires a machine-readable AI-generated marker in export paths.
     pub require_ai_content_disclosure: bool,
+    /// Strings that count as such a marker, matched without regard to case.
     pub ai_disclosure_markers: Vec<String>,
+    /// Policies whose route, document and version are checked.
     pub require_policy_documents: Vec<PolicyVersionCheck>,
+    /// Reports unverified health and medical claims.
     pub lint_health_claims: bool,
+    /// Phrases that count as such a claim.
     pub banned_claim_phrases: Vec<String>,
+    /// Path prefixes the claim lint skips.
     pub claim_lint_ignore_paths: Vec<String>,
+    /// Reports a noncommercial workspace license in a commercial scope.
     pub check_workspace_license_consistency: bool,
 }
 

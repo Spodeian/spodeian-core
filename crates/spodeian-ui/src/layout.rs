@@ -19,9 +19,13 @@ use egui::Ui;
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenConstraints {
+    /// Narrower than 800 points.
     pub is_mobile: bool,
+    /// Narrower than 650 points.
     pub is_mobile_portrait: bool,
+    /// Shorter than 530 points, or narrower than 350.
     pub is_tight_height: bool,
+    /// Narrower than 330 points, or shorter than 490.
     pub is_ultra_tight: bool,
 }
 

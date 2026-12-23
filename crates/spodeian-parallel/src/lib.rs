@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Zero-overhead parallel iteration facade with transparent sequential fallback.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -192,7 +193,9 @@ pub mod prelude {
 mod fallback {
     /// Trait for converting a collection into a parallel iterator (sequential on WASM).
     pub trait IntoParallelIterator {
+        /// Element yielded.
         type Item;
+        /// The sequential iterator standing in for a parallel one.
         type Iter: Iterator<Item = Self::Item>;
 
         /// Converts `self` into an iterator.
@@ -211,7 +214,9 @@ mod fallback {
 
     /// Trait for converting a reference to a collection into a parallel iterator (sequential on WASM).
     pub trait IntoParallelRefIterator<'data> {
+        /// Element yielded.
         type Item;
+        /// The sequential iterator standing in for a parallel one.
         type Iter: Iterator<Item = Self::Item>;
 
         /// Creates a borrowed iterator over `self`.
@@ -233,7 +238,9 @@ mod fallback {
 
     /// Trait for converting a mutable reference to a collection into a parallel iterator (sequential on WASM).
     pub trait IntoParallelRefMutIterator<'data> {
+        /// Element yielded.
         type Item;
+        /// The sequential iterator standing in for a parallel one.
         type Iter: Iterator<Item = Self::Item>;
 
         /// Creates a mutable borrowed iterator over `self`.

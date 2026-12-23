@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Universal web DOM interaction utilities for Spodeian applications.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0

@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Shared Web & Leptos UI primitives, accessibility helpers, and view models.
 //!
 //! Designed to be consumed directly by Leptos frontends (`efficient-leptos-template`,
@@ -167,7 +168,9 @@ pub fn get_initial_dyslexia() -> bool {
 /// Target endpoint chosen by [`should_wrap_modal_tab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabWrapTarget {
+    /// Move focus to the first control.
     First,
+    /// Move focus to the last control.
     Last,
 }
 
@@ -266,16 +269,22 @@ pub fn trap_tab_within_element(modal_id: &str, shift_key: bool) -> bool {
 /// Presentation view-model for a dashboard KPI metric card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KpiCardSpec {
+    /// Name of the metric.
     pub label: String,
+    /// Value, already formatted.
     pub value: String,
+    /// Line under the value.
     pub subtext: String,
+    /// CSS colour of the card's accent.
     pub accent_color: String,
 }
 
 /// Structured shortcut entry displayed in Help and Shortcuts modals.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutEntry {
+    /// Key or key combination, as shown.
     pub keys: String,
+    /// What it does.
     pub description: String,
 }
 
@@ -301,8 +310,11 @@ pub fn default_web_shortcuts() -> Vec<ShortcutEntry> {
 /// Recoverable error-boundary view model rendered when a reactive subtree fails.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBoundaryRecovery {
+    /// Heading of the error view.
     pub title: String,
+    /// What happened, in one or two sentences.
     pub summary: String,
+    /// The error messages, blank ones left out.
     pub details: Vec<String>,
 }
 
@@ -347,8 +359,11 @@ impl ErrorBoundaryRecovery {
 /// Formatted single row in a telemetry summary view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelemetrySummaryRow {
+    /// Name of the metric.
     pub label: String,
+    /// Value, already formatted.
     pub value: String,
+    /// Context for the value.
     pub note: String,
 }
 
@@ -410,14 +425,23 @@ pub fn telemetry_kpi_cards(metrics: &TelemetryMetrics) -> Vec<KpiCardSpec> {
 /// Captures KPI cards and tabular summary rows from [`TelemetryMetrics`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelemetrySummary {
+    /// Seconds since telemetry was initialised; 0 if it never was.
     pub uptime_secs: u64,
+    /// Uptime formatted for display.
     pub uptime_label: String,
+    /// Events logged this session.
     pub total_events: u64,
+    /// Warnings logged this session.
     pub warnings: u64,
+    /// Errors logged this session.
     pub errors: u64,
+    /// Entries now in the log buffer.
     pub buffered_entries: usize,
+    /// Most entries the buffer holds.
     pub buffer_capacity: usize,
+    /// The metric cards.
     pub cards: Vec<KpiCardSpec>,
+    /// The same metrics as table rows.
     pub rows: Vec<TelemetrySummaryRow>,
 }
 

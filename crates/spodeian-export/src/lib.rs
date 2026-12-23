@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Universal serialization, columnar table parsing, and multi-format export engine.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -46,9 +47,14 @@ pub use zip_archive::{pack_zip_entries, unpack_zip_bounded};
 /// Strict decompression and entry-count bounds preventing archive/zlib bombs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArchiveUnpackLimits {
+    /// Largest allowed ratio of unpacked to packed size, checked for each entry over 1 KiB
+    /// unpacked.
     pub max_compression_ratio: f64,
+    /// Largest allowed unpacked size of the whole archive.
     pub max_total_bytes: u64,
+    /// Largest allowed unpacked size of one entry.
     pub max_entry_bytes: u64,
+    /// Largest allowed number of entries.
     pub max_entries: usize,
 }
 
@@ -71,37 +77,47 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum ExportError {
+    /// JSON could not be written or read.
     #[cfg(any(feature = "json", feature = "jsonl"))]
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// BSON could not be written.
     #[cfg(feature = "bson")]
     #[error("BSON serialization error: {0}")]
     BsonSer(#[from] bson::ser::Error),
 
+    /// BSON could not be read.
     #[cfg(feature = "bson")]
     #[error("BSON deserialization error: {0}")]
     BsonDe(#[from] bson::de::Error),
 
+    /// SafeTensors data could not be written or read.
     #[cfg(feature = "safetensors")]
     #[error("SafeTensors error: {0}")]
     SafeTensors(String),
 
+    /// CSV or TSV input was not valid.
     #[error("CSV parse error: {0}")]
     Csv(String),
 
+    /// Audio data or settings were not valid.
     #[error("Audio format error: {0}")]
     Audio(String),
 
+    /// Reading or writing failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Unpacking would pass a size, ratio or entry-count limit.
     #[error("Decompression limit exceeded: {0}")]
     DecompressionLimitExceeded(String),
 
+    /// The archive is malformed or unsupported, or too large for ZIP.
     #[error("Invalid archive structure: {0}")]
     InvalidArchive(String),
 
+    /// An entry's path would escape the destination.
     #[error("Unsafe archive entry path: {0}")]
     UnsafeArchivePath(String),
 
@@ -109,14 +125,20 @@ pub enum ExportError {
     #[error("cannot set file content: {0}")]
     ContentAlreadySet(&'static str),
 
+    /// The bytes are not a valid PNG.
     #[error("Invalid PNG structure: {0}")]
     InvalidPng(String),
 
+    /// The image is larger than allowed.
     #[error("Image dimensions {width}x{height} exceed limit {max_width}x{max_height}")]
     ImageDimensionsExceeded {
+        /// Width of the image, in pixels.
         width: u32,
+        /// Height of the image, in pixels.
         height: u32,
+        /// Largest width allowed.
         max_width: u32,
+        /// Largest height allowed.
         max_height: u32,
     },
 }

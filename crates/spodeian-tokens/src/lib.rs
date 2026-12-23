@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Ecosystem Design Tokens, WCAG 2.1 Accessibility & Typography (`spodeian-tokens`).
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -48,13 +49,17 @@ fn sin(x: f64) -> f64 {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum ThemeMode {
+    /// Dark theme.
     #[default]
     #[cfg_attr(feature = "serde", serde(alias = "Dark"))]
     Dark,
+    /// Light theme.
     #[cfg_attr(feature = "serde", serde(alias = "Light"))]
     Light,
+    /// High-contrast dark theme.
     #[cfg_attr(feature = "serde", serde(alias = "HighContrastDark"))]
     HighContrastDark,
+    /// High-contrast light theme.
     #[cfg_attr(feature = "serde", serde(alias = "HighContrastLight"))]
     HighContrastLight,
 }
@@ -159,9 +164,13 @@ impl core::str::FromStr for ThemeMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ColorRgba {
+    /// Red channel.
     pub r: u8,
+    /// Green channel.
     pub g: u8,
+    /// Blue channel.
     pub b: u8,
+    /// Alpha channel; 255 is opaque.
     pub a: u8,
 }
 
@@ -233,13 +242,21 @@ impl ColorRgba {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct EguiPaletteRgba {
+    /// Page background.
     pub background: [u8; 4],
+    /// Cards and panels.
     pub surface: [u8; 4],
+    /// Borders and dividers.
     pub border: [u8; 4],
+    /// Main text.
     pub text_primary: [u8; 4],
+    /// Muted text.
     pub text_secondary: [u8; 4],
+    /// Links, focus and primary actions.
     pub accent: [u8; 4],
+    /// Errors.
     pub error: [u8; 4],
+    /// Success states.
     pub success: [u8; 4],
 }
 
@@ -248,13 +265,21 @@ pub struct EguiPaletteRgba {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ThemePalette {
+    /// Page background.
     pub background: ColorRgba,
+    /// Cards and panels.
     pub surface: ColorRgba,
+    /// Borders and dividers.
     pub border: ColorRgba,
+    /// Main text.
     pub text_primary: ColorRgba,
+    /// Muted text.
     pub text_secondary: ColorRgba,
+    /// Links, focus and primary actions.
     pub accent: ColorRgba,
+    /// Errors.
     pub error: ColorRgba,
+    /// Success states.
     pub success: ColorRgba,
 }
 
@@ -444,9 +469,11 @@ pub fn theme_stylesheet(prefix: &str) -> String {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum MotionPreference {
+    /// Full animation.
     #[default]
     #[cfg_attr(feature = "serde", serde(alias = "Full"))]
     Full,
+    /// Reduced animation.
     #[cfg_attr(feature = "serde", serde(alias = "Reduced"))]
     Reduced,
 }
@@ -554,9 +581,13 @@ impl Default for FontScale {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ScreenBreakpoints {
+    /// Narrower than 768.
     pub is_mobile: bool,
+    /// Narrower than 650 and at least as tall as wide.
     pub is_mobile_portrait: bool,
+    /// From 768 up to 1024 wide.
     pub is_tablet: bool,
+    /// 1024 wide or more.
     pub is_desktop: bool,
 }
 
@@ -602,8 +633,11 @@ pub enum ColorblindMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CandlestickColors {
+    /// A rise.
     pub up: ColorRgba,
+    /// A fall.
     pub down: ColorRgba,
+    /// No change.
     pub neutral: ColorRgba,
 }
 

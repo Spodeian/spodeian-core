@@ -9,11 +9,17 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DocTruthConfig {
+    /// Checks that nothing private is named.
     pub is_public_repo: bool,
+    /// Skips the template-residue check, as this repository is a template.
     pub is_template_repo: bool,
+    /// Strings a public repository must not contain.
     pub private_markers: Vec<String>,
+    /// Strings left over from a template that a real project must not contain.
     pub template_residue_markers: Vec<String>,
+    /// Checks the README against the workspace members.
     pub check_workspace_members: bool,
+    /// Checks that relative Markdown links resolve.
     pub check_relative_links: bool,
 }
 

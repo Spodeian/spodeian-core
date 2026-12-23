@@ -387,6 +387,7 @@ impl IndexedDbStore {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    /// Closes the database connection.
     pub fn close(&self) {
         self.db.close();
     }
@@ -452,6 +453,7 @@ impl IndexedDbMultiStore {
             .map_err(|e| js_error("committing multi-store transaction", e))
     }
 
+    /// Closes the database connection.
     pub fn close(&self) {
         self.db.close();
     }
@@ -597,7 +599,9 @@ impl LocalStorageStore {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct StorageEstimate {
+    /// Bytes in use, as the browser estimates them.
     pub usage_bytes: f64,
+    /// Bytes the browser allows.
     pub quota_bytes: f64,
 }
 
