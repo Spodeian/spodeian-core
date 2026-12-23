@@ -37,6 +37,8 @@ spodeian-parallel = { workspace = true }
 thiserror = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
+# Tests cover the `build` feature too.
+spodeian-export = { path = ".", features = ["build"] }
 criterion = { workspace = true }
 proptest = { workspace = true }
 

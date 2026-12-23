@@ -13,6 +13,10 @@ For the next major release (6.0.0).
   `spodeian-telemetry`. Turn it on if a wasm32 crate calls their browser functions or wants console
   logging and panic reports. `spodeian-persist` and `spodeian-ui` turn on what they use, as do
   `spodeian-leptos-ui`'s `hydrate` and `csr`.
+- On wasm32 without `web` these are gone: `PreferentialStore`, `AsyncTieredStore` and the
+  `spodeian_cache::web` module; `spodeian-web-utils`' download, clipboard and Tauri functions,
+  `RuntimeTarget::detect`, `is_wasm_browser`, `has_webgpu_support` and `hardware_concurrency`.
+  `init_telemetry` still runs, but writes no console output or panic report, including in a Worker.
 - `spodeian-web-utils`' `pwa` module and `spodeian-export`'s `Directory` and `LazyFile` need the new
   `build` feature.
 - `spodeian-leptos-ui` no longer depends on `spodeian-persist` or `spodeian-web-utils`, which it did

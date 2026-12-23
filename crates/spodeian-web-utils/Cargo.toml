@@ -33,5 +33,7 @@ workspace = true
 wasm-bindgen-test = { workspace = true }
 
 [dev-dependencies]
+# Tests cover the `build` feature too.
+spodeian-web-utils = { path = ".", features = ["build"] }
 pollster = { workspace = true }
 tempfile = "3"
