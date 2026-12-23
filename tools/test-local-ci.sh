@@ -175,6 +175,7 @@ kill $! && rm -r "$LOCAL_CI_SLOT_DIR/2"
 
 # A build that ran out of memory is tried once more with half the jobs; a real failure is not.
 OOM=1 LOCAL_CI_MEMINFO=none run --quick || fail "an out-of-memory failure passes on the retry"
+grep -qE $'\t(quick|full)\t[0-9]+\tpass\toom$' .git/local-ci/times.tsv || fail "records what the step cost"
 grep -q '^RETRY oom' "$tmp/out" && grep -q '^PASS oom' "$tmp/out" || fail "and says it retried"
 [ "$(sed -n 2p "$JOBS.oom")" = $((cores > 1 ? cores / 2 : 1)) ] || fail "with half the jobs"
 if BROKEN=1 run --quick; then fail "a real failure still fails"; fi

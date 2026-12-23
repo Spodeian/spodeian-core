@@ -153,8 +153,10 @@ pub async fn sleep(duration: Duration) {
     tokio::time::sleep(duration).await;
 }
 
-/// Spawns a `!Send` task onto the current runtime, or runs it on a local runtime when called
-/// outside Tokio.
+/// Spawns a `!Send` task onto the current runtime.
+///
+/// Native callers inside Tokio must be in a [`tokio::task::LocalSet`]. Outside Tokio this blocks
+/// until `future` ends: from a UI thread use [`spawn_background`].
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
 #[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
@@ -167,7 +169,7 @@ pub fn spawn(future: impl Future<Output = ()> + 'static) {
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::task::spawn_local(future);
         } else if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
+            .enable_all()
             .build()
         {
             let local = tokio::task::LocalSet::new();
@@ -192,7 +194,7 @@ pub fn spawn_background(future: impl Future<Output = ()> + Send + 'static) {
         } else {
             std::thread::spawn(move || {
                 if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_time()
+                    .enable_all()
                     .build()
                 {
                     runtime.block_on(future);

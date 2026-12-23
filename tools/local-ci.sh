@@ -169,6 +169,9 @@ _run() { # reusable? name command...
     echo "RETRY $name (out of memory, see $log.oom; now $CARGO_BUILD_JOBS jobs)"
     "$@" >"$log" 2>&1 && ok=1
   fi
+  # What each step cost, across runs and worktrees: shows which one to make faster next.
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%FT%T)" "${_sha:0:7}" "$([ $_quick = 1 ] && echo quick || echo full)" \
+    "$((SECONDS - start))" "$([ $ok = 1 ] && echo pass || echo fail)" "$name" >>"$_records/times.tsv"
   if [ $ok = 1 ]; then
     echo "PASS $name ($((SECONDS - start))s)"
     [ "$reuse" = 1 ] && _unchanged && : >"$_records/steps/$key"

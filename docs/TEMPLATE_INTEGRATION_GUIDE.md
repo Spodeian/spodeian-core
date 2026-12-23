@@ -1,7 +1,7 @@
 # Spodeian Template & Ecosystem Integration Guide
 
 How the two application templates, `efficient-leptos-template` and `efficient-egui-template`,
-use the `spodeian-core` crates. The snippets match core v5.1.0.
+use the `spodeian-core` crates. The snippets match core v5.2.0.
 
 ---
 
@@ -25,18 +25,18 @@ depend on the crates you use. The templates declare them once, in the root `Carg
 ```toml
 [workspace.dependencies]
 # Both templates
-spodeian-parallel  = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^1.0.0" }
-spodeian-tokens    = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^1.2.0" }
-spodeian-telemetry = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^1.2.0" }
-spodeian-export    = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^2.1.1" }
-spodeian-web-utils = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^1.3.1" }
-spodeian-persist   = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^0.2.1" }
-spodeian-leptos-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^0.3.1" }
+spodeian-parallel  = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.1.0" }
+spodeian-tokens    = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.3.0" }
+spodeian-telemetry = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.3.0" }
+spodeian-export    = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^2.1.2" }
+spodeian-web-utils = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.3.2" }
+spodeian-persist   = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^0.2.2" }
+spodeian-leptos-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^0.3.2" }
 # Leptos template
-spodeian-cache     = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^1.4.0" }
+spodeian-cache     = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.4.1" }
 # egui template
-spodeian-ui        = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^1.4.0" }
-spodeian-site      = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^0.3.1" }
+spodeian-ui        = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.5.0" }
+spodeian-site      = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^0.3.2" }
 ```
 
 A member crate then takes what it needs, with the features it needs:
