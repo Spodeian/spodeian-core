@@ -9,13 +9,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 - Every crate now states its minimum Rust version (`rust-version = "1.98.1"`).
 - Shared dependencies (`serde`, `serde_json`, `thiserror`, `tracing`, `sha2`) no longer turn their
-  default features on for the whole workspace; each crate asks for what it needs.
+  default features on for the whole workspace; each crate asks for what it needs. `tracing`'s
+  `attributes` feature is no longer switched on for you; ask for it if you use `#[instrument]`.
 - `spodeian-parallel` has a `std` feature, implied by `parallel`. The crate is `no_std` without it.
 
 ### Fixed
 
-- `spodeian-export` builds with `safetensors`, `jsonl` or `bson` on their own; `safetensors` did not
-  compile at all.
+- `spodeian-export` builds with `safetensors` or `jsonl` on its own; `safetensors` did not compile
+  at all.
 - `tools/merge.sh` reads and comments on pull requests through GitHub's REST API, so it runs where
   GraphQL is blocked (cloud agent sessions). It reads every page of comments and reviews.
 

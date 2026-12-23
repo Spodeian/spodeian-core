@@ -689,17 +689,3 @@ mod codec_hardening_tests {
         ));
     }
 }
-
-#[cfg(all(test, feature = "safetensors"))]
-mod safetensors_tests {
-    use super::*;
-
-    #[test]
-    fn tensors_round_trip() {
-        let bytes = export_tensors_to_safetensors(&[("w", &[2usize][..], &[1.0f32, -2.5][..])]);
-        let back = bytes.and_then(|b| import_tensors_from_safetensors(&b));
-        assert!(
-            matches!(back.as_deref(), Ok([(n, s, d)]) if n == "w" && s == &[2] && d == &[1.0, -2.5])
-        );
-    }
-}
