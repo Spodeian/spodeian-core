@@ -70,6 +70,8 @@ For the next major release (6.0.0).
 
 - Functions across the workspace that can be `const` now are.
 - Every public item is documented, and each crate denies `missing_docs`.
+- `cargo spodeian-audit --doc-truth <public|private|template>` runs the documentation checks,
+  also available as `audit_doc_truth_workspace`.
 - Every crate now states its minimum Rust version (`rust-version = "1.98.1"`).
 - Shared dependencies (`serde`, `serde_json`, `thiserror`, `tracing`, `sha2`) no longer turn their
   default features on for the whole workspace; each crate asks for what it needs. `tracing`'s

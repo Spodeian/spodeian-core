@@ -3,7 +3,10 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 #[cfg(not(target_arch = "wasm32"))]
-use spodeian_audit::{AuditConfig, FindingSeverity, audit_workspace};
+use spodeian_audit::{
+    AuditConfig, AuditFinding, DocTruthConfig, FindingSeverity, audit_doc_truth_workspace,
+    audit_workspace,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -11,8 +14,20 @@ use std::process::ExitCode;
 fn print_help() {
     println!(
         "cargo-spodeian-audit — Static Spodeian Ecosystem & Business Practice Auditor\n\
-         \nUSAGE:\n  cargo spodeian-audit [--root <DIR>] [--config <spodeian-audit.toml>]\n"
+         \nUSAGE:\n  cargo spodeian-audit [--root <DIR>] [--config <spodeian-audit.toml>]\n\
+         \x20 cargo spodeian-audit --doc-truth <public|private|template> [--root <DIR>]\n"
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn print_findings(findings: &[AuditFinding]) {
+    for f in findings {
+        let tag = match f.severity {
+            FindingSeverity::Error => "ERROR",
+            FindingSeverity::Warning => "WARN",
+        };
+        eprintln!("[{tag}] {} ({}): {}", f.rule_id, f.path, f.message);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,11 +40,24 @@ fn main() -> ExitCode {
     let mut root = PathBuf::from(".");
     let mut config_path: Option<PathBuf> = None;
 
+    let mut doc_truth: Option<DocTruthConfig> = None;
+
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
                 print_help();
                 return ExitCode::SUCCESS;
+            }
+            "--doc-truth" => {
+                doc_truth = Some(match args.next().as_deref() {
+                    Some("public") => DocTruthConfig::public_repo(),
+                    Some("private") => DocTruthConfig::private_repo(),
+                    Some("template") => DocTruthConfig::template_repo(),
+                    _ => {
+                        eprintln!("error: --doc-truth takes public, private or template");
+                        return ExitCode::FAILURE;
+                    }
+                });
             }
             "--root" => {
                 let Some(val) = args.next() else {
@@ -51,6 +79,27 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+    }
+
+    if let Some(config) = doc_truth {
+        return match audit_doc_truth_workspace(&root, &config) {
+            Ok(findings) => {
+                print_findings(&findings);
+                if findings
+                    .iter()
+                    .any(|f| f.severity == FindingSeverity::Error)
+                {
+                    ExitCode::FAILURE
+                } else {
+                    println!("spodeian-audit: documentation PASS");
+                    ExitCode::SUCCESS
+                }
+            }
+            Err(e) => {
+                eprintln!("spodeian-audit failed: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
 
     let cfg_path = config_path.unwrap_or_else(|| root.join("spodeian-audit.toml"));
@@ -75,13 +124,7 @@ fn main() -> ExitCode {
                 "spodeian-audit: scanned {} files under scope {:?}",
                 report.files_scanned, report.scope
             );
-            for f in &report.findings {
-                let tag = match f.severity {
-                    FindingSeverity::Error => "ERROR",
-                    FindingSeverity::Warning => "WARN",
-                };
-                eprintln!("[{tag}] {} ({}): {}", f.rule_id, f.path, f.message);
-            }
+            print_findings(&report.findings);
             if report.passed() {
                 println!("spodeian-audit: PASS (0 errors)");
                 ExitCode::SUCCESS

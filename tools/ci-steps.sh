@@ -14,6 +14,8 @@ reads "scripts tools shared .gitattributes" step "bump script" bash tools/test-b
 reads "tools shared .gitattributes" step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
 reads "tools shared .gitattributes" step "runner" bash tools/test-local-ci.sh
 step "shared copies" bash tools/shared.sh check
+# No private names, stale member table or broken relative links (plan P14k).
+step "doc truth" cargo run -q -p spodeian-audit -- --doc-truth public
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
 # `cargo check` leaves dev-dependencies out, so no feature is switched on by a test.

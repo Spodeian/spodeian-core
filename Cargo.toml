@@ -142,6 +142,7 @@ print_stderr = "warn"
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
 
 [profile.release]
 opt-level = 3

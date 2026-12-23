@@ -111,8 +111,8 @@ pub struct AuditConfig {
     /// Crate names or `prefix*` patterns allowed under any license in a commercial scope;
     /// `workspace` waives the workspace license check.
     pub first_party_commercial_allow: Vec<String>,
-    /// Crates published as SDKs: they need a permissive license and must not depend on `spodeian-*`
-    /// or `sml-*` crates.
+    /// Crates published as SDKs: they need a permissive license and must not depend on the
+    /// ecosystem's internal crates.
     pub public_sdk_crates: Vec<String>,
     /// In a commercial scope, lets a crate itself declare an LGPL license.
     pub allow_dynamic_lgpl_on_desktop: bool,
@@ -125,7 +125,8 @@ pub struct AuditConfig {
     /// Reports `.set_inner_html(` calls, `inner_html=` not set from an upper-case constant, and
     /// `'unsafe-inline'` or `'unsafe-eval'` in `_headers`.
     pub ban_runtime_inner_html: bool,
-    /// Requires hardened features where `spodeian-crypto` turns defaults off.
+    /// Requires the constant-time hardening feature where a cryptography dependency turns its
+    /// defaults off.
     pub require_constant_time_crypto: bool,
     /// Requires a machine-readable AI-generated marker in export paths.
     pub require_ai_content_disclosure: bool,
@@ -857,10 +858,31 @@ fn audit_deploy_config(path: &str, content: &str, findings: &mut Vec<AuditFindin
 /// Recursively walks `root` on native platforms and runs [`audit_virtual_files`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn audit_workspace(root: &Path, config: &AuditConfig) -> Result<AuditReport, AuditError> {
+    Ok(audit_virtual_files(&read_workspace(root, false)?, config))
+}
+
+/// Runs [`audit_doc_truth`] over the files of the repository at `root`.
+///
+/// **Stability: Experimental**. **Contexts: native, build**.
+///
+/// # Errors
+///
+/// Returns [`AuditError::Io`] when a directory cannot be read.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn audit_doc_truth_workspace(
+    root: &Path,
+    config: &DocTruthConfig,
+) -> Result<Vec<AuditFinding>, AuditError> {
+    Ok(audit_doc_truth(&read_workspace(root, true)?, config))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_workspace(root: &Path, every_path: bool) -> Result<BTreeMap<String, String>, AuditError> {
     fn collect(
         base: &Path,
         dir: &Path,
-        out: &mut Vec<(String, std::path::PathBuf)>,
+        out: &mut Vec<(String, std::path::PathBuf, bool)>,
+        every_path: bool,
     ) -> Result<(), AuditError> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
@@ -874,35 +896,41 @@ pub fn audit_workspace(root: &Path, config: &AuditConfig) -> Result<AuditReport,
                 ) {
                     continue;
                 }
-                collect(base, &path, out)?;
-            } else if matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("toml" | "rs" | "html" | "js" | "ts" | "json" | "md")
-            ) || name_str == "_headers"
-            {
-                let rel = path
-                    .strip_prefix(base)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .to_string();
-                out.push((rel, path));
+                collect(base, &path, out, every_path)?;
+            } else {
+                let text = matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("toml" | "rs" | "html" | "js" | "ts" | "json" | "md")
+                ) || name_str == "_headers";
+                if text || every_path {
+                    let rel = path
+                        .strip_prefix(base)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .to_string();
+                    out.push((rel, path, text));
+                }
             }
         }
         Ok(())
     }
 
     let mut entries = Vec::new();
-    collect(root, root, &mut entries)?;
+    collect(root, root, &mut entries, every_path)?;
     let files: BTreeMap<String, String> =
-        spodeian_parallel::par_map_min(&entries, 16, |(rel, path)| {
-            std::fs::read_to_string(path)
-                .ok()
-                .map(|text| (rel.clone(), text))
+        spodeian_parallel::par_map_min(&entries, 16, |(rel, path, text)| {
+            if *text {
+                std::fs::read_to_string(path)
+                    .ok()
+                    .map(|text| (rel.clone(), text))
+            } else {
+                Some((rel.clone(), String::new()))
+            }
         })
         .into_iter()
         .flatten()
         .collect();
-    Ok(audit_virtual_files(&files, config))
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -1108,6 +1136,12 @@ mod tests {
 
         let report = audit_workspace(&root, &AuditConfig::commercial_default()).unwrap();
         assert!(report.passed(), "{:?}", report.findings);
+        std::fs::write(root.join("run.sh"), "").unwrap();
+        std::fs::write(root.join("README.md"), "[ok](run.sh) [gone](missing.md)\n").unwrap();
+        let findings = audit_doc_truth_workspace(&root, &DocTruthConfig::public_repo()).unwrap();
+        let broken: Vec<_> = findings.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(broken.len(), 1, "{broken:?}");
+        assert!(broken[0].contains("missing.md"), "{broken:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

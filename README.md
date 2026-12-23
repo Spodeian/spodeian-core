@@ -92,7 +92,7 @@ cargo check --workspace --target wasm32-unknown-unknown
 ## Engineering Tenets
 
 - **No unsafe code, no warnings**: `unsafe_code = "deny"` across the workspace, and clippy runs with `-D warnings`.
-- **Documentation**: see [`docs/DOCUMENTATION_STANDARDS.md`](docs/DOCUMENTATION_STANDARDS.md).
+- **Documentation**: every public item is documented, and the docs workflow fails on broken or private doc links.
 - **Accessibility**: theme text and status colours meet WCAG 2.1 AA, and high-contrast text meets AAA (tested in `spodeian-tokens`).
 
 ---
