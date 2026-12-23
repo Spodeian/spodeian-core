@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Zero-Copy Binary Attribution & Causal Influence Dictionary ("RATT").
 //!
-//! Supports reading both RATT v1 (RainAI legacy 36-byte index records) and RATT v2
+//! Supports reading both RATT v1 (legacy 36-byte index records) and RATT v2
 //! (54-byte index records with creator/host-uploader/submitter roles, intent, source URL,
 //! and precomputed TracIn training-data influence entries).
 //!
@@ -148,7 +148,7 @@ pub struct RattDictionary<'a> {
     string_table_offset: usize,
 }
 
-/// Alias matching RainAI's existing `BinaryAttributionDictionary` name.
+/// The same reader under its earlier name.
 pub type BinaryAttributionDictionary<'a> = RattDictionary<'a>;
 
 impl<'a> RattDictionary<'a> {
