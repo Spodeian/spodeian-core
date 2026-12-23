@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// A command-line tool: what it prints is its output.
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 #[cfg(not(target_arch = "wasm32"))]
 use spodeian_audit::{AuditConfig, FindingSeverity, audit_workspace};

@@ -102,6 +102,7 @@ pub mod prefs {
     /// Saves `prefs` to `localStorage` under `{id}.prefs` and optionally to the `sk-prefs` cookie.
     ///
     /// **Stability: Experimental** · **Contexts: browser**
+    #[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
     pub fn save_web(id: &str, prefs: &Preferences, cookie_domain: Option<&str>) {
         #[cfg(target_arch = "wasm32")]
         {
@@ -131,6 +132,7 @@ pub mod prefs {
     /// Applies `prefs` to `document.documentElement` (`data-*` and `--font-scale`) and dispatches `sk-prefs`.
     ///
     /// **Stability: Experimental** · **Contexts: browser**
+    #[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
     pub fn apply_to_document(prefs: &Preferences, default_theme: ThemeMode) {
         #[cfg(target_arch = "wasm32")]
         {

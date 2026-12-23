@@ -510,7 +510,7 @@ pub fn decode_vorbis_comment_block(block: &[u8]) -> Result<AudioMetadata, Export
     Ok(meta)
 }
 
-fn to_synchsafe(n: u32) -> [u8; 4] {
+const fn to_synchsafe(n: u32) -> [u8; 4] {
     [
         ((n >> 21) & 0x7F) as u8,
         ((n >> 14) & 0x7F) as u8,

@@ -57,7 +57,7 @@ impl ReactiveFramePacer {
     }
 
     /// Toggles mobile/battery-saver mode (enforces `30 Hz` cap when enabled unless a tighter cap exists).
-    pub fn set_battery_saver(&mut self, saver: bool) {
+    pub const fn set_battery_saver(&mut self, saver: bool) {
         self.battery_saver = saver;
     }
 
@@ -123,5 +123,14 @@ mod tests {
         });
         output.textures_delta.clear();
         assert_eq!(pacer.last_activity, before);
+    }
+
+    #[test]
+    fn battery_saver_toggles() {
+        let mut pacer = ReactiveFramePacer::new(Duration::ZERO, Duration::from_secs(1));
+        pacer.set_battery_saver(true);
+        assert!(pacer.battery_saver);
+        pacer.set_battery_saver(false);
+        assert!(!pacer.battery_saver);
     }
 }

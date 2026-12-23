@@ -314,3 +314,16 @@ fn test_cas_collect_garbage_removes_only_unreferenced_old_content() {
     assert_eq!(content_files(&dir), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn every_storage_tier_has_its_own_label() {
+    use spodeian_cache::StorageTier;
+    let tiers = [
+        StorageTier::CacheApi,
+        StorageTier::IndexedDb,
+        StorageTier::LocalStorage,
+        StorageTier::NativeCas,
+    ];
+    let labels: std::collections::HashSet<_> = tiers.iter().map(|t| t.label()).collect();
+    assert_eq!(labels.len(), tiers.len());
+}

@@ -65,7 +65,7 @@ pub enum SaveOutcome {
 impl SaveOutcome {
     /// Returns `true` when the snapshot was durably written.
     #[must_use]
-    pub fn is_saved(&self) -> bool {
+    pub const fn is_saved(&self) -> bool {
         matches!(self, Self::Saved)
     }
 }
@@ -132,7 +132,7 @@ impl OpenOptions {
 
     /// Overrides the debounce interval used by [`AppStore::save_if_due`].
     #[must_use]
-    pub fn with_debounce(mut self, debounce: Duration) -> Self {
+    pub const fn with_debounce(mut self, debounce: Duration) -> Self {
         self.debounce = debounce;
         self
     }
@@ -339,7 +339,7 @@ impl<T: StoreState> AppStore<T> {
     }
 
     /// Updates the debounce interval used by [`Self::save_if_due`].
-    pub fn set_debounce(&mut self, debounce: Duration) {
+    pub const fn set_debounce(&mut self, debounce: Duration) {
         self.debounce = debounce;
     }
 

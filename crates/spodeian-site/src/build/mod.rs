@@ -4,6 +4,9 @@
 //!
 //! **Contexts: build**
 
+// What the site pipeline prints is its output.
+#![allow(clippy::print_stdout)]
+
 mod deploy;
 pub mod finalise;
 pub mod html;

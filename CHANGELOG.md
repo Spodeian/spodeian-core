@@ -68,6 +68,7 @@ For the next major release (6.0.0).
 
 ### Changed
 
+- Functions across the workspace that can be `const` now are.
 - Every crate now states its minimum Rust version (`rust-version = "1.98.1"`).
 - Shared dependencies (`serde`, `serde_json`, `thiserror`, `tracing`, `sha2`) no longer turn their
   default features on for the whole workspace; each crate asks for what it needs. `tracing`'s

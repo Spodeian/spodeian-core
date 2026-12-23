@@ -68,7 +68,7 @@ pub enum StorageTier {
 impl StorageTier {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
     #[must_use]
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::CacheApi => "Cache API (Immutable Binary Tier)",
             Self::IndexedDb => "IndexedDB (Structured Relational Tier)",
@@ -102,6 +102,7 @@ impl PreferentialRouter {
     /// 2. Immutable assets (`.safetensors`, `.wasm`, `.parquet`) $\to$ `CacheApi` / `NativeCas`.
     /// 3. Structured relational models $\to$ `IndexedDb`.
     /// 4. Tiny config flags $< 16\text{ KB}$ $\to$ `LocalStorage`.
+    #[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
     #[must_use]
     pub fn determine_tier(

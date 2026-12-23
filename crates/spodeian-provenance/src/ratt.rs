@@ -38,7 +38,7 @@ const FLAG_SUBMITTER_OPT_IN: u8 = 0x01;
 const FLAG_INTENT_SHIFT: u8 = 1;
 const FLAG_INTENT_MASK: u8 = 0b11 << FLAG_INTENT_SHIFT;
 
-fn encode_intent(intent: SubmissionIntent) -> u8 {
+const fn encode_intent(intent: SubmissionIntent) -> u8 {
     match intent {
         SubmissionIntent::Grant => 0,
         SubmissionIntent::ShowOnly => 1,
@@ -46,7 +46,7 @@ fn encode_intent(intent: SubmissionIntent) -> u8 {
     }
 }
 
-fn decode_intent(flags: u8) -> SubmissionIntent {
+const fn decode_intent(flags: u8) -> SubmissionIntent {
     match (flags & FLAG_INTENT_MASK) >> FLAG_INTENT_SHIFT {
         1 => SubmissionIntent::ShowOnly,
         2 => SubmissionIntent::LinkSuggestion,
@@ -349,7 +349,7 @@ impl<'a> RattDictionary<'a> {
 
     /// Returns an iterator yielding all entries in index order.
     #[must_use]
-    pub fn iter(&self) -> RattIter<'a> {
+    pub const fn iter(&self) -> RattIter<'a> {
         RattIter {
             dict: *self,
             current: 0,

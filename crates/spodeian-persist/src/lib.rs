@@ -219,6 +219,7 @@ pub fn query_storage_diagnostics() -> StorageDiagnostics {
 }
 
 /// Requests durable browser storage permission via window hook (no-op on native).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn request_persistent_storage() {
     #[cfg(target_arch = "wasm32")]
     if invoke_window_fn("__requestPersistentStorage", &[]) {
@@ -227,6 +228,7 @@ pub fn request_persistent_storage() {
 }
 
 /// Triggers the browser PWA installation prompt via window hook (no-op on native).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn trigger_pwa_install() {
     #[cfg(target_arch = "wasm32")]
     if invoke_window_fn("__triggerPWAInstall", &[]) {
@@ -235,6 +237,7 @@ pub fn trigger_pwa_install() {
 }
 
 /// Controls the browser Screen Wake Lock hook on `wasm32` (no-op on native).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn set_screen_wake_lock(active: bool) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -256,7 +259,7 @@ pub struct VersionedSnapshot<T> {
 
 impl<T> VersionedSnapshot<T> {
     /// Wraps `payload` with an explicit schema version and UNIX timestamp.
-    pub fn new(schema_version: u32, timestamp: f64, payload: T) -> Self {
+    pub const fn new(schema_version: u32, timestamp: f64, payload: T) -> Self {
         Self {
             schema_version,
             timestamp,

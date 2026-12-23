@@ -76,7 +76,7 @@ impl<K: Hash + Eq + Clone, V> BoundedMemoryCache<K, V> {
 
     /// Maximum number of items permitted in memory before eviction occurs.
     #[must_use]
-    pub fn capacity(&self) -> usize {
+    pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
@@ -331,13 +331,13 @@ impl<V: Serialize + DeserializeOwned + Clone> TieredMemoryStore<V> {
 
     /// Returns operational metrics describing cache hits, fallback usage, and memory capacity.
     #[must_use]
-    pub fn metrics(&self) -> TieredMemoryMetrics {
+    pub const fn metrics(&self) -> TieredMemoryMetrics {
         self.metrics
     }
 
     /// In-memory capacity limit configured for this store.
     #[must_use]
-    pub fn memory_capacity(&self) -> usize {
+    pub const fn memory_capacity(&self) -> usize {
         self.memory.capacity()
     }
 

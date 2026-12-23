@@ -59,6 +59,7 @@ where
 }
 
 /// Returns the active Rayon worker thread count on native targets, or `1` on WebAssembly / sequential builds.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[inline]
 #[must_use]
 pub fn current_num_threads() -> usize {
@@ -81,6 +82,7 @@ pub const fn is_hardware_parallel() -> bool {
 
 /// Returns the recommended Rayon worker thread count, respecting `RAYON_NUM_THREADS`
 /// and `LOCAL_CI_SLOTS` on native parallel builds (and `1` on WASM / sequential builds).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[must_use]
 pub fn recommended_threads() -> usize {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]

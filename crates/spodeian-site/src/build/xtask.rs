@@ -63,7 +63,7 @@ impl<'a> XtaskConfig<'a> {
         }
     }
 
-    fn project(&self, env: Env) -> Project<'_> {
+    const fn project(&self, env: Env) -> Project<'_> {
         Project {
             root: self.root,
             site: self.site,
