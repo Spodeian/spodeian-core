@@ -5,7 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-23
+
+`spodeian-audit` 0.1.1, `spodeian-export` 2.1.2, `spodeian-leptos-ui` 0.3.2, `spodeian-parallel` 1.1.0, `spodeian-persist` 0.2.2, `spodeian-site` 0.3.2, `spodeian-telemetry` 1.3.0, `spodeian-tokens` 1.3.0, `spodeian-ui` 1.5.0, `spodeian-web-utils` 1.3.2. `spodeian-cache` and `spodeian-provenance` did not change
+version. `cargo semver-checks` finds nothing breaking against v5.1.0 (`spodeian-site`'s `accounts`
+feature could not be documented, so its API was compared by hand).
+
 ### Added
+
+- `spodeian-site`: `build::html`, a pure-Rust static HTML and `Block` renderer for sites without
+  `leptos`, and `SURFACE_LOADER_JS`.
+- `spodeian-audit`: `doc_truth` (`DocTruthConfig`, `audit_doc_truth`) checks for visibility leaks,
+  workspace members, relative links and template residue.
+- `spodeian-tokens`: more functions are `const`, and theme names also deserialise from kebab-case.
+- `shared/`: a baseline `deny.toml`, `AGENTS.md`, and a `wasm32` clippy ban on `std::time`.
 
 - Rust API documentation (`cargo doc`) for both `main` and `dev`, built for both native
   and `wasm32-unknown-unknown` targets (`/main/`, `/main/wasm/`, `/dev/`, `/dev/wasm/`),
@@ -35,6 +48,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `spodeian-site`: `SiteManifest::page(&self, id: &str)` const lookup helper and
   `GuardRules::for_build` (strips guard terms on non-test `wasm32` builds so forbidden
   words are not compiled into shipped `.wasm` binaries).
+
+### Changed
+
+- `spodeian-site`: the profile, moderation and account request bodies now reject unknown fields.
+  A client that sends extra fields will now get an error.
+- `spodeian-tokens`: `FontScale` is clamped when deserialised.
 
 ### Fixed
 
