@@ -248,8 +248,9 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The store's own message is logged where it happens, never shown to the visitor.
-fn storage(_: SiteError) -> Problem {
+/// The store's own message is logged, never shown to the visitor.
+fn storage(why: SiteError) -> Problem {
+    super::log_failure("profiles", &why);
     Problem::new(
         StatusCode::SERVICE_UNAVAILABLE,
         "Profiles are not available right now.",

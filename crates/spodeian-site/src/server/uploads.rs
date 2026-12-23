@@ -347,8 +347,9 @@ impl<P: PublishStore + 'static> UserData for Rc<Uploads<P>> {
     }
 }
 
-/// The store's own message is logged where it happens, never shown to the visitor.
-fn storage(_: SiteError) -> Problem {
+/// The store's own message is logged, never shown to the visitor.
+fn storage(why: SiteError) -> Problem {
+    super::log_failure("uploads", &why);
     Problem::new(
         StatusCode::SERVICE_UNAVAILABLE,
         "Uploads are not available right now.",

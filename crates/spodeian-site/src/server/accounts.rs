@@ -955,7 +955,8 @@ fn taken() -> Problem {
 }
 
 /// The store's own message may name tables or bindings, so the caller doesn't see it.
-fn storage(_: SiteError) -> Problem {
+fn storage(why: SiteError) -> Problem {
+    super::log_failure("accounts", &why);
     unavailable()
 }
 

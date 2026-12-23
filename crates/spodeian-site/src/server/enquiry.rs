@@ -337,7 +337,8 @@ pub async fn enquiry(
         .verify(&token, client_ip(&request))
         .await
         .map_err(|why| {
-            log_error(&why);
+            // Never the message itself: it holds personal details.
+            super::log_failure("enquiry mail failed", &why);
             unavailable()
         })?;
     if !passed {
@@ -354,18 +355,11 @@ pub async fn enquiry(
         .send(&enquiry.to_email(config))
         .await
         .map_err(|why| {
-            log_error(&why);
+            // Never the message itself: it holds personal details.
+            super::log_failure("enquiry mail failed", &why);
             unavailable()
         })?;
     Ok(accepted())
-}
-
-fn log_error(why: &SiteError) {
-    // Never the message itself: it holds personal details.
-    #[cfg(target_arch = "wasm32")]
-    worker::console_error!("enquiry mail failed: {why}");
-    #[cfg(not(target_arch = "wasm32"))]
-    eprintln!("enquiry mail failed: {why}");
 }
 
 fn thanks_page(brand: &str) -> Response {
