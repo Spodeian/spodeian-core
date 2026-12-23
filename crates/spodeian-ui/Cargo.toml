@@ -20,6 +20,9 @@ spodeian-site = { workspace = true, optional = true }
 egui-focus-recovery = { version = "0.38", optional = true }
 
 [features]
+default = ["dyslexia-font"]
+# Embeds Atkinson Hyperlegible (54 KB) for the site kit's dyslexia mode.
+dyslexia-font = []
 # `undo`, `UndoStack` and `site::storage_panel`, over `spodeian-persist`.
 persist = ["dep:spodeian-persist"]
 # The log viewer and telemetry dashboard, over `spodeian-telemetry`.
