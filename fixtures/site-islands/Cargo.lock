@@ -3554,11 +3554,9 @@ dependencies = [
  "leptos_meta",
  "serde",
  "serde_json",
- "spodeian-persist",
  "spodeian-site",
  "spodeian-telemetry",
  "spodeian-tokens",
- "spodeian-web-utils",
  "wasm-bindgen",
  "web-sys",
 ]
