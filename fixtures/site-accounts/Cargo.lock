@@ -2844,6 +2844,7 @@ dependencies = [
  "spodeian-parallel",
  "spodeian-tokens",
  "spodeian-web-utils",
+ "subtle",
  "thiserror 2.0.21",
  "toml 0.8.23",
  "uuid",
@@ -2853,6 +2854,7 @@ dependencies = [
  "webauthn-rs",
  "webauthn-rs-core",
  "worker",
+ "zeroize",
 ]
 
 [[package]]
