@@ -5,9 +5,13 @@ use egui::{Context, Key, RichText, ScrollArea, TextEdit};
 /// Single executable entry displayed inside [`CommandPaletteWidget`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandEntry {
+    /// Identifier returned when the command is chosen.
     pub id: String,
+    /// Text shown in the list.
     pub label: String,
+    /// Keyboard shortcut shown beside it; may be empty.
     pub shortcut_hint: String,
+    /// Group the command belongs to; the search matches it too.
     pub category: String,
 }
 

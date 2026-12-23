@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Preferential Multi-Tier Caching & Persistence Engine (`spodeian-cache`).
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -33,20 +34,28 @@ use thiserror::Error;
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Error, Debug)]
 pub enum CacheError {
+    /// Reading or writing the filesystem failed.
     #[error("I/O failure: {0}")]
     Io(#[from] std::io::Error),
+    /// A value or its metadata could not be turned into or read from JSON.
     #[error("Serialization failure: {0}")]
     Serialization(#[from] serde_json::Error),
     #[error(
         "Cryptographic tamper detected for key '{key}': expected {expected}, computed {computed}"
     )]
+    /// Stored bytes no longer match their recorded hash.
     TamperDetected {
+        /// Key of the entry.
         key: String,
+        /// SHA-256 recorded when the entry was stored.
         expected: String,
+        /// SHA-256 of the bytes read back.
         computed: String,
     },
+    /// No entry has this key.
     #[error("Item not found: {0}")]
     NotFound(String),
+    /// A browser storage API failed.
     #[error("Browser storage failure: {0}")]
     BrowserStorage(String),
 }
@@ -82,11 +91,17 @@ impl StorageTier {
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheMetadata {
+    /// Key of the entry.
     pub key: String,
+    /// SHA-256 of the stored bytes, in hex.
     pub sha256_hash: String,
+    /// Size of the stored bytes.
     pub byte_size: usize,
+    /// Where the entry is stored.
     pub tier: StorageTier,
+    /// MIME type the entry was stored with.
     pub content_type: String,
+    /// Whether the content never changes under this key.
     pub is_immutable: bool,
 }
 

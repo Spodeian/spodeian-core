@@ -57,19 +57,29 @@ const fn decode_intent(flags: u8) -> SubmissionIntent {
 /// Plain input record used to compile RATT v2 binary dictionaries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RattRecordInput {
+    /// SHA-256 of the asset, in hex.
     pub sha256_hex: String,
+    /// Who made the asset.
     pub creator: String,
+    /// License of the asset.
     pub license: String,
+    /// Caller-defined license tier.
     pub license_tier: u8,
+    /// Category label; from a ledger, the record's `surface`.
     pub category: String,
+    /// Who uploaded it where it is hosted.
     #[serde(default)]
     pub host_uploader: Option<String>,
+    /// Who submitted it.
     #[serde(default)]
     pub submitter: Option<String>,
+    /// Whether the submitter asked to be credited.
     #[serde(default)]
     pub submitter_credit_opt_in: bool,
+    /// Where it came from.
     #[serde(default)]
     pub source_url: Option<String>,
+    /// What the submitter allows.
     #[serde(default)]
     pub intent: SubmissionIntent,
 }
@@ -77,33 +87,51 @@ pub struct RattRecordInput {
 /// Plain TracIn influence record associated with an asset by SHA-256 hex digest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RattInfluenceInput {
+    /// SHA-256 of the asset, in hex.
     pub sha256_hex: String,
+    /// Output the influence was measured on.
     pub probe_label: String,
+    /// TracIn influence score.
     pub score: f32,
+    /// Checkpoints the score was summed over.
     pub checkpoint_count: u16,
 }
 
 /// Zero-allocation borrowed reference to a RATT v1 or v2 attribution entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RattEntryRef<'a> {
+    /// First 16 bytes of the asset's SHA-256.
     pub sha_prefix: &'a [u8; 16],
+    /// Caller-defined license tier.
     pub license_tier: u8,
+    /// What the submitter allows.
     pub intent: SubmissionIntent,
+    /// Whether the submitter asked to be credited.
     pub submitter_credit_opt_in: bool,
+    /// Who made the asset.
     pub creator: &'a str,
+    /// License of the asset.
     pub license: &'a str,
+    /// Category label; from a ledger, the record's `surface`.
     pub category: &'a str,
+    /// Who uploaded it where it is hosted.
     pub host_uploader: Option<&'a str>,
+    /// Who submitted it; present only if they opted into credit.
     pub submitter: Option<&'a str>,
+    /// Where it came from.
     pub source_url: Option<&'a str>,
 }
 
 /// Zero-allocation borrowed reference to a RATT v2 TracIn influence entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RattInfluenceRef<'a> {
+    /// Index of the asset's entry.
     pub entry_index: u32,
+    /// Output the influence was measured on.
     pub probe_label: &'a str,
+    /// TracIn influence score.
     pub score: f32,
+    /// Checkpoints the score was summed over.
     pub checkpoint_count: u16,
 }
 

@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Universal egui components and application shell for Spodeian projects.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
