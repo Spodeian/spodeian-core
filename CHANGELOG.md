@@ -22,6 +22,11 @@ For the next major release (6.0.0).
   `Clone` or `PartialEq`.
 - `LazyFile::set_content` returns `ExportError`, and the fallback parser given to
   `deserialize_with_fallback` returns `StorageError`.
+- `ThemeMode`, `ColorblindMode`, `MotionPreference` and `SpectrogramColormap` are now written in
+  kebab-case (`"high-contrast-dark"`). The old PascalCase names are still read, so saved state
+  loads, but a build on 5.x cannot read what 6.0 saves.
+- `spodeian_site::build::{Report, Finding}` hold `Cow<'static, str>` where they held `&'static str`,
+  implement `Deserialize`, and are `#[non_exhaustive]`.
 - `spodeian-web-utils`' `pwa` placeholder scan (`PLACEHOLDER_ATTR`, `PlaceholderMatch`,
   `find_placeholders`, `check_placeholders`) is gone: use `spodeian_site::guard`, which also reports
   an unterminated attribute. Its `check_placeholders` takes `(name, html)` pairs and only returns

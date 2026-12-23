@@ -46,15 +46,16 @@ fn sin(x: f64) -> f64 {
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum ThemeMode {
     #[default]
-    #[cfg_attr(feature = "serde", serde(alias = "dark"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Dark"))]
     Dark,
-    #[cfg_attr(feature = "serde", serde(alias = "light"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Light"))]
     Light,
-    #[cfg_attr(feature = "serde", serde(alias = "high-contrast-dark"))]
+    #[cfg_attr(feature = "serde", serde(alias = "HighContrastDark"))]
     HighContrastDark,
-    #[cfg_attr(feature = "serde", serde(alias = "high-contrast-light"))]
+    #[cfg_attr(feature = "serde", serde(alias = "HighContrastLight"))]
     HighContrastLight,
 }
 
@@ -419,11 +420,12 @@ pub fn theme_stylesheet(prefix: &str) -> String {
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum MotionPreference {
     #[default]
-    #[cfg_attr(feature = "serde", serde(alias = "full"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Full"))]
     Full,
-    #[cfg_attr(feature = "serde", serde(alias = "reduced"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Reduced"))]
     Reduced,
 }
 
@@ -547,22 +549,23 @@ impl ScreenBreakpoints {
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum ColorblindMode {
     /// Default green-up / red-down standard trichromatic palette.
     #[default]
-    #[cfg_attr(feature = "serde", serde(alias = "none"))]
+    #[cfg_attr(feature = "serde", serde(alias = "None"))]
     None,
     /// Blue-up / Orange-down optimized for Deuteranopia (green-weak).
-    #[cfg_attr(feature = "serde", serde(alias = "deuteranopia"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Deuteranopia"))]
     Deuteranopia,
     /// Blue-up / Vermillion-down calibrated for Protanopia (red-weak).
-    #[cfg_attr(feature = "serde", serde(alias = "protanopia"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Protanopia"))]
     Protanopia,
     /// Cyan-up / Magenta-down calibrated for Tritanopia (blue-yellow).
-    #[cfg_attr(feature = "serde", serde(alias = "tritanopia"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Tritanopia"))]
     Tritanopia,
     /// High-contrast monochromatic scale for Achromatopsia or direct printing.
-    #[cfg_attr(feature = "serde", serde(alias = "monochrome"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Monochrome"))]
     Monochrome,
 }
 
@@ -614,19 +617,20 @@ impl CandlestickColors {
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum SpectrogramColormap {
     /// Procedural rain cyan/blue/indigo scale.
     #[default]
-    #[cfg_attr(feature = "serde", serde(alias = "rain-standard"))]
+    #[cfg_attr(feature = "serde", serde(alias = "RainStandard"))]
     RainStandard,
     /// Perceptually uniform Viridis colormap (yellow-green-purple).
-    #[cfg_attr(feature = "serde", serde(alias = "viridis"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Viridis"))]
     Viridis,
     /// Cividis colormap (scientifically optimized for red-green colorblindness).
-    #[cfg_attr(feature = "serde", serde(alias = "cividis"))]
+    #[cfg_attr(feature = "serde", serde(alias = "Cividis"))]
     Cividis,
     /// High-contrast monochrome gradient (pure black to pure white).
-    #[cfg_attr(feature = "serde", serde(alias = "high-contrast-monochrome"))]
+    #[cfg_attr(feature = "serde", serde(alias = "HighContrastMonochrome"))]
     HighContrastMonochrome,
 }
 
@@ -769,6 +773,23 @@ mod p14c_tests {
     const _: CandlestickColors = CandlestickColors::for_mode(ColorblindMode::Deuteranopia);
     const _: f32 = FontScale::new(99.0).value();
 
+    #[cfg(feature = "serde")]
+    #[test]
+    fn token_enums_write_kebab_case_and_read_the_old_names() {
+        for (mode, new, old) in [
+            (ThemeMode::Dark, "\"dark\"", "\"Dark\""),
+            (
+                ThemeMode::HighContrastLight,
+                "\"high-contrast-light\"",
+                "\"HighContrastLight\"",
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).expect("ser"), new);
+            assert_eq!(serde_json::from_str::<ThemeMode>(new).expect("new"), mode);
+            assert_eq!(serde_json::from_str::<ThemeMode>(old).expect("old"), mode);
+        }
+    }
+
     // eframe apps keep their state as RON, which tells a newtype from a bare number.
     #[cfg(feature = "serde")]
     #[test]
@@ -812,7 +833,7 @@ mod p14c_tests {
         );
         assert_eq!(
             serde_json::to_string(&ThemeMode::HighContrastDark).expect("ser"),
-            "\"HighContrastDark\""
+            "\"high-contrast-dark\""
         );
         assert_eq!(
             serde_json::from_str::<MotionPreference>("\"reduced\"").expect("motion"),
