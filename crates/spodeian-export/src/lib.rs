@@ -61,6 +61,7 @@ impl Default for ArchiveUnpackLimits {
     }
 }
 
+#[cfg(any(feature = "json", feature = "bson"))]
 use serde::{Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
@@ -68,7 +69,7 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum ExportError {
-    #[cfg(feature = "json")]
+    #[cfg(any(feature = "json", feature = "jsonl"))]
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
 
@@ -379,7 +380,7 @@ pub fn export_tensors_to_safetensors(
         views.insert(name.to_string(), view);
     }
 
-    safetensors::serialize(&views, &None).map_err(|e| ExportError::SafeTensors(format!("{e}")))
+    safetensors::serialize(&views, None).map_err(|e| ExportError::SafeTensors(format!("{e}")))
 }
 
 #[cfg(feature = "safetensors")]

@@ -19,7 +19,7 @@ step "shared copies" bash tools/shared.sh check
 # `cargo check` leaves dev-dependencies out, so no feature is switched on by a test.
 features() {
   local status=0 c f
-  for c in site leptos-ui tokens ui; do
+  for c in site leptos-ui tokens ui parallel export telemetry; do
     in_scope "spodeian-$c" || continue
     for f in "" $(sed -n '/^\[features\]/,/^\[[^f]/s/^\([a-z0-9_-]*\) = .*/\1/p' "crates/spodeian-$c/Cargo.toml"); do
       [ "$f" = default ] && continue

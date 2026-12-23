@@ -3,6 +3,7 @@ name = "spodeian-provenance"
 version = "0.2.1"
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Whole-token and compound SPDX license verification, multi-modal asset/model-weight provenance ledger, and deterministic ATTRIBUTIONS.txt generation"
 repository.workspace = true
@@ -12,9 +13,9 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+thiserror = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 proptest = { workspace = true }

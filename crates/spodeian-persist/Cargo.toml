@@ -3,6 +3,7 @@ name = "spodeian-persist"
 version = "0.2.2"
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Unified multi-tier state persistence, ACID Keyframe+Delta DAG commit store, cross-platform app-data resolution, atomic file snapshots with backup recovery, and browser PWA storage diagnostics"
 repository.workspace = true
@@ -13,11 +14,11 @@ workspace = true
 
 [dependencies]
 crc32fast = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-thiserror = { workspace = true }
-tracing = { workspace = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+sha2 = { workspace = true, features = ["std"] }
+thiserror = { workspace = true, features = ["std"] }
+tracing = { workspace = true, features = ["std"] }
 spodeian-cache = { workspace = true }
 spodeian-web-utils = { workspace = true }
 
