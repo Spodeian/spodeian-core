@@ -41,7 +41,7 @@ pub struct CommandPaletteWidget {
 impl CommandPaletteWidget {
     /// Creates a new command palette pre-populated with `commands`.
     #[must_use]
-    pub fn new(commands: Vec<CommandEntry>) -> Self {
+    pub const fn new(commands: Vec<CommandEntry>) -> Self {
         Self {
             open: false,
             query: String::new(),
@@ -52,7 +52,7 @@ impl CommandPaletteWidget {
     }
 
     /// Opens the palette and focuses the search input on the next frame.
-    pub fn open(&mut self) {
+    pub const fn open(&mut self) {
         self.open = true;
         self.selected_index = 0;
         self.focus_search_on_open = true;
@@ -68,7 +68,7 @@ impl CommandPaletteWidget {
 
     /// Returns whether the palette modal is currently visible.
     #[must_use]
-    pub fn is_open(&self) -> bool {
+    pub const fn is_open(&self) -> bool {
         self.open
     }
 
@@ -101,7 +101,7 @@ impl CommandPaletteWidget {
 
     /// Returns the currently highlighted index within the filtered result list.
     #[must_use]
-    pub fn selected_index(&self) -> usize {
+    pub const fn selected_index(&self) -> usize {
         self.selected_index
     }
 
@@ -277,5 +277,10 @@ mod tests {
                 vec!["cmd.palette".to_string(), "cmd.search".to_string()]
             )]
         );
+    }
+
+    #[test]
+    fn a_new_palette_highlights_the_first_command() {
+        assert_eq!(CommandPaletteWidget::new(Vec::new()).selected_index(), 0);
     }
 }

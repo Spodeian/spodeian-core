@@ -13,7 +13,7 @@ pub struct ThemePickerWidget<'a> {
 }
 
 impl<'a> ThemePickerWidget<'a> {
-    pub fn new(current_mode: &'a mut ThemeMode) -> Self {
+    pub const fn new(current_mode: &'a mut ThemeMode) -> Self {
         Self { current_mode }
     }
 }
@@ -88,7 +88,7 @@ impl PerformanceMetricCard {
     }
 
     #[must_use]
-    pub fn warning(mut self, is_warning: bool) -> Self {
+    pub const fn warning(mut self, is_warning: bool) -> Self {
         self.is_warning = is_warning;
         self
     }
@@ -171,7 +171,7 @@ impl<'a> AccessibleSlider<'a> {
     }
 
     #[must_use]
-    pub fn step(mut self, step: f64) -> Self {
+    pub const fn step(mut self, step: f64) -> Self {
         self.step = Some(step);
         self
     }

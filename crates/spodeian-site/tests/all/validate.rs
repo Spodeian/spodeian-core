@@ -26,14 +26,14 @@ fn rejects(site: SiteManifest, expected: &str) {
     assert!(message.contains(expected), "{message:?} lacks {expected:?}");
 }
 
-fn pages(pages: &'static [PageDef]) -> SiteManifest {
+const fn pages(pages: &'static [PageDef]) -> SiteManifest {
     SiteManifest {
         pages,
         ..SiteManifest::DEFAULTS
     }
 }
 
-fn api(api: &'static [ApiRoute]) -> SiteManifest {
+const fn api(api: &'static [ApiRoute]) -> SiteManifest {
     SiteManifest {
         api,
         ..pages(&[HOME])

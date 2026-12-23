@@ -322,3 +322,13 @@ fn telemetry_dashboard_modal_and_kpi_card_render_cleanly() {
         "{copied:?}"
     );
 }
+
+#[test]
+fn a_metric_card_marked_as_a_warning_still_draws() {
+    let ctx = Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let card = spodeian_ui::PerformanceMetricCard::new("Latency", "12").warning(true);
+        assert!(card.show(ui).rect.is_positive());
+    });
+    output.textures_delta.clear();
+}

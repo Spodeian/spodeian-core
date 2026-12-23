@@ -107,6 +107,7 @@ pub fn get_initial_theme() -> String {
 
 /// Applies the dyslexia-friendly typography attribute (`data-dyslexia="true"`) to `<html>`
 /// and saves `"true"`/`"false"` in `localStorage[storage_key]` on `wasm32`.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn apply_document_dyslexia_with_key(enabled: bool, storage_key: &str) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -132,12 +133,14 @@ pub fn apply_document_dyslexia_with_key(enabled: bool, storage_key: &str) {
 }
 
 /// Applies the dyslexia-friendly typography attribute using [`DYSLEXIA_STORAGE_KEY`].
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn apply_document_dyslexia(enabled: bool) {
     apply_document_dyslexia_with_key(enabled, DYSLEXIA_STORAGE_KEY);
 }
 
 /// Reads the stored dyslexia typography toggle from `localStorage[storage_key]` or defaults to
 /// `false`.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[must_use]
 pub fn get_initial_dyslexia_with_key(storage_key: &str) -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -157,6 +160,7 @@ pub fn get_initial_dyslexia_with_key(storage_key: &str) -> bool {
 }
 
 /// Reads the stored dyslexia typography toggle using [`DYSLEXIA_STORAGE_KEY`].
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[must_use]
 pub fn get_initial_dyslexia() -> bool {
     get_initial_dyslexia_with_key(DYSLEXIA_STORAGE_KEY)
@@ -171,7 +175,7 @@ pub enum TabWrapTarget {
 
 /// Determines whether pressing `Tab` (or `Shift+Tab`) at a modal focus boundary should wrap.
 #[must_use]
-pub fn should_wrap_modal_tab(
+pub const fn should_wrap_modal_tab(
     shift_key: bool,
     is_first_focused: bool,
     is_last_focused: bool,
@@ -227,6 +231,7 @@ pub fn trap_tab_between_endpoints(
 ///
 /// Returns `true` when focus wrapped between the first and last focusable descendants (so the
 /// caller can `prevent_default()` on the event). Returns `false` outside `wasm32`.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[must_use]
 pub fn trap_tab_within_element(modal_id: &str, shift_key: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
@@ -597,5 +602,13 @@ mod tests {
                 vec!["nav.palette".to_string(), "nav.quick_find".to_string()]
             )]
         );
+    }
+
+    #[test]
+    fn dyslexia_preference_is_off_without_a_browser() {
+        apply_document_dyslexia(true);
+        apply_document_dyslexia_with_key(true, "k");
+        assert!(!get_initial_dyslexia());
+        assert!(!get_initial_dyslexia_with_key("k"));
     }
 }

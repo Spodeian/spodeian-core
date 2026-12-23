@@ -357,7 +357,7 @@ impl ColorRgba {
 
 impl ThemePalette {
     /// Palette roles paired with the CSS custom property suffix each one is emitted as.
-    fn css_roles(&self) -> [(&'static str, ColorRgba); 8] {
+    const fn css_roles(&self) -> [(&'static str, ColorRgba); 8] {
         [
             ("background", self.background),
             ("surface", self.surface),

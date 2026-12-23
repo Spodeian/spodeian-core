@@ -61,7 +61,7 @@ impl<T: Clone> UndoStack<T> {
 
     /// Returns `true` if at least one state is available to redo.
     #[must_use]
-    pub fn can_redo(&self) -> bool {
+    pub const fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
     }
 
@@ -73,7 +73,7 @@ impl<T: Clone> UndoStack<T> {
 
     /// Number of stored redo steps.
     #[must_use]
-    pub fn redo_len(&self) -> usize {
+    pub const fn redo_len(&self) -> usize {
         self.redo_stack.len()
     }
 

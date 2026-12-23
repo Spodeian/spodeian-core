@@ -133,6 +133,12 @@ dbg_macro = "warn"
 # AGENTS.md: pure functions, constructors, builders and predicates are `#[must_use]`.
 must_use_candidate = "warn"
 undocumented_unsafe_blocks = "warn"
+# AGENTS.md: const where possible, no boolean traps, diagnostics through `tracing`.
+missing_const_for_fn = "warn"
+needless_pass_by_ref_mut = "warn"
+fn_params_excessive_bools = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
@@ -166,6 +172,14 @@ debug = "line-tables-only"
 
 [profile.test]
 debug = "line-tables-only"
+
+# Optimised dependencies with unoptimised workspace crates. Measured on core (4 cores, one run
+# each): no difference beyond noise in cold build, test run or rebuild time.
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.test.package."*"]
+opt-level = 1
 
 # The Worker panics without it; see vendor/webauthn-rs-core/PATCH.md.
 [patch.crates-io]

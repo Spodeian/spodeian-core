@@ -244,6 +244,7 @@ pub enum RuntimeTarget {
 
 impl RuntimeTarget {
     /// Detects the active execution environment at runtime.
+    #[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
     #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
     #[must_use]
     pub fn detect() -> Self {
@@ -277,6 +278,7 @@ impl RuntimeTarget {
 
 /// Returns `true` when running inside a Tauri v2 desktop/mobile webview (`window.__TAURI_INTERNALS__`
 /// or legacy `window.__TAURI__`), and `false` on standard browsers or native hosts.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[doc = "**Stability: Stable** — Tauri v2 runtime detection"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 #[must_use]
@@ -370,6 +372,7 @@ pub async fn invoke_tauri_command(command: &str, args_json: &str) -> Result<Stri
 }
 
 /// Returns `true` when executing inside a standard browser tab (excluding Tauri webviews and native hosts).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[doc = "**Stability: Stable** — browser target detection"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 #[must_use]
@@ -379,6 +382,7 @@ pub fn is_wasm_browser() -> bool {
 
 /// Returns `true` when WebGPU (`navigator.gpu` on `wasm32`, or native Vulkan/Metal/DX12 backends)
 /// is potentially available on the current runtime target.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[doc = "**Stability: Stable** — WebGPU capability probe"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 #[must_use]

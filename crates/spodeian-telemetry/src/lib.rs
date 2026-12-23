@@ -109,7 +109,7 @@ impl LogRingBuffer {
 
     /// Returns the maximum number of entries the buffer retains.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-    pub fn capacity(&self) -> usize {
+    pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
@@ -154,7 +154,7 @@ static LEVEL_COUNTS: [AtomicU64; 5] = [
 ];
 
 #[cfg(not(feature = "server"))]
-fn level_index(level: &tracing::Level) -> usize {
+const fn level_index(level: &tracing::Level) -> usize {
     match *level {
         tracing::Level::ERROR => 0,
         tracing::Level::WARN => 1,
@@ -204,7 +204,7 @@ impl TelemetryMetrics {
     /// Total events recorded across all levels.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     #[must_use]
-    pub fn total_events(&self) -> u64 {
+    pub const fn total_events(&self) -> u64 {
         self.errors + self.warnings + self.infos + self.debugs + self.traces
     }
 }
@@ -309,6 +309,8 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RingBufferLayer {
 ///
 /// On desktop and mobile, catches panics, prints a formatted error message, and
 /// records a crash log. On WebAssembly, installs `console_error_panic_hook`.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
+#[allow(clippy::print_stderr)] // A crash report has to show with no subscriber.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 pub fn install_panic_hook(app_name: &'static str) {
     #[cfg(not(target_arch = "wasm32"))]

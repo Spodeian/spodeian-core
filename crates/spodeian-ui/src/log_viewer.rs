@@ -62,7 +62,7 @@ pub struct LogConsoleWidget {
 impl LogConsoleWidget {
     /// Creates a new log console widget bound to the specified ring buffer.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn new(buffer: Arc<LogRingBuffer>) -> Self {
+    pub const fn new(buffer: Arc<LogRingBuffer>) -> Self {
         Self {
             buffer,
             filter_level: LogLevelFilter::All,

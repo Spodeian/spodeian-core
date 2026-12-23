@@ -29,6 +29,7 @@ use crate::manifest::{ApiRoute, Auth, Method, SiteManifest, Trust};
 
 /// Records why a request failed for whoever runs the site. The visitor is told only that it did,
 /// so a store that logs nothing itself still leaves its cause here.
+#[allow(clippy::print_stderr)] // The fallback log itself; a subscriber may not be installed.
 fn log_failure(what: &str, why: &SiteError) {
     #[cfg(target_arch = "wasm32")]
     worker::console_error!("{what}: {why}");

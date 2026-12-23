@@ -22,7 +22,7 @@ impl StorageQuotaInfo {
     /// Estimated remaining headroom in bytes.
     #[inline]
     #[must_use]
-    pub fn available_bytes(&self) -> u64 {
+    pub const fn available_bytes(&self) -> u64 {
         self.quota_bytes.saturating_sub(self.usage_bytes)
     }
 
