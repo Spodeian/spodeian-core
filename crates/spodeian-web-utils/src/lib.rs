@@ -372,7 +372,6 @@ pub async fn invoke_tauri_command(command: &str, args_json: &str) -> Result<Stri
 }
 
 /// Returns `true` when executing inside a standard browser tab (excluding Tauri webviews and native hosts).
-#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[doc = "**Stability: Stable** — browser target detection"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 #[must_use]

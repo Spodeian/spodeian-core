@@ -133,7 +133,6 @@ pub fn apply_document_dyslexia_with_key(enabled: bool, storage_key: &str) {
 }
 
 /// Applies the dyslexia-friendly typography attribute using [`DYSLEXIA_STORAGE_KEY`].
-#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn apply_document_dyslexia(enabled: bool) {
     apply_document_dyslexia_with_key(enabled, DYSLEXIA_STORAGE_KEY);
 }
@@ -160,7 +159,6 @@ pub fn get_initial_dyslexia_with_key(storage_key: &str) -> bool {
 }
 
 /// Reads the stored dyslexia typography toggle using [`DYSLEXIA_STORAGE_KEY`].
-#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[must_use]
 pub fn get_initial_dyslexia() -> bool {
     get_initial_dyslexia_with_key(DYSLEXIA_STORAGE_KEY)
