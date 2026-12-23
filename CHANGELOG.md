@@ -14,6 +14,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Fixed
 
+- `spodeian-export` builds with `safetensors`, `jsonl` or `bson` on their own; `safetensors` did not
+  compile at all.
 - `tools/merge.sh` reads and comments on pull requests through GitHub's REST API, so it runs where
   GraphQL is blocked (cloud agent sessions). It reads every page of comments and reviews.
 
