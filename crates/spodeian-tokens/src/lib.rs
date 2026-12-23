@@ -761,6 +761,7 @@ mod p14c_tests {
     const _: f32 = FontScale::new(99.0).value();
 
     // eframe apps keep their state as RON, which tells a newtype from a bare number.
+    #[cfg(feature = "serde")]
     #[test]
     fn font_scale_survives_ron() {
         let saved = ron::to_string(&FontScale::new(1.25)).expect("ser");
@@ -775,6 +776,7 @@ mod p14c_tests {
         );
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn font_scale_clamps_on_deserialize_and_from() {
         assert_eq!(
@@ -792,6 +794,7 @@ mod p14c_tests {
         assert_eq!(FontScale::from(f32::NAN).value(), 1.0);
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn token_enums_accept_kebab_aliases_and_emit_pascal() {
         assert_eq!(

@@ -23,7 +23,8 @@ For the next major release (6.0.0).
   not use.
 - `spodeian-ui`'s `undo`, `UndoStack` and `site::storage_panel` need the new `persist` feature; its
   `log_viewer` and `telemetry_modal` need `telemetry`. The crate no longer depends on
-  `spodeian-web-utils` or `serde`.
+  `spodeian-web-utils` or `serde`, and turns on `spodeian-telemetry/web` only with `telemetry`.
+  The dashboard's copy button now uses egui's clipboard, so it also works in native apps.
 - `spodeian-leptos-ui`'s `TelemetrySummary` and `telemetry_kpi_cards` need the new `telemetry`
   feature.
 - `spodeian-site` pulls `tokio` only with the new `rt` feature (which `native` turns on). Without it,

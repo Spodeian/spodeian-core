@@ -125,7 +125,7 @@ pub async fn native_runtime_summary() -> Option<String> {
 ## 6. Shared State, Storage and Logging
 
 - `spodeian_persist::UndoStack` is the bounded undo/redo history for any UI framework
-  (`spodeian_ui::UndoStack` re-exports it for egui apps).
+  (`spodeian_ui::UndoStack` re-exports it for egui apps with the `persist` feature).
 - The Leptos template stores state with `spodeian-cache` (`PreferentialStore`,
   `AsyncTieredStore`). The egui template uses `spodeian_persist::WebStateStore` in the browser.
 - `spodeian_telemetry::init_default()` logs to stdout on desktop, the browser console on the web,

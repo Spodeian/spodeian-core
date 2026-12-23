@@ -1,8 +1,8 @@
 //! Async runtime facade: one API for browser, Cloudflare Worker and native builds.
 //!
 //! Kit crates call [`rt`](self) instead of depending on `wasm-bindgen-futures`, `js-sys`,
-//! `worker` or `tokio` directly. Futures passed to [`spawn`] and [`timeout`] need no `Send` bound,
-//! so the same code works on single-threaded `wasm32` targets and native [`tokio::task::LocalSet`]
+//! `worker` or `tokio` directly. Futures passed to `spawn` and `timeout` need no `Send` bound,
+//! so the same code works on single-threaded `wasm32` targets and native `tokio::task::LocalSet`
 //! runtimes.
 //!
 //! Outside wasm32, everything but [`now`] and [`Instant`] needs the `rt` feature (`tokio`).
