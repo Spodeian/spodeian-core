@@ -279,4 +279,46 @@ fn telemetry_dashboard_modal_and_kpi_card_render_cleanly() {
     });
     output.textures_delta.clear();
     assert!(open);
+
+    // Clicking the copy button asks egui to put the snapshot on the clipboard.
+    ctx.enable_accesskit();
+    let mut run = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            spodeian_ui::render_telemetry_dashboard_modal(ui.ctx(), &mut open, &data);
+        });
+        output.textures_delta.clear();
+        output.platform_output
+    };
+    run(Vec::new());
+    let button = run(Vec::new())
+        .accesskit_update
+        .expect("accesskit is on")
+        .nodes
+        .into_iter()
+        .find(|(_, node)| node.label() == Some("Copy Telemetry Snapshot"))
+        .and_then(|(_, node)| node.bounds())
+        .expect("the copy button");
+    let pos = egui::pos2(
+        ((button.x0 + button.x1) / 2.0) as f32,
+        ((button.y0 + button.y1) / 2.0) as f32,
+    );
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    run(vec![egui::Event::PointerMoved(pos), click(true)]);
+    let copied = run(vec![click(false)]).commands;
+    assert!(
+        copied.iter().any(|command| matches!(
+            command,
+            egui::OutputCommand::CopyText(text) if text.contains("Wave 1 Diagnostics")
+        )),
+        "{copied:?}"
+    );
 }
