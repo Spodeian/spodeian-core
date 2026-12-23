@@ -28,7 +28,7 @@ workspace = true
 [dependencies]
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true, features = ["std"] }
-spodeian-tokens = { workspace = true }
+spodeian-tokens = { workspace = true, features = ["std", "serde"] }
 spodeian-telemetry = { workspace = true, optional = true }
 spodeian-site = { workspace = true, optional = true }
 leptos = { version = "0.8", optional = true }

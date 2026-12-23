@@ -7,6 +7,7 @@
 //!
 //! **Contexts: build | browser | worker | native**
 
+use alloc::{format, string::String, vec::Vec};
 pub use spodeian_tokens::{ColorblindMode, FontScale, MotionPreference, ThemeMode};
 
 /// Name of the cookie that shares preferences between a domain's apps.

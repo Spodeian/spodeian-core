@@ -3,8 +3,14 @@
 //! **Stability: Experimental**
 //!
 //! **Contexts: const | build | browser | worker | native**
+//!
+//! **Tier:** 1 without the default `std` feature: the manifest, validation, preference scripts,
+//! icons and content guard need only `alloc`. `rt`, `client`, `server`, `web` and `build` need `std`.
+#![cfg_attr(not(feature = "std"), no_std)]
 #![deny(missing_docs)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+extern crate alloc;
 
 #[cfg(feature = "build")]
 pub mod build;
@@ -14,6 +20,7 @@ pub mod guard;
 pub mod icons;
 pub mod manifest;
 pub mod prefs;
+#[cfg(feature = "std")]
 pub mod rt;
 #[cfg(feature = "server")]
 pub mod server;

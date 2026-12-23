@@ -4,6 +4,7 @@
 //!
 //! **Contexts: const | build | browser | worker | native**
 
+use alloc::{format, string::String};
 /// One icon.
 ///
 /// **Stability: Experimental** · **Contexts: const | build | browser | worker | native**
