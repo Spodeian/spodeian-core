@@ -92,14 +92,24 @@ pub fn apply_prefs(ctx: &Context, site: &SiteManifest, prefs: &Preferences) {
         });
         changed = true;
     }
-    // shortcut: egui has no global letter spacing, so dyslexia mode only opens up the
-    // layout until the Atkinson Hyperlegible font is embedded (P7 `dyslexia-font`).
+    // shortcut: egui has no global letter spacing, so beyond the font dyslexia mode only
+    // opens up the layout; revisit if egui gains per-style letter spacing.
     // shortcut: `colorblind` is not applied; egui has no colour filter.
     if prefs.dyslexia != applied.dyslexia {
         let factor = if prefs.dyslexia { 1.5 } else { 1.0 / 1.5 };
         ctx.all_styles_mut(|style| style.spacing.item_spacing *= factor);
+        #[cfg(feature = "dyslexia-font")]
+        if !prefs.dyslexia {
+            set_dyslexia_font(ctx, false);
+        }
         applied.dyslexia = prefs.dyslexia;
         changed = true;
+    }
+    // Every frame while on, since an app's own `set_fonts` would drop it. egui ignores a font
+    // it already has.
+    #[cfg(feature = "dyslexia-font")]
+    if prefs.dyslexia {
+        set_dyslexia_font(ctx, true);
     }
     if scale != applied.font_scale {
         ctx.set_zoom_factor(scale);
@@ -112,6 +122,42 @@ pub fn apply_prefs(ctx: &Context, site: &SiteManifest, prefs: &Preferences) {
         ctx.data_mut(|d| d.insert_temp(id, applied));
         ctx.request_repaint();
     }
+}
+
+/// The name the embedded font is registered under.
+#[cfg(feature = "dyslexia-font")]
+const DYSLEXIA_FONT: &str = "sk-atkinson-hyperlegible";
+
+/// Puts Atkinson Hyperlegible (SIL OFL 1.1, `assets/`) first for proportional text, or takes it
+/// out again, keeping the app's other fonts.
+#[cfg(feature = "dyslexia-font")]
+fn set_dyslexia_font(ctx: &Context, on: bool) {
+    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+    if on {
+        // `add_font` merges with fonts the app has set but egui has not loaded yet.
+        ctx.add_font(FontInsert::new(
+            DYSLEXIA_FONT,
+            egui::FontData::from_static(include_bytes!(
+                "../assets/AtkinsonHyperlegible-Regular.ttf"
+            )),
+            vec![InsertFontFamily {
+                family: egui::FontFamily::Proportional,
+                priority: FontPriority::Highest,
+            }],
+        ));
+        return;
+    }
+    // Fonts can't be read before the first pass, when no visitor can have switched this off.
+    let mut fonts = if ctx.cumulative_pass_nr() == 0 {
+        egui::FontDefinitions::default()
+    } else {
+        ctx.fonts(|fonts| fonts.definitions().clone())
+    };
+    fonts.font_data.remove(DYSLEXIA_FONT);
+    for family in fonts.families.values_mut() {
+        family.retain(|name| name != DYSLEXIA_FONT);
+    }
+    ctx.set_fonts(fonts);
 }
 
 /// The "Display" menu. Returns `true` when a choice changed, so the app can save it.
@@ -140,7 +186,7 @@ pub fn prefs_menu(ui: &mut Ui, prefs: &mut Preferences) -> bool {
             ui.radio_value(&mut prefs.motion, motion, label);
         }
         ui.separator();
-        ui.checkbox(&mut prefs.dyslexia, "Dyslexia-friendly spacing");
+        ui.checkbox(&mut prefs.dyslexia, "Dyslexia-friendly text");
         // Applied on release: zooming mid-drag would move the slider under the pointer.
         let dragging = egui::Id::unique("sk-text-size");
         let mut scale = ui
@@ -404,6 +450,65 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "dyslexia-font")]
+    #[test]
+    fn dyslexia_mode_swaps_the_font_in_and_out() {
+        let ctx = Context::default();
+        let frame = |prefs: &Preferences| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                apply_prefs(ui.ctx(), &SITE, prefs);
+                ui.label("Legible");
+            });
+            output.textures_delta.clear();
+        };
+        let first = || {
+            ctx.fonts(|fonts| {
+                fonts.definitions().families[&egui::FontFamily::Proportional][0].clone()
+            })
+        };
+        let on = Preferences {
+            dyslexia: true,
+            ..Preferences::default()
+        };
+        let off = Preferences::default();
+
+        // Fonts the app set for itself, before the first frame.
+        let mut own = egui::FontDefinitions::default();
+        own.families
+            .entry(egui::FontFamily::Name("brand".into()))
+            .or_default()
+            .push("Hack".to_owned());
+        ctx.set_fonts(own);
+        frame(&off);
+        let usual = first();
+        // New fonts take effect on the following frame.
+        frame(&on);
+        frame(&on);
+        assert_eq!(first(), DYSLEXIA_FONT);
+        // The app replaces its fonts while the mode is on.
+        frame(&on);
+        ctx.set_fonts(egui::FontDefinitions::default());
+        for _ in 0..3 {
+            frame(&on);
+        }
+        assert_eq!(first(), DYSLEXIA_FONT);
+        ctx.set_fonts({
+            let mut own = ctx.fonts(|fonts| fonts.definitions().clone());
+            own.families
+                .entry(egui::FontFamily::Name("brand".into()))
+                .or_default()
+                .push("Hack".to_owned());
+            own
+        });
+        frame(&off);
+        frame(&off);
+        assert_eq!(first(), usual);
+        ctx.fonts(|fonts| {
+            let brand = egui::FontFamily::Name("brand".into());
+            assert!(fonts.definitions().families.contains_key(&brand));
+        });
+    }
+
     #[test]
     fn the_apps_own_style_survives() {
         let ctx = Context::default();
@@ -431,7 +536,7 @@ mod tests {
         let signed_in = Account::SignedIn {
             handle: "demo".into(),
         };
-        let mut frame = |account: &Account| {
+        let frame = |account: &Account| {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 assert_eq!(account_menu(ui, account), None);
             });

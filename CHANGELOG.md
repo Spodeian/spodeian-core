@@ -83,6 +83,8 @@ For the next major release (6.0.0).
 
 ### Added
 
+- `spodeian-ui`'s `dyslexia-font` feature, on by default, embeds Atkinson Hyperlegible (54 KB,
+  SIL OFL 1.1): with the `site` kit, dyslexia mode now changes the proportional font too.
 - Newly issued sign-in links and session tokens in `spodeian_site::server` are held in a wrapper
   that is zeroed on drop and redacts `Debug`; the in-memory session lookup compares in constant
   time.
