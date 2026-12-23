@@ -29,10 +29,17 @@ pub fn pack_zip_entries(
     entries: &[(&str, &[u8])],
     compress_deflate: bool,
 ) -> Result<Vec<u8>, ExportError> {
-    let mut out = Vec::new();
-    let mut cd = Vec::new();
+    struct Prepared<'a> {
+        name_bytes: &'a [u8],
+        name_len: u16,
+        crc: u32,
+        uncomp_len: u32,
+        method: u16,
+        payload: Vec<u8>,
+        comp_len: u32,
+    }
 
-    for &(name, raw) in entries {
+    let prepared = spodeian_parallel::par_map_min(entries, 4, |&(name, raw)| {
         validate_entry_path(name)?;
         let name_bytes = name.as_bytes();
         let name_len = u16::try_from(name_bytes.len())
@@ -53,6 +60,30 @@ pub fn pack_zip_entries(
         let comp_len = u32::try_from(payload.len()).map_err(|_| {
             ExportError::InvalidArchive("compressed payload exceeds u32::MAX".into())
         })?;
+        Ok::<Prepared<'_>, ExportError>(Prepared {
+            name_bytes,
+            name_len,
+            crc,
+            uncomp_len,
+            method,
+            payload,
+            comp_len,
+        })
+    });
+
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+
+    for item in prepared {
+        let Prepared {
+            name_bytes,
+            name_len,
+            crc,
+            uncomp_len,
+            method,
+            payload,
+            comp_len,
+        } = item?;
         let local_offset = u32::try_from(out.len())
             .map_err(|_| ExportError::InvalidArchive("archive offset exceeds u32::MAX".into()))?;
 

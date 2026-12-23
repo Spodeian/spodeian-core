@@ -1,8 +1,7 @@
 # Moving an egui app onto the site kit
 
-What `efficient-egui-template` did (plan P7b and P7c), for RainAI, ai-designer and
-algebra-engine to follow. The template is the worked example; this note lists what to change
-and what went wrong on the way. Use core v4.4.0 or later.
+What `efficient-egui-template` did (plan P7b and P7c), as the reference guide for downstream egui applications. The template is the worked example; this note lists what to change
+and what went wrong on the way. Use core v5.1.0 or later.
 
 ## Steps
 
@@ -26,12 +25,17 @@ and what went wrong on the way. Use core v4.4.0 or later.
    `dist/worker` and `dist/public`, has `[env.preview]`, and has no `[build]` section or
    single page fallback.
 7. **Tests.** Point the browser tests at `/app/` and copy the template's
-   `e2e/tests/egui.spec.ts`, changing the four values at its top. It checks time to first
-   frame, the accessibility tree and focus recovery. The button that disappears must take its
-   egui id with it (the last row of a list, or a row keyed with `push_id`): egui numbers
-   widgets by position, so otherwise the next one inherits the focus and the test passes
-   without recovery.
-8. **Deploy.** CI and scripts run `cargo xtask build|deploy --env preview|production`.
+   `e2e/tests/egui.spec.ts`, changing the four values at its top. It loads the app once
+   (`test.describe.serial` + `beforeAll`) for the first-screen checks—time to first frame,
+   the accessibility tree, and focus recovery—so the multi-megabyte WASM bundle is not
+   reloaded per test, while spec files run in parallel (do not force `workers: 1` in
+   `playwright.config.ts`). The button that disappears must take its egui id with it (the
+   last row of a list, or a row keyed with `push_id`): egui numbers widgets by position, so
+   otherwise the next one inherits the focus and the test passes without recovery.
+8. **Deploy.** Local and CI checks run `cargo xtask build --test --skip-check` (fast
+   non-LTO build without `wasm-opt`); previews use `--env preview` (thin LTO); releases and
+   `static.yml` use `cargo xtask build|deploy --env production` (fat LTO; skip duplicating
+   the site build in `ci.yml` on `push` when `static.yml` already builds it on `main`).
 
 ## Check by hand what the move can break
 

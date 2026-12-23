@@ -291,7 +291,8 @@ where
         let html = fs::read_to_string(&shell)?;
         fs::write(&shell, with_prefs_scripts(&html, project.site)?)?;
     }
-    let (finalise_out, finalise_res) = finalise::finalise_with_report(
+    let app_version = project_version(project.root);
+    let (finalise_out, finalise_res) = finalise::finalise_with_version(
         &public,
         project.site,
         &FinaliseOptions {
@@ -300,6 +301,7 @@ where
             pwa: shape.pwa,
             build_id: report.build_id.clone(),
         },
+        app_version.as_deref(),
     );
     report.findings.extend(finalise_out.findings);
     report.unchecked_surfaces = finalise_out.unchecked_surfaces;
@@ -442,6 +444,11 @@ fn content_findings(project: &Project<'_>, shape: &Shape) -> Vec<Finding> {
     if !shape.worker && (!site.api.is_empty() || site.accounts.is_some()) {
         let problem = "API routes or accounts but worker = false".to_string();
         found.push(finding("site", problem));
+    }
+    if shape.worker
+        && let Err(err) = super::deploy::require_isolated(project.root, shape, Env::Preview)
+    {
+        found.push(finding("wrangler.toml", err.to_string()));
     }
     found
 }
@@ -706,6 +713,19 @@ pub(crate) fn metadata(root: &Path) -> Result<(Shape, PathBuf), Error> {
         .as_str()
         .ok_or_else(|| Error("cargo metadata names no target directory".to_string()))?;
     Ok((shape, PathBuf::from(target)))
+}
+
+/// Reads `[workspace.package].version` or `[package].version` from `Cargo.toml`.
+fn project_version(root: &Path) -> Option<String> {
+    let text = fs::read_to_string(root.join("Cargo.toml")).ok()?;
+    let value: toml::Value = toml::from_str(&text).ok()?;
+    value
+        .get("workspace")
+        .and_then(|w| w.get("package"))
+        .and_then(|p| p.get("version"))
+        .or_else(|| value.get("package").and_then(|p| p.get("version")))
+        .and_then(toml::Value::as_str)
+        .map(str::to_string)
 }
 
 pub(crate) fn build_id(root: &Path) -> String {
@@ -973,5 +993,56 @@ mod tests {
                 "-g\u{1f}--cfg\u{1f}spodeian_production"
             )]
         );
+    }
+
+    #[test]
+    fn content_findings_checks_preview_binding_isolation_for_workers() {
+        let root =
+            std::env::temp_dir().join(format!("spodeian-site-isolation-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let shape = Shape {
+            client: Client::None,
+            worker: true,
+            pwa: false,
+            wrangler_envs: BTreeMap::new(),
+            secrets: Vec::new(),
+            mail_domain: None,
+            dkim_selector: None,
+            worker_budget_kb: None,
+        };
+        let project = Project {
+            root: &root,
+            site: &SiteManifest::DEFAULTS,
+            content: &[],
+            env: Env::Preview,
+        };
+
+        fs::write(
+            root.join("wrangler.toml"),
+            "[[kv_namespaces]]\nbinding = \"OUTBOX\"\nid = \"live\"\n\
+             [[env.preview.kv_namespaces]]\nbinding = \"OUTBOX\"\nid = \"live\"\n",
+        )
+        .unwrap();
+        let shared = content_findings(&project, &shape);
+        assert!(
+            shared.iter().any(|f| f.location == "wrangler.toml"),
+            "{shared:?}"
+        );
+
+        fs::write(
+            root.join("wrangler.toml"),
+            "[[kv_namespaces]]\nbinding = \"OUTBOX\"\nid = \"live\"\n\
+             [[ratelimits]]\nname = \"RATE_10\"\nnamespace_id = \"1001\"\n\
+             [[env.preview.kv_namespaces]]\nbinding = \"OUTBOX\"\nid = \"prev\"\n\
+             [[env.preview.ratelimits]]\nname = \"RATE_10\"\nnamespace_id = \"1002\"\n",
+        )
+        .unwrap();
+        let isolated = content_findings(&project, &shape);
+        assert!(
+            !isolated.iter().any(|f| f.location == "wrangler.toml"),
+            "{isolated:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

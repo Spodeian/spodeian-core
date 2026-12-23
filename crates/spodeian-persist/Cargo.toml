@@ -1,11 +1,12 @@
 [package]
 name = "spodeian-persist"
-version = "0.2.1"
+version = "0.2.2"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Unified multi-tier state persistence, ACID Keyframe+Delta DAG commit store, cross-platform app-data resolution, atomic file snapshots with backup recovery, and browser PWA storage diagnostics"
 repository.workspace = true
+readme = "README.md"
 
 [lints]
 workspace = true
@@ -29,6 +30,7 @@ web-time = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+proptest = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

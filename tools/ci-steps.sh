@@ -7,7 +7,8 @@ step "clippy" cargo clippy "${PKGS[@]}" --all-targets -- -D warnings
 # Not --all-targets: that also runs every benchmark as a test. clippy above still builds them.
 step "tests" run_tests --profile ci
 step "doc tests" cargo test --doc "${PKGS[@]}"
-step "wasm32 check" cargo check "${PKGS[@]}" --target wasm32-unknown-unknown
+step "wasm32 check" env CLIPPY_CONF_DIR="$(pwd -W 2>/dev/null || pwd)/tools/wasm-clippy" \
+  cargo clippy "${PKGS[@]}" --target wasm32-unknown-unknown -- -D warnings
 # The scripts' own tests take minutes, and read only these (.gitattributes sets line endings).
 reads "scripts tools shared .gitattributes" step "bump script" bash tools/test-bump-dependent.sh
 reads "tools shared .gitattributes" step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
@@ -24,7 +25,7 @@ features() {
       [ "$f" = default ] && continue
       cargo check -p "spodeian-$c" --no-default-features ${f:+--features "$f"} || status=1
       case $c:$f in
-        *:web | *:server | *:hydrate | *:csr | ui:accesskit | ui:site | site:accounts) cargo clippy -p "spodeian-$c" --features "$f" \
+        *:web | *:server | *:hydrate | *:csr | ui:accesskit | ui:site | site:accounts) CLIPPY_CONF_DIR="$(pwd -W 2>/dev/null || pwd)/tools/wasm-clippy" cargo clippy -p "spodeian-$c" --features "$f" \
           --target wasm32-unknown-unknown -- -D warnings || status=1 ;;
       esac
     done
@@ -81,7 +82,7 @@ else
   slow missing "fixture sites" Node
 fi
 
-fresh "licences and advisories" cargo deny --all-features check licenses advisories bans
+fresh "licences and advisories" cargo deny --all-features check
 
 if command -v cargo-semver-checks >/dev/null; then
   # The target folder is outside the checkout because the deep paths in it pass Windows' 260

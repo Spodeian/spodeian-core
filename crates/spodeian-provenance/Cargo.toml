@@ -1,11 +1,12 @@
 [package]
 name = "spodeian-provenance"
-version = "0.2.0"
+version = "0.2.1"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Whole-token and compound SPDX license verification, multi-modal asset/model-weight provenance ledger, and deterministic ATTRIBUTIONS.txt generation"
 repository.workspace = true
+readme = "README.md"
 
 [lints]
 workspace = true
@@ -14,3 +15,6 @@ workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest = { workspace = true }

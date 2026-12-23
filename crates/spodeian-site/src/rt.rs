@@ -155,7 +155,8 @@ pub async fn sleep(duration: Duration) {
 
 /// Spawns a `!Send` task onto the current runtime.
 ///
-/// Native callers must execute inside a [`tokio::task::LocalSet`].
+/// Native callers inside Tokio must be in a [`tokio::task::LocalSet`]. Outside Tokio this blocks
+/// until `future` ends: from a UI thread use [`spawn_background`].
 ///
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
 #[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
@@ -164,7 +165,43 @@ pub fn spawn(future: impl Future<Output = ()> + 'static) {
     wasm_bindgen_futures::spawn_local(future);
 
     #[cfg(not(target_arch = "wasm32"))]
-    tokio::task::spawn_local(future);
+    {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::spawn_local(future);
+        } else if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        {
+            let local = tokio::task::LocalSet::new();
+            local.block_on(&runtime, future);
+        }
+    }
+}
+
+/// Spawns a `Send` background task onto the active Tokio runtime, or onto a dedicated
+/// background thread when called outside Tokio (e.g. an immediate-mode UI thread).
+///
+/// **Stability: Experimental** · **Contexts: build | browser | worker | native**
+#[cfg(any(not(target_arch = "wasm32"), feature = "web", feature = "server"))]
+pub fn spawn_background(future: impl Future<Output = ()> + Send + 'static) {
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_futures::spawn_local(future);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(future);
+        } else {
+            std::thread::spawn(move || {
+                if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    runtime.block_on(future);
+                }
+            });
+        }
+    }
 }
 
 /// Awaits `future` until it completes or `duration` elapses.
@@ -256,5 +293,26 @@ mod tests {
             assert_eq!(err, Elapsed);
             assert_eq!(err.to_string(), "operation timed out");
         });
+    }
+
+    #[test]
+    fn spawn_runs_without_local_set() {
+        let value = Rc::new(Cell::new(0_u32));
+        let copy = Rc::clone(&value);
+        spawn(async move {
+            sleep(Duration::from_millis(5)).await;
+            copy.set(42);
+        });
+        assert_eq!(value.get(), 42);
+    }
+
+    #[test]
+    fn spawn_background_runs_without_local_set() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        spawn_background(async move {
+            sleep(Duration::from_millis(5)).await;
+            let _ = tx.send(99_u32);
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(99));
     }
 }

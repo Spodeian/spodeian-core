@@ -1,6 +1,6 @@
 [package]
 name = "spodeian-export"
-version = "2.1.1"
+version = "2.1.2"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -30,10 +30,12 @@ miniz_oxide = { workspace = true, optional = true }
 safetensors = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true, optional = true }
+spodeian-parallel = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
+proptest = { workspace = true }
 
 [[bench]]
 name = "serialization_benchmarks"

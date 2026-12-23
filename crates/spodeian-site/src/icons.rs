@@ -8,6 +8,10 @@
 ///
 /// **Stability: Experimental** · **Contexts: const | build | browser | worker | native**
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    any(feature = "build", feature = "client", feature = "server"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Icon {
     /// Shield with checkmark icon.
     Shield,

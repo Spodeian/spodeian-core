@@ -1,0 +1,193 @@
+name: Docs
+
+on:
+  push:
+    branches: [main, dev]
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Build doc-site tool & overview
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/doc-site
+          key: doc-site-tool
+
+      - name: Test doc-site Tool
+        run: cargo test --manifest-path tools/doc-site/Cargo.toml
+
+      - name: Build doc-site Tool
+        run: cargo build --release --manifest-path tools/doc-site/Cargo.toml
+
+      - name: Render Overview Markdown with rustdoc
+        run: |
+          mkdir -p _prep
+          rustdoc --markdown-no-toc -o _prep docs/API_DOCS.md
+          cp tools/doc-site/target/release/doc-site _prep/doc-site
+
+      - name: Upload doc-site Tool Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: doc-site-tool
+          path: _prep
+          retention-days: 1
+
+  build:
+    name: Build docs (${{ matrix.ref }}, ${{ matrix.target }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, dev]
+        target: [native, wasm]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: docs-${{ matrix.ref }}-${{ matrix.target }}
+
+      - name: Download doc-site Tool
+        uses: actions/download-artifact@v7
+        with:
+          name: doc-site-tool
+          path: _tool
+
+      - name: Generate Version/Target Switcher Banner
+        run: |
+          chmod +x _tool/doc-site
+          ./_tool/doc-site banner \
+            --ref "${{ matrix.ref }}" \
+            --target "${{ matrix.target }}" \
+            --base-path /spodeian-core \
+            --header-out _banner/header.html \
+            --before-out _banner/before.html
+
+      # Do not use --all-features: spodeian-leptos-ui rejects csr+hydrate together.
+      # Omit RUSTDOCFLAGS=-D warnings because some cross-target intra-doc links warn on wasm32/main.
+      - name: Build Workspace Rustdoc (native)
+        if: matrix.target == 'native'
+        env:
+          RUSTDOCFLAGS: --html-in-header ${{ github.workspace }}/_banner/header.html --html-before-content ${{ github.workspace }}/_banner/before.html
+        run: |
+          cargo doc --no-deps --workspace \
+            --features spodeian-export/safetensors,spodeian-leptos-ui/ssr,spodeian-site/build,spodeian-site/native,spodeian-site/server,spodeian-site/accounts,spodeian-ui/site
+
+      - name: Build Workspace Rustdoc (wasm32)
+        if: matrix.target == 'wasm'
+        env:
+          RUSTDOCFLAGS: --html-in-header ${{ github.workspace }}/_banner/header.html --html-before-content ${{ github.workspace }}/_banner/before.html
+        run: |
+          cargo doc --no-deps --workspace --target wasm32-unknown-unknown \
+            --features spodeian-export/safetensors,spodeian-leptos-ui/hydrate,spodeian-site/web,spodeian-site/server,spodeian-site/accounts,spodeian-ui/surface
+
+      - name: Generate Branch Index and Metadata
+        run: |
+          if [ "${{ matrix.target }}" = "wasm" ]; then
+            DOC_DIR="target/wasm32-unknown-unknown/doc"
+          else
+            DOC_DIR="target/doc"
+          fi
+          ./_tool/doc-site branch-index \
+            --ref "${{ matrix.ref }}" \
+            --target "${{ matrix.target }}" \
+            --doc-dir "$DOC_DIR" \
+            --base-path /spodeian-core \
+            --banner-header _banner/header.html \
+            --banner-before _banner/before.html
+
+      - name: Upload Branch Docs Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: docs-${{ matrix.ref }}-${{ matrix.target }}
+          path: ${{ matrix.target == 'wasm' && 'target/wasm32-unknown-unknown/doc' || 'target/doc' }}
+          retention-days: 1
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Download doc-site Tool
+        uses: actions/download-artifact@v7
+        with:
+          name: doc-site-tool
+          path: _tool
+
+      - name: Download main native Docs
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-main-native
+          path: _site/main
+
+      - name: Download main wasm32 Docs
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-main-wasm
+          path: _site/main/wasm
+
+      - name: Download dev native Docs
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-dev-native
+          path: _site/dev
+
+      - name: Download dev wasm32 Docs
+        uses: actions/download-artifact@v7
+        with:
+          name: docs-dev-wasm
+          path: _site/dev/wasm
+
+      - name: Generate Root Landing Page
+        run: |
+          chmod +x _tool/doc-site
+          ./_tool/doc-site root-index \
+            --site-dir _site \
+            --base-path /spodeian-core \
+            --overview-html _tool/API_DOCS.html
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

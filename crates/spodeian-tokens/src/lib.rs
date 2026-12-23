@@ -43,25 +43,29 @@ fn sin(x: f64) -> f64 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeMode {
     #[default]
+    #[serde(alias = "dark")]
     Dark,
+    #[serde(alias = "light")]
     Light,
+    #[serde(alias = "high-contrast-dark")]
     HighContrastDark,
+    #[serde(alias = "high-contrast-light")]
     HighContrastLight,
 }
 
 impl ThemeMode {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn is_high_contrast(self) -> bool {
+    pub const fn is_high_contrast(self) -> bool {
         matches!(self, Self::HighContrastDark | Self::HighContrastLight)
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn is_dark(self) -> bool {
+    pub const fn is_dark(self) -> bool {
         matches!(self, Self::Dark | Self::HighContrastDark)
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn next(self) -> Self {
+    pub const fn next(self) -> Self {
         match self {
             Self::Dark => Self::Light,
             Self::Light => Self::HighContrastDark,
@@ -71,12 +75,12 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn toggle(self) -> Self {
+    pub const fn toggle(self) -> Self {
         self.next()
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Dark => "dark",
             Self::Light => "light",
@@ -97,7 +101,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn display_label(self) -> &'static str {
+    pub const fn display_label(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
             Self::Light => "Warm Light",
@@ -107,7 +111,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
             Self::Light => "Warm Light",
@@ -117,7 +121,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn icon(self) -> &'static str {
+    pub const fn icon(self) -> &'static str {
         match self {
             Self::Dark => "🌙",
             Self::Light => "☀️",
@@ -231,7 +235,7 @@ pub struct ThemePalette {
 
 impl ThemePalette {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn for_mode(mode: ThemeMode) -> Self {
+    pub const fn for_mode(mode: ThemeMode) -> Self {
         match mode {
             ThemeMode::Dark => Self {
                 background: ColorRgba::rgb(18, 18, 18),
@@ -408,7 +412,9 @@ pub fn theme_stylesheet(prefix: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MotionPreference {
     #[default]
+    #[serde(alias = "full")]
     Full,
+    #[serde(alias = "reduced")]
     Reduced,
 }
 
@@ -447,7 +453,19 @@ impl MotionPreference {
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "RawFontScale")]
 pub struct FontScale(f32);
+
+/// [`FontScale`] before clamping. A newtype like it, because RON writes one as `(1.25)`, not `1.25`.
+#[derive(Deserialize)]
+#[serde(rename = "FontScale")]
+struct RawFontScale(f32);
+
+impl From<RawFontScale> for FontScale {
+    fn from(raw: RawFontScale) -> Self {
+        Self::new(raw.0)
+    }
+}
 
 impl FontScale {
     /// Smallest permitted multiplier.
@@ -457,7 +475,7 @@ impl FontScale {
 
     /// Creates a scale, clamping out-of-range values and treating non-finite values as 1.0.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-    pub fn new(multiplier: f32) -> Self {
+    pub const fn new(multiplier: f32) -> Self {
         if multiplier.is_finite() {
             Self(multiplier.clamp(Self::MIN, Self::MAX))
         } else {
@@ -467,7 +485,7 @@ impl FontScale {
 
     /// The clamped multiplier.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-    pub fn value(self) -> f32 {
+    pub const fn value(self) -> f32 {
         self.0
     }
 
@@ -475,6 +493,12 @@ impl FontScale {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
     pub fn css_custom_properties(self, prefix: &str) -> String {
         format!("--{prefix}font-scale: {};\n", self.0)
+    }
+}
+
+impl From<f32> for FontScale {
+    fn from(multiplier: f32) -> Self {
+        Self::new(multiplier)
     }
 }
 
@@ -512,14 +536,19 @@ impl ScreenBreakpoints {
 pub enum ColorblindMode {
     /// Default green-up / red-down standard trichromatic palette.
     #[default]
+    #[serde(alias = "none")]
     None,
     /// Blue-up / Orange-down optimized for Deuteranopia (green-weak).
+    #[serde(alias = "deuteranopia")]
     Deuteranopia,
     /// Blue-up / Vermillion-down calibrated for Protanopia (red-weak).
+    #[serde(alias = "protanopia")]
     Protanopia,
     /// Cyan-up / Magenta-down calibrated for Tritanopia (blue-yellow).
+    #[serde(alias = "tritanopia")]
     Tritanopia,
     /// High-contrast monochromatic scale for Achromatopsia or direct printing.
+    #[serde(alias = "monochrome")]
     Monochrome,
 }
 
@@ -535,7 +564,7 @@ pub struct CandlestickColors {
 impl CandlestickColors {
     /// Returns candlestick colors calibrated for the specified vision profile.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn for_mode(mode: ColorblindMode) -> Self {
+    pub const fn for_mode(mode: ColorblindMode) -> Self {
         match mode {
             ColorblindMode::None => Self {
                 up: ColorRgba::rgb(34, 197, 94),   // Emerald green
@@ -572,12 +601,16 @@ impl CandlestickColors {
 pub enum SpectrogramColormap {
     /// Procedural rain cyan/blue/indigo scale.
     #[default]
+    #[serde(alias = "rain-standard")]
     RainStandard,
     /// Perceptually uniform Viridis colormap (yellow-green-purple).
+    #[serde(alias = "viridis")]
     Viridis,
     /// Cividis colormap (scientifically optimized for red-green colorblindness).
+    #[serde(alias = "cividis")]
     Cividis,
     /// High-contrast monochrome gradient (pure black to pure white).
+    #[serde(alias = "high-contrast-monochrome")]
     HighContrastMonochrome,
 }
 
@@ -649,7 +682,7 @@ impl Default for AccessibilityPreferences {
 impl AccessibilityPreferences {
     /// The motion preference these settings imply.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-    pub fn motion(&self) -> MotionPreference {
+    pub const fn motion(&self) -> MotionPreference {
         if self.reduced_motion {
             MotionPreference::Reduced
         } else {
@@ -659,7 +692,7 @@ impl AccessibilityPreferences {
 
     /// The font scale these settings imply, clamped to the permitted range.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-    pub fn font_scale(&self) -> FontScale {
+    pub const fn font_scale(&self) -> FontScale {
         FontScale::new(self.font_scale_multiplier)
     }
 
@@ -699,7 +732,74 @@ impl CliAccessibility {
 
     /// Returns true if output should include ANSI color codes.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn use_color(&self) -> bool {
+    pub const fn use_color(&self) -> bool {
         !self.no_color
+    }
+}
+
+#[cfg(test)]
+mod p14c_tests {
+    use super::*;
+
+    const _: ThemeMode = ThemeMode::Dark.next();
+    const _: ThemePalette = ThemePalette::for_mode(ThemeMode::Dark);
+    const _: CandlestickColors = CandlestickColors::for_mode(ColorblindMode::Deuteranopia);
+    const _: f32 = FontScale::new(99.0).value();
+
+    // eframe apps keep their state as RON, which tells a newtype from a bare number.
+    #[test]
+    fn font_scale_survives_ron() {
+        let saved = ron::to_string(&FontScale::new(1.25)).expect("ser");
+        assert_eq!(saved, "(1.25)");
+        assert_eq!(
+            ron::from_str::<FontScale>(&saved).expect("de").value(),
+            1.25
+        );
+        assert_eq!(
+            ron::from_str::<FontScale>("(99.0)").expect("de").value(),
+            FontScale::MAX
+        );
+    }
+
+    #[test]
+    fn font_scale_clamps_on_deserialize_and_from() {
+        assert_eq!(
+            serde_json::from_str::<FontScale>("99.0").expect("high"),
+            FontScale::new(FontScale::MAX)
+        );
+        assert_eq!(
+            serde_json::from_str::<FontScale>("0.1").expect("low"),
+            FontScale::new(FontScale::MIN)
+        );
+        assert_eq!(
+            serde_json::from_str::<FontScale>("1.25").expect("normal"),
+            FontScale::new(1.25)
+        );
+        assert_eq!(FontScale::from(f32::NAN).value(), 1.0);
+    }
+
+    #[test]
+    fn token_enums_accept_kebab_aliases_and_emit_pascal() {
+        assert_eq!(
+            serde_json::from_str::<ThemeMode>("\"high-contrast-dark\"").expect("hc"),
+            ThemeMode::HighContrastDark
+        );
+        assert_eq!(
+            serde_json::to_string(&ThemeMode::HighContrastDark).expect("ser"),
+            "\"HighContrastDark\""
+        );
+        assert_eq!(
+            serde_json::from_str::<MotionPreference>("\"reduced\"").expect("motion"),
+            MotionPreference::Reduced
+        );
+        assert_eq!(
+            serde_json::from_str::<ColorblindMode>("\"deuteranopia\"").expect("cb"),
+            ColorblindMode::Deuteranopia
+        );
+        assert_eq!(
+            serde_json::from_str::<SpectrogramColormap>("\"high-contrast-monochrome\"")
+                .expect("cmap"),
+            SpectrogramColormap::HighContrastMonochrome
+        );
     }
 }

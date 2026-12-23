@@ -78,6 +78,34 @@ impl SiteManifest {
         kind: SiteKind::Brochure,
         default_theme: ThemeMode::Light,
     };
+
+    /// Looks up a page definition by its stable `id`.
+    ///
+    /// **Stability: Experimental** · **Contexts: const | build | browser | worker | native**
+    #[must_use]
+    pub const fn page(&self, id: &str) -> Option<&'static PageDef> {
+        let target = id.as_bytes();
+        let mut i = 0;
+        while i < self.pages.len() {
+            let candidate = self.pages[i].id.as_bytes();
+            if candidate.len() == target.len() {
+                let mut j = 0;
+                let mut eq = true;
+                while j < candidate.len() {
+                    if candidate[j] != target[j] {
+                        eq = false;
+                        break;
+                    }
+                    j += 1;
+                }
+                if eq {
+                    return Some(&self.pages[i]);
+                }
+            }
+            i += 1;
+        }
+        None
+    }
 }
 
 /// Identity of the business or project.
@@ -370,6 +398,34 @@ impl GuardRules {
         deny_patterns: &[],
         allow: &[],
     };
+
+    /// Guard rules kept active during native/build and test targets, and stripped to
+    /// [`GuardRules::NONE`] on non-test `wasm32` targets so forbidden terms are never
+    /// compiled into shipped browser `.wasm` binaries.
+    ///
+    /// **Stability: Experimental** · **Contexts: const | build | browser | worker | native**
+    #[must_use]
+    pub const fn for_build(
+        forbidden: &'static [&'static str],
+        required: &'static [&'static str],
+        deny_patterns: &'static [&'static str],
+        allow: &'static [Allow],
+    ) -> Self {
+        #[cfg(any(not(target_arch = "wasm32"), test))]
+        {
+            Self {
+                forbidden,
+                required,
+                deny_patterns,
+                allow,
+            }
+        }
+        #[cfg(all(target_arch = "wasm32", not(test)))]
+        {
+            let _ = (forbidden, required, deny_patterns, allow);
+            Self::NONE
+        }
+    }
 }
 
 /// An exception to the guard.
@@ -618,5 +674,32 @@ mod tests {
                 body_kb: 8
             }
         );
+    }
+
+    #[test]
+    fn site_page_lookup_and_guard_rules_for_build() {
+        const PAGES: &[PageDef] = &[
+            page("home", "/", "Home", "Home page description long enough."),
+            page(
+                "about",
+                "/about",
+                "About",
+                "About page description long enough.",
+            ),
+        ];
+        const GUARD: GuardRules = GuardRules::for_build(&["secret"], &["brand"], &["filler"], &[]);
+        const MANIFEST: SiteManifest = SiteManifest {
+            id: "test",
+            pages: PAGES,
+            guard: GUARD,
+            ..SiteManifest::DEFAULTS
+        };
+        assert_eq!(MANIFEST.page("home").map(|p| p.path), Some("/"));
+        assert_eq!(MANIFEST.page("about").map(|p| p.path), Some("/about"));
+        assert!(MANIFEST.page("hom").is_none());
+        assert!(MANIFEST.page("missing").is_none());
+        assert_eq!(MANIFEST.guard.forbidden, &["secret"]);
+        assert_eq!(MANIFEST.guard.required, &["brand"]);
+        assert_eq!(MANIFEST.guard.deny_patterns, &["filler"]);
     }
 }

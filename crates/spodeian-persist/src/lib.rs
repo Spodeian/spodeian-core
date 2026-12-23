@@ -90,7 +90,8 @@ pub enum StorageBackend {
 
 impl StorageBackend {
     /// Short human-facing icon for status displays.
-    pub fn icon(self) -> &'static str {
+    #[must_use]
+    pub const fn icon(self) -> &'static str {
         match self {
             Self::LocalStorage => "⚡",
             Self::IndexedDb => "🗄️",
@@ -102,7 +103,8 @@ impl StorageBackend {
     }
 
     /// Descriptive label for diagnostics panels and logs.
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::LocalStorage => "Local Storage (Fast Tier)",
             Self::IndexedDb => "IndexedDB (Structured Relational Tier)",
@@ -123,7 +125,8 @@ impl StorageBackend {
 pub const MEMORY_WORKING_SET_LIMIT: usize = 100;
 
 /// Snapshot of runtime persistence capabilities, active tier, and PWA install status.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StorageDiagnostics {
     pub is_persisted: Option<bool>,
     pub pwa_install_available: bool,
@@ -591,4 +594,27 @@ pub fn load_state_atomic_file<T: DeserializeOwned>(path: impl AsRef<Path>) -> Op
     }
 
     None
+}
+
+#[cfg(test)]
+mod p14c_tests {
+    use super::*;
+
+    const _: &str = StorageBackend::IndexedDb.icon();
+    const _: &str = StorageBackend::DiskFile.label();
+
+    #[test]
+    fn storage_diagnostics_round_trips_and_defaults() {
+        let diag = StorageDiagnostics {
+            is_persisted: Some(true),
+            backend: StorageBackend::IndexedDb,
+            usage_bytes: 128,
+            ..StorageDiagnostics::default()
+        };
+        let json = serde_json::to_string(&diag).expect("ser");
+        let decoded: StorageDiagnostics = serde_json::from_str(&json).expect("de");
+        assert_eq!(decoded, diag);
+        let empty: StorageDiagnostics = serde_json::from_str("{}").expect("default");
+        assert_eq!(empty, StorageDiagnostics::default());
+    }
 }

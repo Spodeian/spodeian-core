@@ -1,11 +1,12 @@
 [package]
 name = "spodeian-leptos-ui"
-version = "0.3.1"
+version = "0.3.2"
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Web & Leptos UI view models, DOM theme and dyslexia accessibility bridges, modal focus trapping, telemetry summaries, and error-boundary recovery helpers"
 repository.workspace = true
+readme = "README.md"
 
 [features]
 # The `site` module. A project picks one of `ssr`, `hydrate` or `csr`, each of which implies it.

@@ -302,7 +302,7 @@ impl<P: PublishStore + 'static> Uploads<P> {
     }
 
     /// Sets the handler of [`UPLOAD`]. Returns the uploads too, to register with
-    /// [`Passkeys::holds`](super::Passkeys::holds). Files are served from [`PREFIX`], so serve
+    /// [`Passkeys::holds`](super::Passkeys::holds). Files are served from `/uploads/`, so serve
     /// that prefix.
     ///
     /// # Panics

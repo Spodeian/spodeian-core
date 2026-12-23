@@ -38,12 +38,23 @@ impl<'a> XtaskConfig<'a> {
     /// **Stability: Experimental** · **Contexts: build**
     #[must_use]
     pub fn new(root: &'a Path, site: &'a SiteManifest, content: &'a [(&'a str, &'a str)]) -> Self {
-        // `<crate>/..`, as an `xtask` names its workspace: Trunk compares paths literally.
-        let root = if root.ends_with("..") {
-            root.parent().and_then(Path::parent).unwrap_or(root)
-        } else {
-            root
-        };
+        // `<crate>/..` or `<crate>/../..`, as an `xtask` names its workspace: Trunk compares paths literally.
+        let mut trimmed = root;
+        let mut ups = 0usize;
+        while trimmed.ends_with("..") {
+            let Some(parent) = trimmed.parent() else {
+                break;
+            };
+            trimmed = parent;
+            ups += 1;
+        }
+        let mut resolved = Some(trimmed);
+        for _ in 0..ups {
+            resolved = resolved.and_then(Path::parent);
+        }
+        let root = resolved
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(root);
         Self {
             root,
             site,
@@ -159,14 +170,25 @@ pub enum Command {
     },
 }
 
-fn parse_env(value: &str) -> Result<Env, Error> {
+fn parse_env_for(source: &str, value: &str) -> Result<Env, Error> {
     match value {
         "dev" => Ok(Env::Dev),
         "preview" => Ok(Env::Preview),
         "production" | "prod" => Ok(Env::Production),
         other => Err(Error(format!(
-            "unknown --env '{other}' (expected dev, preview, or production)"
+            "unknown {source} '{other}' (expected dev, preview, or production)"
         ))),
+    }
+}
+
+fn parse_env(value: &str) -> Result<Env, Error> {
+    parse_env_for("--env", value)
+}
+
+fn default_env(site_env: Option<&str>) -> Result<Env, Error> {
+    match site_env.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(value) => parse_env_for("SITE_ENV", value),
+        None => Ok(Env::Preview),
     }
 }
 
@@ -191,6 +213,14 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
+    parse_args_with_site_env(args, std::env::var("SITE_ENV").ok().as_deref())
+}
+
+fn parse_args_with_site_env<I, S>(args: I, site_env: Option<&str>) -> Result<Command, Error>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let collected: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
     let mut iter = collected.iter().map(String::as_str);
     let Some(sub) = iter.next() else {
@@ -203,7 +233,7 @@ where
 
     match sub {
         "build" => {
-            let mut env = Env::Preview;
+            let mut env = default_env(site_env)?;
             let (mut test, mut skip_check) = (false, false);
             while let Some(arg) = iter.next() {
                 match arg {
@@ -220,7 +250,7 @@ where
             })
         }
         "check" => {
-            let mut env = Env::Preview;
+            let mut env = default_env(site_env)?;
             while let Some(arg) = iter.next() {
                 match arg {
                     "--env" => env = parse_env(&next_flag_value("--env", &mut iter)?)?,
@@ -230,7 +260,7 @@ where
             Ok(Command::Check { env })
         }
         "ci" => {
-            let mut env = Env::Preview;
+            let mut env = default_env(site_env)?;
             let (mut e2e, mut test, mut skip_check) = (false, false, false);
             while let Some(arg) = iter.next() {
                 match arg {
@@ -261,7 +291,7 @@ where
             Ok(Command::Prerender { out })
         }
         "finalise" => {
-            let mut env = Env::Preview;
+            let mut env = default_env(site_env)?;
             let mut spa = false;
             let mut embedded = false;
             let mut out = None;
@@ -319,10 +349,16 @@ where
                 },
                 "rollback" => Command::Rollback { env: named()? },
                 "doctor" => Command::Doctor {
-                    env: env.unwrap_or(Env::Preview),
+                    env: match env {
+                        Some(env) => env,
+                        None => default_env(site_env)?,
+                    },
                 },
                 "serve" => Command::Serve {
-                    env: env.unwrap_or(Env::Preview),
+                    env: match env {
+                        Some(env) => env,
+                        None => default_env(site_env)?,
+                    },
                 },
                 _ => Command::Seed {
                     env: env.unwrap_or(Env::Dev),
@@ -648,7 +684,7 @@ mod tests {
     #[test]
     fn parse_args_covers_every_subcommand_and_rejects_bad_input() {
         assert_eq!(
-            parse_args(["build", "--env", "production"]).unwrap(),
+            parse_args_with_site_env(["build", "--env", "production"], None).unwrap(),
             Command::Build {
                 env: Env::Production,
                 test: false,
@@ -656,11 +692,15 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_args(["check"]).unwrap(),
+            parse_args_with_site_env(["check"], None).unwrap(),
             Command::Check { env: Env::Preview }
         );
         assert_eq!(
-            parse_args(["ci", "--e2e", "--env", "dev", "--test", "--skip-check"]).unwrap(),
+            parse_args_with_site_env(
+                ["ci", "--e2e", "--env", "dev", "--test", "--skip-check"],
+                None
+            )
+            .unwrap(),
             Command::Ci {
                 env: Env::Dev,
                 e2e: true,
@@ -669,13 +709,13 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_args(["prerender", "--out", "out/pub"]).unwrap(),
+            parse_args_with_site_env(["prerender", "--out", "out/pub"], None).unwrap(),
             Command::Prerender {
                 out: Some(PathBuf::from("out/pub"))
             }
         );
         assert_eq!(
-            parse_args(["finalise", "--spa", "--embedded"]).unwrap(),
+            parse_args_with_site_env(["finalise", "--spa", "--embedded"], None).unwrap(),
             Command::Finalise {
                 env: Env::Preview,
                 spa: true,
@@ -683,27 +723,36 @@ mod tests {
                 out: None
             }
         );
-        assert_eq!(parse_args(["css"]).unwrap(), Command::Css { out: None });
         assert_eq!(
-            parse_args(["deploy", "--env", "preview", "--prebuilt"]).unwrap(),
+            parse_args_with_site_env(["css"], None).unwrap(),
+            Command::Css { out: None }
+        );
+        assert_eq!(
+            parse_args_with_site_env(["deploy", "--env", "preview", "--prebuilt"], None).unwrap(),
             Command::Deploy {
                 env: Env::Preview,
                 prebuilt: true
             }
         );
         assert_eq!(
-            parse_args(["seed"]).unwrap(),
+            parse_args_with_site_env(["seed"], None).unwrap(),
             Command::Seed { env: Env::Dev }
         );
-        assert_eq!(parse_args(["release"]).unwrap(), Command::Release);
         assert_eq!(
-            parse_args([
-                "republish",
-                "--env",
-                "production",
-                "--url",
-                "https://x.test"
-            ])
+            parse_args_with_site_env(["release"], None).unwrap(),
+            Command::Release
+        );
+        assert_eq!(
+            parse_args_with_site_env(
+                [
+                    "republish",
+                    "--env",
+                    "production",
+                    "--url",
+                    "https://x.test"
+                ],
+                None,
+            )
             .unwrap(),
             Command::Republish {
                 env: Env::Production,
@@ -718,18 +767,84 @@ mod tests {
             &["republish"],
             &["republish", "--env", "dev", "extra"],
         ] {
-            assert!(parse_args(bad).is_err(), "{bad:?}");
+            assert!(parse_args_with_site_env(bad, None).is_err(), "{bad:?}");
         }
         assert_eq!(
-            parse_args(["new-page", "pricing", "Pricing"]).unwrap(),
+            parse_args_with_site_env(["new-page", "pricing", "Pricing"], None).unwrap(),
             Command::NewPage {
                 id: "pricing".to_string(),
                 title: "Pricing".to_string()
             }
         );
         for bad in [&[][..], &["unknown"][..], &["build", "--nope"][..]] {
-            assert!(parse_args(bad).is_err(), "{bad:?}");
+            assert!(parse_args_with_site_env(bad, None).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn parse_args_honors_site_env_and_cli_override() {
+        assert_eq!(
+            parse_args_with_site_env(["build"], Some("production")).unwrap(),
+            Command::Build {
+                env: Env::Production,
+                test: false,
+                skip_check: false
+            }
+        );
+        assert_eq!(
+            parse_args_with_site_env(["check"], Some("production")).unwrap(),
+            Command::Check {
+                env: Env::Production
+            }
+        );
+        assert_eq!(
+            parse_args_with_site_env(["ci"], Some("production")).unwrap(),
+            Command::Ci {
+                env: Env::Production,
+                e2e: false,
+                test: false,
+                skip_check: false
+            }
+        );
+        assert_eq!(
+            parse_args_with_site_env(["finalise"], Some("production")).unwrap(),
+            Command::Finalise {
+                env: Env::Production,
+                spa: false,
+                embedded: false,
+                out: None
+            }
+        );
+        assert_eq!(
+            parse_args_with_site_env(["doctor"], Some("production")).unwrap(),
+            Command::Doctor {
+                env: Env::Production
+            }
+        );
+        assert_eq!(
+            parse_args_with_site_env(["serve"], Some("production")).unwrap(),
+            Command::Serve {
+                env: Env::Production
+            }
+        );
+        assert_eq!(
+            parse_args_with_site_env(["build"], Some("dev")).unwrap(),
+            Command::Build {
+                env: Env::Dev,
+                test: false,
+                skip_check: false
+            }
+        );
+        assert_eq!(
+            parse_args_with_site_env(["build", "--env", "preview"], Some("production")).unwrap(),
+            Command::Build {
+                env: Env::Preview,
+                test: false,
+                skip_check: false
+            }
+        );
+        assert!(parse_args_with_site_env(["deploy"], Some("production")).is_err());
+        assert!(parse_args_with_site_env(["build"], Some("bogus")).is_err());
     }
 
     #[test]
@@ -737,6 +852,10 @@ mod tests {
         let given = Path::new("work/xtask/..");
         let config = XtaskConfig::new(given, &SiteManifest::DEFAULTS, &[]);
         assert_eq!(config.root, Path::new("work"));
+
+        let nested = Path::new("work/repo/crates/xtask/../..");
+        let config = XtaskConfig::new(nested, &SiteManifest::DEFAULTS, &[]);
+        assert_eq!(config.root, Path::new("work/repo"));
     }
 
     #[test]
@@ -752,5 +871,6 @@ mod tests {
         assert!(css.contains("[data-theme=\"light\"]"));
         assert!(css.contains("prefers-reduced-motion"));
         assert!(css.contains("--sk-brand-accent: #2d6cdf;"));
+        assert!(css.contains(".sk-draft"));
     }
 }

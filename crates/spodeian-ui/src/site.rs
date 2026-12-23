@@ -319,6 +319,7 @@ pub fn about_window(ctx: &Context, site: &SiteManifest, open: &mut bool) {
 }
 
 /// Content that is not final, framed and labelled so nobody mistakes it for finished.
+#[cfg(not(spodeian_production))]
 pub fn draft<R>(ui: &mut Ui, label: &str, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
     ui.group(|ui| {
         let warn = ui.visuals().warn_fg_color;
@@ -452,6 +453,7 @@ mod tests {
         let mut output = Context::default().run_ui(egui::RawInput::default(), |ui| {
             site_top_bar(ui, &SITE, &mut state);
             about_window(ui.ctx(), &SITE, &mut state.about_open);
+            #[cfg(not(spodeian_production))]
             draft(ui, "prices", |ui| ui.label("TBC"));
             storage_panel(ui, &StorageDiagnostics::default());
         });

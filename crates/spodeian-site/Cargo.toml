@@ -1,6 +1,6 @@
 [package]
 name = "spodeian-site"
-version = "0.3.1"
+version = "0.3.2"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -13,7 +13,7 @@ workspace = true
 
 [features]
 # The build pipeline, for a project's `xtask`. Never enable it in browser or Worker crates.
-build = ["dep:serde", "dep:serde_json", "dep:spodeian-web-utils", "dep:toml"]
+build = ["dep:serde", "dep:serde_json", "dep:spodeian-parallel", "dep:spodeian-web-utils", "dep:toml"]
 # The typed API client's shared part: endpoints, errors, request and response handling.
 client = ["dep:serde", "dep:serde_json"]
 # The same client for apps outside the browser, over `reqwest`.
@@ -56,6 +56,7 @@ spodeian-tokens = { workspace = true }
 web-time = { workspace = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+spodeian-parallel = { workspace = true, optional = true }
 spodeian-web-utils = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 form_urlencoded = { version = "1", optional = true }
@@ -93,6 +94,7 @@ spodeian-site = { path = ".", features = ["accounts", "build", "server"] }
 serde_json = { workspace = true }
 trybuild = "1"
 tokio = { version = "1", features = ["rt"] }
+proptest = { workspace = true }
 
 # `net` does not compile for wasm32, where the browser tests run.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

@@ -74,7 +74,7 @@ struct AppManifest<'a> {
     name: &'a str,
     tagline: &'a str,
     url: &'a str,
-    version: &'static str,
+    version: &'a str,
     build: &'a str,
 }
 
@@ -156,8 +156,17 @@ pub(crate) fn finalise_with_report(
     site: &SiteManifest,
     options: &FinaliseOptions,
 ) -> (FinaliseOutput, Result<(), Error>) {
+    finalise_with_version(public, site, options, None)
+}
+
+pub(crate) fn finalise_with_version(
+    public: &Path,
+    site: &SiteManifest,
+    options: &FinaliseOptions,
+    app_version: Option<&str>,
+) -> (FinaliseOutput, Result<(), Error>) {
     let mut output = FinaliseOutput::default();
-    if let Err(err) = run_finalise(public, site, options, &mut output) {
+    if let Err(err) = run_finalise(public, site, options, app_version, &mut output) {
         return (output, Err(err));
     }
     let res = verdict(&output.findings);
@@ -168,6 +177,7 @@ fn run_finalise(
     public: &Path,
     site: &SiteManifest,
     options: &FinaliseOptions,
+    app_version: Option<&str>,
     output: &mut FinaliseOutput,
 ) -> Result<(), Error> {
     fs::create_dir_all(public)?;
@@ -229,7 +239,7 @@ fn run_finalise(
         name: site.brand.name,
         tagline: site.brand.tagline,
         url: site.base_url,
-        version: env!("CARGO_PKG_VERSION"),
+        version: app_version.unwrap_or(env!("CARGO_PKG_VERSION")),
         build: &options.build_id,
     };
     fs::write(
@@ -243,12 +253,16 @@ fn run_finalise(
         .filter(|p| p.extension().is_some_and(|e| e == "html"))
         .cloned()
         .collect();
+    let html_docs: Vec<(String, String)> = spodeian_parallel::par_map_min(&html_paths, 4, |page| {
+        fs::read_to_string(page).map(|html| (rel_path(public, page), html))
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
 
     // 5. _headers (CSP inline script hashes + non-production noindex).
     let mut hashes = BTreeSet::new();
-    for page in &html_paths {
-        let html = fs::read_to_string(page)?;
-        hashes.extend(inline_script_hashes(&html));
+    for (_, html) in &html_docs {
+        hashes.extend(inline_script_hashes(html));
     }
     let headers_path = public.join("_headers");
     let raw_headers = if headers_path.exists() {
@@ -259,7 +273,9 @@ fn run_finalise(
     let sources: Vec<String> = hashes.iter().map(|h| format!("'sha256-{h}'")).collect();
     let mut sources = sources.join(" ");
     // Browsers refuse to compile wasm under a `script-src` that doesn't say so.
-    if options.client != Client::None || !site.egui.is_empty() {
+    if (options.client != Client::None || !site.egui.is_empty())
+        && !raw_headers.contains("'wasm-unsafe-eval'")
+    {
         sources = format!("'wasm-unsafe-eval' {sources}");
     }
     let mut headers = raw_headers.replace(CSP_PLACEHOLDER, &sources);
@@ -306,11 +322,10 @@ fn run_finalise(
                 }
             }
         }
-        for page in &html_paths {
-            let html = fs::read_to_string(page)?;
+        for (rel, html) in &html_docs {
             if html.contains("/pkg/") {
                 output.findings.push(error_finding(
-                    rel_path(public, page),
+                    rel.clone(),
                     "client = none HTML must not reference /pkg/".to_string(),
                 ));
             }
@@ -319,9 +334,8 @@ fn run_finalise(
 
     // 8. Embedded-surface check (§6.4).
     let mut mounted_surfaces = BTreeSet::new();
-    for page in &html_paths {
-        let html = fs::read_to_string(page)?;
-        for name in find_attr_values(&html, SURFACE_ATTR) {
+    for (_, html) in &html_docs {
+        for name in find_attr_values(html, SURFACE_ATTR) {
             mounted_surfaces.insert(name);
         }
     }
@@ -356,30 +370,40 @@ fn run_finalise(
 
     // 9. Artifact scans (§9.3).
     let strict_copy = options.env == Env::Production;
-    for file in &files {
+    let html_findings = spodeian_parallel::par_map_min(&html_docs, 4, |(rel, html)| {
+        let mut found = Vec::new();
+        scan_guard_text(html, rel, site, strict_copy, &mut found);
+        for label in guard::find_placeholders(html) {
+            found.push(Finding {
+                location: rel.clone(),
+                problem: format!("placeholder \"{label}\""),
+                warning: !strict_copy,
+                allowed: None,
+            });
+        }
+        scan_leftover_tokens(html, rel, &mut found);
+        scan_internal_links(html, rel, public, &mut found);
+        found
+    });
+    for found in html_findings {
+        output.findings.extend(found);
+    }
+
+    let non_html_files: Vec<PathBuf> = files
+        .into_iter()
+        .filter(|file| file.extension().and_then(|e| e.to_str()) != Some("html"))
+        .collect();
+    let asset_findings = spodeian_parallel::par_map_min(&non_html_files, 4, |file| {
+        let mut found = Vec::new();
         let rel = rel_path(public, file);
         let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
         let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
         match ext {
-            "html" => {
-                let html = fs::read_to_string(file)?;
-                scan_guard_text(&html, &rel, site, strict_copy, &mut output.findings);
-                for label in guard::find_placeholders(&html) {
-                    output.findings.push(Finding {
-                        location: rel.clone(),
-                        problem: format!("placeholder \"{label}\""),
-                        warning: !strict_copy,
-                        allowed: None,
-                    });
-                }
-                scan_leftover_tokens(&html, &rel, &mut output.findings);
-                scan_internal_links(&html, &rel, public, &mut output.findings);
-            }
             "json" | "js" => {
                 let text = fs::read_to_string(file)?;
-                scan_guard_text(&text, &rel, site, strict_copy, &mut output.findings);
+                scan_guard_text(&text, &rel, site, strict_copy, &mut found);
                 if ext == "js" {
-                    scan_leftover_tokens(&text, &rel, &mut output.findings);
+                    scan_leftover_tokens(&text, &rel, &mut found);
                 }
             }
             "wasm" => {
@@ -389,14 +413,18 @@ fn run_finalise(
                 let text = extract_wasm_strings(&bytes)
                     .replace("{{", "  ")
                     .replace("{%", "  ");
-                scan_guard_text(&text, &rel, site, strict_copy, &mut output.findings);
+                scan_guard_text(&text, &rel, site, strict_copy, &mut found);
             }
             _ if name == "_headers" => {
                 let text = fs::read_to_string(file)?;
-                scan_leftover_tokens(&text, &rel, &mut output.findings);
+                scan_leftover_tokens(&text, &rel, &mut found);
             }
             _ => {}
         }
+        Ok::<Vec<Finding>, Error>(found)
+    });
+    for res in asset_findings {
+        output.findings.extend(res?);
     }
 
     Ok(())
@@ -927,5 +955,92 @@ mod tests {
                 .any(|f| f.problem.contains("Leptos wasm"))
         );
         assert!(out.findings.iter().any(|f| f.problem.contains("/pkg/")));
+    }
+
+    #[test]
+    fn does_not_duplicate_wasm_unsafe_eval_in_existing_headers() {
+        let dir = temp_dir("headers-wasm-eval");
+        prerender(&dir, &SITE, |p| Ok(default_page_html(&SITE, p))).unwrap();
+        fs::write(
+            dir.join("_headers"),
+            "/*\n  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' __INLINE_SCRIPT_HASHES__\n",
+        )
+        .unwrap();
+        finalise(
+            &dir,
+            &SITE,
+            &FinaliseOptions {
+                env: Env::Production,
+                client: Client::Hydrate,
+                pwa: false,
+                build_id: "abc123".to_string(),
+            },
+        )
+        .unwrap();
+        let headers = fs::read_to_string(dir.join("_headers")).unwrap();
+        assert_eq!(
+            headers.matches("'wasm-unsafe-eval'").count(),
+            1,
+            "{headers}"
+        );
+    }
+
+    #[test]
+    fn parallel_finalise_produces_deterministic_findings_across_assets() {
+        let dir = temp_dir("parallel-scan");
+        const PAGES: &[PageDef] = &[
+            HOME,
+            page(
+                "a",
+                "/a",
+                "A",
+                "First extra page with enough characters to validate cleanly.",
+            ),
+            page(
+                "b",
+                "/b",
+                "B",
+                "Second extra page with enough characters to validate cleanly.",
+            ),
+            page(
+                "c",
+                "/c",
+                "C",
+                "Third extra page with enough characters to validate cleanly.",
+            ),
+            page(
+                "d",
+                "/d",
+                "D",
+                "Fourth extra page with enough characters to validate cleanly.",
+            ),
+        ];
+        let site = SiteManifest {
+            pages: PAGES,
+            guard: GuardRules {
+                forbidden: &["forbidden"],
+                ..GuardRules::NONE
+            },
+            ..SITE
+        };
+        prerender(&dir, &site, |p| {
+            Ok(format!(
+                "<!doctype html><html><body><h1>{}</h1>{}</body></html>",
+                p.title,
+                if p.id == "c" { "forbidden" } else { "clean" }
+            ))
+        })
+        .unwrap();
+        fs::write(dir.join("a.js"), "// clean").unwrap();
+        fs::write(dir.join("b.json"), "{\"k\":\"clean\"}").unwrap();
+        fs::write(dir.join("c.js"), "const x = '__BUILD_ID__';").unwrap();
+        fs::write(dir.join("d.wasm"), b"\0forbidden\0").unwrap();
+
+        let (out, res) = finalise_with_report(&dir, &site, &opts(Env::Production, false));
+        assert!(res.is_err());
+        let locs: Vec<&str> = out.findings.iter().map(|f| f.location.as_str()).collect();
+        assert!(locs.contains(&"c.html"), "{locs:?}");
+        assert!(locs.contains(&"c.js"), "{locs:?}");
+        assert!(locs.contains(&"d.wasm"), "{locs:?}");
     }
 }

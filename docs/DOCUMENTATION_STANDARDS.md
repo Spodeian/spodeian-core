@@ -1,16 +1,16 @@
 # Spodeian Workspace Documentation Standards
 
-**Cross-Crate Rust, Python & Mathematical Documentation Conventions**
+**Cross-Crate Rust & Mathematical Documentation Conventions**
 
 ---
 
 ## 1. Overview & Core Philosophy
 
-`spodeian-core` provides the shared serialization, UI, persistence, caching, parallelism, telemetry, and scientific machine learning primitives across all Spodeian projects.
+`spodeian-core` provides the shared serialization, UI, persistence, caching, parallelism, telemetry, export, web, site-kit, provenance, and auditing primitives across all Spodeian projects.
 
 ### The Four Pillars:
-1. **Stability Guarantees**: Public crates (`spodeian-parallel`, `spodeian-cache`, `spodeian-export`, `spodeian-ui`, `spodeian-web-utils`, `spodeian-telemetry`, `spodeian-tokens`, `spodeian-core`) explicitly mark stability tiers in module and symbol docstrings.
-2. **Mathematical & Algorithmic Transparency**: Every optimizer, meta-learning rule, and numerical kernel must state its mathematical formulation, complexity, and failure modes in KaTeX notation.
+1. **Stability Guarantees**: Public crates (`spodeian-parallel`, `spodeian-cache`, `spodeian-export`, `spodeian-ui`, `spodeian-web-utils`, `spodeian-telemetry`, `spodeian-tokens`) explicitly mark stability tiers in module and symbol docstrings.
+2. **Mathematical & Algorithmic Transparency**: Every numerical kernel and algorithm must state its mathematical formulation, complexity, and failure modes in KaTeX notation.
 3. **Actionable Examples**: Provide self-contained, compile-tested doctests (`# Examples`) demonstrating standard usage and edge cases.
 4. **Zero-Warning Hygiene**: `cargo doc --no-deps --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` must compile cleanly without warnings or broken intra-doc links.
 

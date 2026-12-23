@@ -209,28 +209,45 @@ impl Directory {
         let mut current_dir = Directory::new(name);
 
         if path.is_dir() {
+            let mut dirs = Vec::new();
+            let mut file_entries = Vec::new();
             for entry in fs::read_dir(path)? {
                 let Ok(entry) = entry else { continue };
                 let entry_type = entry.file_type()?;
-
                 if entry_type.is_dir() {
-                    let dir = Self::from_path_slimmed(entry.path(), lazy)?;
-                    if !dir.is_empty() {
-                        current_dir.directories.push(dir);
-                    }
+                    dirs.push(entry.path());
                 } else if entry_type.is_file() {
-                    let file = LazyFile::new(entry.file_name().to_string_lossy().into_owned());
+                    file_entries.push((
+                        entry.file_name().to_string_lossy().into_owned(),
+                        entry.path(),
+                    ));
+                }
+            }
+            dirs.sort();
+            file_entries.sort_by(|a, b| a.0.cmp(&b.0));
 
+            let loaded_files =
+                spodeian_parallel::par_map_min(&file_entries, 8, |(file_name, entry_path)| {
+                    let file = LazyFile::new(file_name.clone());
                     if !lazy {
                         file.load_content(path)?;
                     } else {
-                        let mut reader = fs::File::open(entry.path())?;
+                        let mut reader = fs::File::open(entry_path)?;
                         file.set_is_text(&mut reader)?;
                     }
-
-                    if file.get_is_text().unwrap_or(true) {
-                        current_dir.files.push(file);
-                    }
+                    Ok::<Option<LazyFile>, std::io::Error>(
+                        file.get_is_text().unwrap_or(true).then_some(file),
+                    )
+                });
+            for res in loaded_files {
+                if let Some(file) = res? {
+                    current_dir.files.push(file);
+                }
+            }
+            for sub in dirs {
+                let dir = Self::from_path_slimmed(sub, lazy)?;
+                if !dir.is_empty() {
+                    current_dir.directories.push(dir);
                 }
             }
         } else {
@@ -258,8 +275,8 @@ impl Directory {
     /// Loads contents for files directly in this directory (non-recursive).
     pub fn load_local_files<P: AsRef<Path>>(&self, parent_path: P) -> std::io::Result<()> {
         let path = self.path(parent_path);
-        for file in &self.files {
-            file.load_content(&path)?;
+        for res in spodeian_parallel::par_map_min(&self.files, 8, |file| file.load_content(&path)) {
+            res?;
         }
         Ok(())
     }
@@ -457,6 +474,20 @@ mod tests {
         fs::create_dir_all(tmp_empty.path().join("level1/level2/level3"))?;
         let mut dir = Directory::from_path_slimmed(tmp_empty.path(), true)?;
         assert!(!dir.prune(false));
+
+        // Parallel batch (>= 8 files)
+        let tmp_batch = TestDir::new("parallel_batch")?;
+        for i in 0..12 {
+            fs::write(
+                tmp_batch.path().join(format!("f_{i:02}.txt")),
+                format!("line {i}"),
+            )?;
+        }
+        fs::write(tmp_batch.path().join("bin.dat"), b"\x00\x01\x02")?;
+        let batch = Directory::from_path_slimmed(tmp_batch.path(), true)?;
+        assert_eq!(batch.files.len(), 12);
+        batch.load_local_files(tmp_batch.path().parent().unwrap())?;
+        assert_eq!(batch.files[0].get_content(), Some("line 0"));
         Ok(())
     }
 }

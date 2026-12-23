@@ -171,8 +171,11 @@ pub fn populate_service_worker_with_exclusions(
         return Ok(None);
     }
 
+    let sw_text = std::fs::read_to_string(&worker)?;
+    let needs_build_id = sw_text.contains("'__BUILD_ID__'");
+
     let mut urls = Vec::new();
-    let mut digest = Sha256::new();
+    let mut digest = needs_build_id.then(Sha256::new);
     for file in site_files(site_root) {
         let Some(url) = precache_url(site_root, &file) else {
             continue;
@@ -180,17 +183,21 @@ pub fn populate_service_worker_with_exclusions(
         if exclude_prefixes.iter().any(|p| url.starts_with(p)) {
             continue;
         }
-        digest.update(url.as_bytes());
-        digest.update(std::fs::read(&file)?);
+        if let Some(hasher) = digest.as_mut() {
+            hasher.update(url.as_bytes());
+            hasher.update(std::fs::read(&file)?);
+        }
         urls.push(url);
     }
 
-    let final_digest = digest.finalize();
-    let mut full_hex = String::with_capacity(64);
-    for byte in final_digest {
-        let _ = write!(&mut full_hex, "{byte:02x}");
-    }
-    let build_id = full_hex[..12].to_string();
+    let build_id = digest.map(|hasher| {
+        let final_digest = hasher.finalize();
+        let mut full_hex = String::with_capacity(64);
+        for byte in final_digest {
+            let _ = write!(&mut full_hex, "{byte:02x}");
+        }
+        full_hex[..12].to_string()
+    });
 
     let list = urls
         .iter()
@@ -198,12 +205,13 @@ pub fn populate_service_worker_with_exclusions(
         .collect::<Vec<_>>()
         .join(", ");
 
-    let text = std::fs::read_to_string(&worker)?
-        .replace("'__BUILD_ID__'", &format!("'{build_id}'"))
-        .replace("/*__PRECACHE_URLS__*/ []", &format!("[{list}]"));
+    let mut text = sw_text.replace("/*__PRECACHE_URLS__*/ []", &format!("[{list}]"));
+    if let Some(id) = &build_id {
+        text = text.replace("'__BUILD_ID__'", &format!("'{id}'"));
+    }
     std::fs::write(&worker, text)?;
 
-    Ok(Some(build_id))
+    Ok(build_id)
 }
 
 /// Computes a deterministic 12-character SHA-256 content hash over all precacheable assets under
@@ -440,6 +448,26 @@ mod tests {
         assert!(sw.contains("'/pkg/web.wasm'"));
         assert!(!sw.contains("studio_egui"));
         assert!(!sw.contains("sandbox_worker"));
+    }
+
+    #[test]
+    fn populate_service_worker_skips_hashing_when_build_id_already_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir.path().join("pkg");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("web.wasm"), b"small").unwrap();
+        std::fs::write(
+            dir.path().join("sw.js"),
+            "const BUILD = 'deadbeef1234'; const PRECACHE = /*__PRECACHE_URLS__*/ [];",
+        )
+        .unwrap();
+
+        let id = populate_service_worker(dir.path()).unwrap();
+        assert_eq!(id, None);
+
+        let sw = std::fs::read_to_string(dir.path().join("sw.js")).unwrap();
+        assert!(sw.contains("const BUILD = 'deadbeef1234';"));
+        assert!(sw.contains("'/pkg/web.wasm'"));
     }
 
     #[test]
