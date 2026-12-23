@@ -30,7 +30,8 @@ For the next major release (6.0.0).
 - `spodeian-site` pulls `tokio` only with the new `rt` feature (which `native` turns on). Without it,
   only `rt::now` and `rt::Instant` exist outside wasm32.
 - `spodeian-site` is `no_std` (with `alloc`) without its new default `std` feature. If you turn
-  default features off and use `rt`, ask for `std` or `rt`.
+  default features off and use `rt`, ask for `std` or `rt`; serde impls are behind the new default
+  `serde` feature.
 - `spodeian-tokens`' serde impls are behind a default-on `serde` feature. Ask for it if you turn
   default features off.
 

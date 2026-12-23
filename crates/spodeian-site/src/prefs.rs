@@ -25,7 +25,7 @@ pub const PREFS_EVENT: &str = "sk-prefs";
 /// **Stability: Experimental** · **Contexts: build | browser | worker | native**
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(
-    any(feature = "build", feature = "client", feature = "server"),
+    feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(default)
 )]
