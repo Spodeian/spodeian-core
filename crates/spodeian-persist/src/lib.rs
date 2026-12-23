@@ -518,7 +518,7 @@ pub(crate) fn companion_path(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-pub(crate) fn write_atomic_str(path: &Path, content: &str) -> Result<(), StorageError> {
+fn write_atomic_str(path: &Path, content: &str) -> Result<(), StorageError> {
     use std::io::Write;
 
     if let Some(parent) = path.parent()

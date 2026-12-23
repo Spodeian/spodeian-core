@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-23
+
+New API in most crates. `spodeian-parallel` is 1.1.0, `spodeian-tokens` and `spodeian-telemetry` 1.3.0,
+`spodeian-ui` 1.5.0, `spodeian-site` and `spodeian-leptos-ui` 0.3.2, `spodeian-persist` 0.2.2, `spodeian-audit`
+0.1.1, and `spodeian-cache`, `spodeian-export`, `spodeian-provenance` and `spodeian-web-utils` go up one patch.
+No API was removed. Some things are stricter; see Changed.
+
 ### Added
 
 - Rust API documentation (`cargo doc`) for both `main` and `dev`, built for both native
@@ -17,8 +24,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   and `ctx.request_repaint()`, plus `web::release_focus_for(canvas_id)` to key web
   surfaces by `canvas_id` instead of a single `OnceCell`.
 - `spodeian-site`: `rt::spawn_background` for `Send` background futures outside a Tokio
-  runtime; `spodeian-persist`: `StoreHandle::flush`; `spodeian-telemetry`: `server` feature
-  to disable the global `RingBufferLayer`.
+  runtime; `spodeian-telemetry`: `server` feature to disable the global `RingBufferLayer`.
 - `spodeian-parallel`: `par_map_min`, `par_for_each_min`, `recommended_threads`, and
   `init_pool_for_env` (respecting `RAYON_NUM_THREADS` and `LOCAL_CI_SLOTS`), plus
   parallel execution in `spodeian-site::build::finalise`, `spodeian-audit::audit_workspace`,
@@ -35,12 +41,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `spodeian-site`: `SiteManifest::page(&self, id: &str)` const lookup helper and
   `GuardRules::for_build` (strips guard terms on non-test `wasm32` builds so forbidden
   words are not compiled into shipped `.wasm` binaries).
+- `spodeian-site`: `build::html` renders pages and `Block`s to static HTML without `leptos`, and
+  `SURFACE_LOADER_JS` is the one copy of the surface loader.
+- `spodeian-audit`: `doc_truth::{DocTruthConfig, audit_doc_truth}` finds private names in public docs,
+  crates missing from the README table, broken relative links and template leftovers.
+- `spodeian-tokens`: the token enums also read kebab-case names, and most getters are `const fn`.
+  `spodeian-persist`: `StorageDiagnostics` has serde. `spodeian-site`: so do `Preferences`, `Icon` and `ApiMode`.
+- `tools/local-ci.sh` fails when an ignore in `deny.toml` is past its `review by YYYY-MM-DD` date, and
+  `tools/deny-baseline.toml` is a starting `deny.toml`. Both reach every repo with the bump.
+- `tools/local-ci.sh` adds each step's time and result to `.git/local-ci/times.tsv`, so slow steps can be
+  compared across runs.
+
+### Changed
+
+- `spodeian-site`: the account, profile and moderation routes refuse a request body with a field they do
+  not know. Core's own pages send none; a project with its own client should check what it sends.
+- `spodeian-parallel`: on the web, and without the `parallel` feature, slice methods now need `Sync` items to
+  read and `Send` items to change or sort, and sort closures must be `Fn + Sync`, as native builds with the
+  feature always did.
+- `spodeian-site`: `xtask check` and `build` fail for a Worker project whose preview is missing, or shares a
+  binding or route with production, and an unknown `SITE_ENV` is an error.
+- `spodeian-ui`: `site::draft` is left out of builds with `--cfg spodeian_production`.
+- `spodeian-web-utils`: `pwa::populate_service_worker` returns `Ok(None)` when `sw.js` has no `'__BUILD_ID__'`
+  to fill in. It still writes the list of files to cache.
+- `spodeian-tokens`: a stored `FontScale` outside the allowed range is brought into it when read.
 
 ### Fixed
 
-- `spodeian-site`: `rt::spawn` now runs cleanly when called outside a `tokio::task::LocalSet`;
-  `spodeian-persist`: native `StoreHandle<T>` now runs atomic `.tmp` write + `fsync` off the UI
-  thread on a dedicated background writer thread.
+- `spodeian-site`: `rt::spawn` no longer panics outside a Tokio runtime: it runs the task there and
+  then, blocking until it ends. Inside a runtime it still needs a `tokio::task::LocalSet`.
 - `spodeian-parallel`: sequential/`wasm32` fallback `par_sort` / `par_sort_by` now use
   stable sorting and align `Send`/`Sync` bounds with Rayon; `spodeian-web-utils::pwa::populate_service_worker_with_exclusions`
   skips reading/hashing assets when `'__BUILD_ID__'` is already substituted; `spodeian-site::guard`
@@ -55,6 +84,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `Cargo.toml` version (`[workspace.package].version` or `[package].version`) instead of
   `spodeian-site`'s crate version, and `finalise` no longer duplicates `'wasm-unsafe-eval'`
   in `_headers` when already present.
+- `tools/local-ci.sh` runs a step once more, with half the jobs, when it failed for lack of memory.
 
 ### Removed
 

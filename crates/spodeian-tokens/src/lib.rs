@@ -453,8 +453,19 @@ impl MotionPreference {
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(from = "f32")]
+#[serde(from = "RawFontScale")]
 pub struct FontScale(f32);
+
+/// [`FontScale`] before clamping. A newtype like it, because RON writes one as `(1.25)`, not `1.25`.
+#[derive(Deserialize)]
+#[serde(rename = "FontScale")]
+struct RawFontScale(f32);
+
+impl From<RawFontScale> for FontScale {
+    fn from(raw: RawFontScale) -> Self {
+        Self::new(raw.0)
+    }
+}
 
 impl FontScale {
     /// Smallest permitted multiplier.
@@ -734,6 +745,21 @@ mod p14c_tests {
     const _: ThemePalette = ThemePalette::for_mode(ThemeMode::Dark);
     const _: CandlestickColors = CandlestickColors::for_mode(ColorblindMode::Deuteranopia);
     const _: f32 = FontScale::new(99.0).value();
+
+    // eframe apps keep their state as RON, which tells a newtype from a bare number.
+    #[test]
+    fn font_scale_survives_ron() {
+        let saved = ron::to_string(&FontScale::new(1.25)).expect("ser");
+        assert_eq!(saved, "(1.25)");
+        assert_eq!(
+            ron::from_str::<FontScale>(&saved).expect("de").value(),
+            1.25
+        );
+        assert_eq!(
+            ron::from_str::<FontScale>("(99.0)").expect("de").value(),
+            FontScale::MAX
+        );
+    }
 
     #[test]
     fn font_scale_clamps_on_deserialize_and_from() {

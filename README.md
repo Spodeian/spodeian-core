@@ -12,18 +12,18 @@
 
 | Crate | Version | Role |
 | :--- | :--- | :--- |
-| [`spodeian-parallel`](crates/spodeian-parallel) | `1.0.0` | Parallel iteration through Rayon on native targets, with a sequential fallback on WebAssembly. |
-| [`spodeian-cache`](crates/spodeian-cache) | `1.4.0` | Multi-tier caching: bounded in-memory cache, Cache API and IndexedDB in browsers, content-addressed storage on native. |
-| [`spodeian-persist`](crates/spodeian-persist) | `0.2.1` | State persistence: versioned schema migration, atomic file snapshots with backup recovery, a keyframe+delta commit store and browser storage diagnostics. |
-| [`spodeian-tokens`](crates/spodeian-tokens) | `1.2.0` | Design tokens: high-contrast themes, colorblind-safe palettes, responsive layout constraints and KaTeX definitions. |
-| [`spodeian-telemetry`](crates/spodeian-telemetry) | `1.2.0` | `tracing` and panic-hook initialisation for native and WASM, with an in-memory log ring buffer. |
-| [`spodeian-export`](crates/spodeian-export) | `2.1.1` | Bounded serialisation: CSV/TSV, JSON, JSONL, SafeTensors, WAV, compressed BSON, ZIP archives and PNG text chunks. |
-| [`spodeian-web-utils`](crates/spodeian-web-utils) | `1.3.1` | Web DOM and Worker utilities: downloads, clipboard, Tauri platform probes and PWA build post-processing. |
-| [`spodeian-ui`](crates/spodeian-ui) | `1.4.0` | `egui` shell components: command palette, theming, accessibility presets, frame pacing and log viewer. |
-| [`spodeian-leptos-ui`](crates/spodeian-leptos-ui) | `0.3.1` | Leptos and web UI view models: theme and dyslexia bridges, focus trapping, telemetry summaries and error-boundary recovery. |
-| [`spodeian-site`](crates/spodeian-site) | `0.3.1` | The site kit (experimental): one `const` manifest that describes a site's pages, surfaces, API routes and rules. |
-| [`spodeian-provenance`](crates/spodeian-provenance) | `0.2.0` | SPDX license verification, an asset and model-weight provenance ledger, and `ATTRIBUTIONS.txt` generation. |
-| [`spodeian-audit`](crates/spodeian-audit) | `0.1.0` | Static auditor (`cargo-spodeian-audit`) for license scope, legal and privacy routes, cookies, CSP and leaked secrets. |
+| [`spodeian-parallel`](crates/spodeian-parallel) | `1.1.0` | Parallel iteration through Rayon on native targets, with a sequential fallback on WebAssembly. |
+| [`spodeian-cache`](crates/spodeian-cache) | `1.4.1` | Multi-tier caching: bounded in-memory cache, Cache API and IndexedDB in browsers, content-addressed storage on native. |
+| [`spodeian-persist`](crates/spodeian-persist) | `0.2.2` | State persistence: versioned schema migration, atomic file snapshots with backup recovery, a keyframe+delta commit store and browser storage diagnostics. |
+| [`spodeian-tokens`](crates/spodeian-tokens) | `1.3.0` | Design tokens: high-contrast themes, colorblind-safe palettes, responsive layout constraints and KaTeX definitions. |
+| [`spodeian-telemetry`](crates/spodeian-telemetry) | `1.3.0` | `tracing` and panic-hook initialisation for native and WASM, with an in-memory log ring buffer. |
+| [`spodeian-export`](crates/spodeian-export) | `2.1.2` | Bounded serialisation: CSV/TSV, JSON, JSONL, SafeTensors, WAV, compressed BSON, ZIP archives and PNG text chunks. |
+| [`spodeian-web-utils`](crates/spodeian-web-utils) | `1.3.2` | Web DOM and Worker utilities: downloads, clipboard, Tauri platform probes and PWA build post-processing. |
+| [`spodeian-ui`](crates/spodeian-ui) | `1.5.0` | `egui` shell components: command palette, theming, accessibility presets, frame pacing and log viewer. |
+| [`spodeian-leptos-ui`](crates/spodeian-leptos-ui) | `0.3.2` | Leptos and web UI view models: theme and dyslexia bridges, focus trapping, telemetry summaries and error-boundary recovery. |
+| [`spodeian-site`](crates/spodeian-site) | `0.3.2` | The site kit (experimental): one `const` manifest that describes a site's pages, surfaces, API routes and rules. |
+| [`spodeian-provenance`](crates/spodeian-provenance) | `0.2.1` | SPDX license verification, an asset and model-weight provenance ledger, and `ATTRIBUTIONS.txt` generation. |
+| [`spodeian-audit`](crates/spodeian-audit) | `0.1.1` | Static auditor (`cargo-spodeian-audit`) for license scope, legal and privacy routes, cookies, CSP and leaked secrets. |
 
 Domain-specific ML, statistics, and application crates live in separate repositories. The `spodeian-core` umbrella crate and its feature presets were removed: depend on the crates you use.
 
@@ -34,8 +34,8 @@ Domain-specific ML, statistics, and application crates live in separate reposito
 Depend on each crate by git, pinned to a release tag:
 
 ```toml
-spodeian-cache = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^1.4.0" }
-spodeian-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.1.0", version = "^1.4.0" }
+spodeian-cache = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.4.1" }
+spodeian-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.5.0" }
 ```
 
 A project that enables `spodeian-site`'s `accounts` feature must also patch `webauthn-rs-core`
