@@ -50,6 +50,7 @@ pub struct AuditReport {
 
 impl AuditReport {
     /// Returns `true` when zero `Error`-severity findings occurred.
+    #[must_use]
     pub fn passed(&self) -> bool {
         !self
             .findings
@@ -139,6 +140,7 @@ fn default_claim_lint_ignore_paths() -> Vec<String> {
 
 impl AuditConfig {
     /// Default hardened configuration matching a closed-source `CommercialForProfit` product.
+    #[must_use]
     pub fn commercial_default() -> Self {
         Self {
             scope: ProjectScope::CommercialForProfit,
@@ -168,6 +170,7 @@ impl AuditConfig {
 
     /// Hardened `CommercialForProfit` configuration enabling generative-AI export disclosure
     /// and marketing health-claim lints.
+    #[must_use]
     pub fn commercial_ai_default() -> Self {
         Self {
             require_ai_content_disclosure: true,
@@ -259,6 +262,7 @@ fn is_noncommercial_license_label(lic: &str) -> bool {
 }
 
 /// Extracts `MAJOR.MINOR[.PATCH]` from a policy document header line mentioning `version`.
+#[must_use]
 pub fn extract_policy_version(text: &str) -> Option<String> {
     for line in text.lines().take(60) {
         let lower = line.to_ascii_lowercase();
@@ -348,6 +352,7 @@ fn has_preceding_negation(line_lower: &str, match_byte_idx: usize) -> bool {
 /// Runs all enabled business-practice, license, AI disclosure, policy-alignment, health-claim,
 /// cookie/tracker, CSP/DOM, and secret checks over an in-memory map of
 /// `(relative_path -> utf8_content)`. Works on both native and `wasm32`.
+#[must_use]
 pub fn audit_virtual_files(files: &BTreeMap<String, String>, config: &AuditConfig) -> AuditReport {
     let mut findings = Vec::new();
     let sw_verifier = LicenseVerifier::software_and_weights_commercial_default();

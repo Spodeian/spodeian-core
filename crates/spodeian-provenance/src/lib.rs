@@ -178,12 +178,14 @@ pub struct LedgerRecord {
 impl LedgerRecord {
     /// Returns `true` if this record carries an inline tombstone.
     #[inline]
+    #[must_use]
     pub fn is_tombstoned(&self) -> bool {
         self.tombstone.is_some()
     }
 
     /// Returns the primary creator / rights holder display name (`author`).
     #[inline]
+    #[must_use]
     pub fn creator(&self) -> &str {
         &self.author
     }
@@ -224,6 +226,7 @@ pub fn parse_ledger_jsonl(src: &str) -> Result<Vec<LedgerEntry>, ProvenanceError
 }
 
 /// Returns all non-tombstoned records from an append-only ledger stream.
+#[must_use]
 pub fn active_records(entries: &[LedgerEntry]) -> Vec<&LedgerRecord> {
     let tombstoned_ids: HashSet<&str> = entries
         .iter()
@@ -277,11 +280,13 @@ pub struct HostPolicyTable {
 
 impl HostPolicyTable {
     /// Creates an empty host policy table (rejects all unlisted hosts).
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Normalizes a hostname or URL to a lowercase bare host without scheme, port, or `www.`.
+    #[must_use]
     pub fn normalize_host(raw: &str) -> String {
         let mut s = raw.trim().to_ascii_lowercase();
         if let Some((_, rest)) = s.split_once("://") {
@@ -321,12 +326,14 @@ impl HostPolicyTable {
     }
 
     /// Returns the policy verdict for `host` (or [`HostVerdict::Reject`] if unlisted).
+    #[must_use]
     pub fn verdict_for(&self, host: &str) -> HostVerdict {
         self.find_entry(host)
             .map_or(HostVerdict::Reject, |e| e.verdict)
     }
 
     /// Returns `true` iff `host` is allowed for commercial model training.
+    #[must_use]
     pub fn allows_commercial_training(&self, host: &str) -> bool {
         match self.find_entry(host) {
             Some(entry) => match entry.verdict {
@@ -410,6 +417,7 @@ pub fn commercial_training_eligible(
 
 /// Boolean helper around [`commercial_training_eligible`].
 #[inline]
+#[must_use]
 pub fn is_commercial_training_eligible(
     record: &LedgerRecord,
     verifier: &LicenseVerifier,
@@ -477,6 +485,7 @@ impl LicenseVerifier {
 
     /// Commercial-safe allowlist for open-source code, model weights, fonts, and tabletop SRDs
     /// (adds permissive OSI/SPDX + `OFL-1.1` + `ORC`, while rejecting copyleft `GPL`/`AGPL` and `NC`/`ND`).
+    #[must_use]
     pub fn software_and_weights_commercial_default() -> Self {
         let mut base = Self::commercial_safe_default();
         for lic in [
@@ -510,6 +519,7 @@ impl LicenseVerifier {
 
     /// Normalizes a license label into uppercase hyphen-separated canonical form,
     /// mapping standard Creative Commons URLs and canonical titles to SPDX IDs.
+    #[must_use]
     pub fn normalize(raw: &str) -> String {
         let trimmed = raw.trim();
         let lower = trimmed.to_ascii_lowercase();
@@ -635,6 +645,7 @@ impl LicenseVerifier {
     }
 
     /// Checks whether `license` (single ID or compound SPDX `OR` / `AND` / `/` expression) is permitted.
+    #[must_use]
     pub fn is_allowed(&self, license: &str) -> bool {
         let expr = Self::normalize_preserving_ops(license);
         let stripped = Self::strip_outer_parens(&expr);
@@ -657,6 +668,7 @@ impl LicenseVerifier {
     }
 
     /// Returns `true` if the license requires human attribution (e.g. `CC-BY-*`, `MIT`, `APACHE-2.0`).
+    #[must_use]
     pub fn requires_attribution(&self, license: &str) -> bool {
         let expr = Self::normalize_preserving_ops(license);
         let stripped = Self::strip_outer_parens(&expr);

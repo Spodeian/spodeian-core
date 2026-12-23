@@ -56,6 +56,7 @@ pub struct LogRingBuffer {
 impl LogRingBuffer {
     /// Creates a new circular ring buffer with the given capacity.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
@@ -202,6 +203,7 @@ pub struct TelemetryMetrics {
 impl TelemetryMetrics {
     /// Total events recorded across all levels.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn total_events(&self) -> u64 {
         self.errors + self.warnings + self.infos + self.debugs + self.traces
     }

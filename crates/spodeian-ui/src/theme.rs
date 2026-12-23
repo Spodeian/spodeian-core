@@ -10,6 +10,7 @@ fn rgba([r, g, b, a]: [u8; 4]) -> Color32 {
 }
 
 /// Builds `egui::Visuals` from a [`ThemePalette`] via [`ThemePalette::to_egui_rgba`].
+#[must_use]
 pub fn visuals_from_palette(mode: ThemeMode, palette: &ThemePalette) -> Visuals {
     let p = palette.to_egui_rgba();
     let mut visuals = if mode.is_dark() {

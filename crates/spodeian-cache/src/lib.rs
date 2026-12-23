@@ -67,6 +67,7 @@ pub enum StorageTier {
 
 impl StorageTier {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::CacheApi => "Cache API (Immutable Binary Tier)",
@@ -102,6 +103,7 @@ impl PreferentialRouter {
     /// 3. Structured relational models $\to$ `IndexedDb`.
     /// 4. Tiny config flags $< 16\text{ KB}$ $\to$ `LocalStorage`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn determine_tier(
         size_bytes: usize,
         content_type: &str,
@@ -147,6 +149,7 @@ impl ContentAddressedStorage {
 
     /// Computes the cryptographic SHA-256 hash of bytes.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn compute_sha256(data: &[u8]) -> String {
         let mut hasher = Sha256::new();
         hasher.update(data);
@@ -210,6 +213,7 @@ impl ContentAddressedStorage {
 
     /// Checks if a given content hash exists in the cache.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn contains(&self, hash: &str) -> bool {
         self.root_dir.join(hash).exists()
     }
@@ -261,6 +265,7 @@ impl ContentAddressedStorage {
 
     /// Returns the content hash `name` points at, if the reference exists.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn resolve_name(&self, name: &str) -> Option<String> {
         std::fs::read_to_string(self.ref_path(name))
             .ok()

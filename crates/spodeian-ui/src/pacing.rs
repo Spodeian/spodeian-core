@@ -31,6 +31,7 @@ impl Default for ReactiveFramePacer {
 impl ReactiveFramePacer {
     /// Creates a new frame pacer with explicit active linger and idle intervals.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn new(active_linger: Duration, idle_repaint_interval: Duration) -> Self {
         Self {
             last_activity: Instant::now(),
@@ -42,6 +43,7 @@ impl ReactiveFramePacer {
     }
 
     /// Caps active redraw frequency to `max_hz` (e.g., `60.0` matching the display refresh rate).
+    #[must_use]
     pub fn with_max_hz(mut self, max_hz: f32) -> Self {
         self.set_max_hz(Some(max_hz));
         self
@@ -96,6 +98,7 @@ impl ReactiveFramePacer {
 
     /// Returns true if the pacer is currently in idle low-power mode.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn is_idle(&self) -> bool {
         self.last_activity.elapsed() >= self.active_linger
     }

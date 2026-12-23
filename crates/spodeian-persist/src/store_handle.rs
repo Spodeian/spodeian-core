@@ -90,11 +90,13 @@ impl<T: StoreState + 'static> StoreHandle<T> {
 
     /// The result of opening, once: `Ok(None)` means nothing was saved yet. After an
     /// `Err`, saves are refused so the unread data is not overwritten.
+    #[must_use]
     pub fn take_loaded(&self) -> Option<Result<Option<T>, StorageError>> {
         self.shared.borrow_mut().loaded.take()
     }
 
     /// The result of the most recent finished save, once.
+    #[must_use]
     pub fn take_outcome(&self) -> Option<SaveOutcome> {
         self.shared.borrow_mut().outcome.take()
     }

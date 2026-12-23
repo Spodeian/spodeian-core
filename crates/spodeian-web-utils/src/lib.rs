@@ -245,6 +245,7 @@ pub enum RuntimeTarget {
 impl RuntimeTarget {
     /// Detects the active execution environment at runtime.
     #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+    #[must_use]
     pub fn detect() -> Self {
         #[cfg(target_arch = "wasm32")]
         {
@@ -263,6 +264,7 @@ impl RuntimeTarget {
     }
 
     /// Human-readable display label for diagnostics UI and telemetry logs.
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::NativeHost => "Native Host",
@@ -277,6 +279,7 @@ impl RuntimeTarget {
 /// or legacy `window.__TAURI__`), and `false` on standard browsers or native hosts.
 #[doc = "**Stability: Stable** — Tauri v2 runtime detection"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+#[must_use]
 pub fn is_tauri_desktop() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -369,6 +372,7 @@ pub async fn invoke_tauri_command(command: &str, args_json: &str) -> Result<Stri
 /// Returns `true` when executing inside a standard browser tab (excluding Tauri webviews and native hosts).
 #[doc = "**Stability: Stable** — browser target detection"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+#[must_use]
 pub fn is_wasm_browser() -> bool {
     matches!(RuntimeTarget::detect(), RuntimeTarget::WebBrowser)
 }
@@ -377,6 +381,7 @@ pub fn is_wasm_browser() -> bool {
 /// is potentially available on the current runtime target.
 #[doc = "**Stability: Stable** — WebGPU capability probe"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+#[must_use]
 pub fn has_webgpu_support() -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -404,6 +409,7 @@ pub fn has_webgpu_support() -> bool {
 /// `std::thread::available_parallelism()` on native targets), clamped to at least `1`.
 #[doc = "**Stability: Stable** — cross-target concurrency probe"]
 #[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
+#[must_use]
 pub fn hardware_concurrency() -> usize {
     #[cfg(target_arch = "wasm32")]
     {

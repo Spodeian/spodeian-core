@@ -76,6 +76,7 @@ where
     D: Serialize + DeserializeOwned + Clone,
 {
     /// Creates an empty DAG store emitting a full Keyframe every `keyframe_interval.max(1)` commits.
+    #[must_use]
     pub fn new(keyframe_interval: u64) -> Self {
         Self {
             keyframe_interval: keyframe_interval.max(1),

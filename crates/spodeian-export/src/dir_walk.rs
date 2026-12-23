@@ -46,6 +46,7 @@ pub struct LazyFile {
 
 impl LazyFile {
     /// Creates a new [`LazyFile`] with deferred text detection and content loading.
+    #[must_use]
     pub fn new(name: String) -> Self {
         Self {
             name,
@@ -185,6 +186,7 @@ pub struct Directory {
 
 impl Directory {
     /// Creates an empty [`Directory`] with the given `name`.
+    #[must_use]
     pub fn new(name: String) -> Self {
         Self {
             name,
@@ -293,6 +295,7 @@ impl Directory {
     }
 
     /// Returns `true` when both `directories` and `files` are empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.directories.is_empty() && self.files.is_empty()
     }

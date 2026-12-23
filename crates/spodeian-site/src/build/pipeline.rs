@@ -5,6 +5,7 @@
 //!
 //! **Contexts: build**
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -85,7 +86,9 @@ pub enum Client {
 /// A content or consistency problem found by [`check`].
 ///
 /// **Stability: Experimental** · **Contexts: build**
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
 pub struct Finding {
     /// Page id, const id or manifest part.
     pub location: String,
@@ -94,31 +97,33 @@ pub struct Finding {
     /// Only warns, so it doesn't fail the build.
     pub warning: bool,
     /// `Some(reason)` when a guard exception covers it; it is neither a warning nor a failure.
-    pub allowed: Option<&'static str>,
+    pub allowed: Option<Cow<'static, str>>,
 }
 
 /// `dist/report.json`.
 ///
 /// **Stability: Experimental** · **Contexts: build**
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
 pub struct Report {
     /// The commit built.
     pub build_id: String,
     /// `dev`, `preview` or `production`.
-    pub env: &'static str,
+    pub env: Cow<'static, str>,
     /// `off` without a Worker, else `preview` or `live`.
-    pub api_mode: &'static str,
+    pub api_mode: Cow<'static, str>,
     /// Bytes of every file under `dist/public`.
     pub sizes: BTreeMap<String, u64>,
     /// What the checks found.
     pub findings: Vec<Finding>,
     /// Page paths.
-    pub pages: Vec<&'static str>,
+    pub pages: Vec<Cow<'static, str>>,
     /// Worker routes with their reasons.
     pub routes: Vec<String>,
     /// Embedded egui surface names left unchecked because the site has edge pages.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unchecked_surfaces: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unchecked_surfaces: Vec<Cow<'static, str>>,
 }
 
 /// Why the pipeline stopped.
@@ -239,11 +244,11 @@ where
 
     let mut report = Report {
         build_id: build_id(project.root),
-        env: env_name(project.env),
-        api_mode: api_mode(shape.worker, project.env),
+        env: env_name(project.env).into(),
+        api_mode: api_mode(shape.worker, project.env).into(),
         sizes: BTreeMap::new(),
         findings: content_findings(project, &shape),
-        pages: project.site.pages.iter().map(|p| p.path).collect(),
+        pages: project.site.pages.iter().map(|p| p.path.into()).collect(),
         routes: project
             .site
             .api
@@ -304,7 +309,11 @@ where
         app_version.as_deref(),
     );
     report.findings.extend(finalise_out.findings);
-    report.unchecked_surfaces = finalise_out.unchecked_surfaces;
+    report.unchecked_surfaces = finalise_out
+        .unchecked_surfaces
+        .into_iter()
+        .map(Cow::from)
+        .collect();
     sizes(&public, &public, &mut report.sizes)?;
     write(&report)?;
     finalise_res?;
@@ -355,7 +364,7 @@ pub(crate) fn verdict(findings: &[Finding]) -> Result<(), Error> {
     let mut failed = 0;
     for f in findings {
         let (problem, location) = (&f.problem, &f.location);
-        match f.allowed {
+        match &f.allowed {
             Some(reason) => println!("allowed: {problem} in {location} ({reason})"),
             None if f.warning => println!("warning: {problem} in {location}"),
             None => {
@@ -424,7 +433,7 @@ fn content_findings(project: &Project<'_>, shape: &Shape) -> Vec<Finding> {
                     location: location.to_string(),
                     problem: format!("\"{}\"", f.pattern),
                     warning: f.severity == Severity::Warning,
-                    allowed: f.allowed,
+                    allowed: f.allowed.map(Into::into),
                 })
         })
         .collect();
@@ -806,6 +815,22 @@ fn sizes(public: &Path, dir: &Path, into: &mut BTreeMap<String, u64>) -> io::Res
 mod tests {
     use super::*;
     use crate::manifest::EguiSurface;
+
+    #[test]
+    fn a_report_reads_back_what_it_wrote() {
+        let report = Report {
+            env: "preview".into(),
+            pages: vec!["/".into()],
+            findings: vec![Finding {
+                location: "home".into(),
+                allowed: Some("quoted".into()),
+                ..Finding::default()
+            }],
+            ..Report::default()
+        };
+        let json = serde_json::to_string(&report).unwrap();
+        assert_eq!(serde_json::from_str::<Report>(&json).unwrap(), report);
+    }
 
     fn lines(steps: &[Step]) -> Vec<String> {
         steps

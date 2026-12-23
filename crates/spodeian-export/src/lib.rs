@@ -137,6 +137,7 @@ pub enum ExportError {
 /// assert_eq!(escape_csv_field("quote: \"hi\""), "\"quote: \"\"hi\"\"\"");
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[must_use]
 pub fn escape_csv_field(field: &str) -> String {
     if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
         let escaped = field.replace('"', "\"\"");
@@ -157,6 +158,7 @@ pub fn escape_csv_field(field: &str) -> String {
 /// assert_eq!(fields, vec!["AAPL", "150.25", "New York, USA"]);
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[must_use]
 pub fn parse_csv_line(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut current = String::new();
@@ -191,6 +193,7 @@ pub fn parse_csv_line(line: &str) -> Vec<String> {
 
 /// Zero-copy optimized CSV line parsing returning borrowed slices whenever unquoted.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[must_use]
 pub fn parse_csv_line_borrowed<'a>(line: &'a str) -> Vec<std::borrow::Cow<'a, str>> {
     if !line.contains('"') {
         return line
@@ -313,6 +316,7 @@ pub fn export_to_json<T: Serialize>(data: &T) -> Result<String, ExportError> {
 
 /// Escapes HTML/XML special characters (`&`, `<`, `>`, `"`, `'`) for safe embedding in SVG and HTML reports.
 #[doc = "**Stability: Stable** — HTML/SVG text escaping utility"]
+#[must_use]
 pub fn escape_html(input: &str) -> String {
     let mut escaped = String::with_capacity(input.len());
     for ch in input.chars() {

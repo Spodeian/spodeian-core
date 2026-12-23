@@ -60,6 +60,7 @@ where
 
 /// Returns the active Rayon worker thread count on native targets, or `1` on WebAssembly / sequential builds.
 #[inline]
+#[must_use]
 pub fn current_num_threads() -> usize {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     {
@@ -73,6 +74,7 @@ pub fn current_num_threads() -> usize {
 
 /// Returns `true` when multi-threaded Rayon execution is compiled and active for this target.
 #[inline]
+#[must_use]
 pub const fn is_hardware_parallel() -> bool {
     cfg!(all(feature = "parallel", not(target_arch = "wasm32")))
 }
@@ -115,6 +117,7 @@ fn recommended_threads_from(
 
 /// Initializes the global Rayon thread pool using [`recommended_threads`] (if not already
 /// initialized) and returns [`current_num_threads`].
+#[must_use]
 pub fn init_pool_for_env() -> usize {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     {

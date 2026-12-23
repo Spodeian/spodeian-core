@@ -87,6 +87,7 @@ impl PerformanceMetricCard {
         self
     }
 
+    #[must_use]
     pub fn warning(mut self, is_warning: bool) -> Self {
         self.is_warning = is_warning;
         self
@@ -169,6 +170,7 @@ impl<'a> AccessibleSlider<'a> {
         }
     }
 
+    #[must_use]
     pub fn step(mut self, step: f64) -> Self {
         self.step = Some(step);
         self
