@@ -270,13 +270,6 @@ impl<P: PublishStore + 'static> Uploads<P> {
             .and_then(|v| v.to_str().ok());
         let image = check(request.body(), claimed, &self.limits)?;
         let folder = folder(&who.user);
-        // The store's own message is logged where it happens, never shown to the visitor.
-        let storage = |_: SiteError| {
-            Problem::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Uploads are not available right now.",
-            )
-        };
         // shortcut: list-then-put, so parallel uploads can overshoot `max_files` by the number
         // in flight; upgrade to a D1 counter if the quota must be exact.
         let held = self.files.list(&folder).await.map_err(storage)?;
@@ -352,6 +345,14 @@ impl<P: PublishStore + 'static> UserData for Rc<Uploads<P>> {
             Ok(())
         })
     }
+}
+
+/// The store's own message is logged where it happens, never shown to the visitor.
+fn storage(_: SiteError) -> Problem {
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Uploads are not available right now.",
+    )
 }
 
 #[cfg(test)]
@@ -664,5 +665,12 @@ mod tests {
         block(uploads.erase("id-alice")).unwrap();
         assert_eq!(send(&router, "GET", &first, "", "x", vec![]).0, 404);
         assert_eq!(files.keys().len(), 1, "only bob's remains");
+    }
+
+    #[test]
+    fn a_failing_store_is_not_described_to_the_visitor() {
+        let problem = storage(SiteError::backend("table users is locked"));
+        assert_eq!(problem.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!problem.detail.contains("users"), "{}", problem.detail);
     }
 }

@@ -1285,4 +1285,11 @@ mod tests {
             .unwrap();
         assert!(err.to_string().contains("unknown field"), "{err}");
     }
+
+    #[test]
+    fn a_failing_store_is_not_described_to_the_visitor() {
+        let problem = storage(SiteError::backend("table users is locked"));
+        assert_eq!(problem.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!problem.detail.contains("users"), "{}", problem.detail);
+    }
 }

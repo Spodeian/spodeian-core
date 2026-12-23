@@ -646,4 +646,36 @@ mod tests {
             assert_eq!(status("application/json", body), 422, "{body}");
         }
     }
+
+    /// An outside service that is down.
+    struct Down;
+
+    impl Mailer for Down {
+        async fn send(&self, _: &Email) -> Result<(), SiteError> {
+            Err(SiteError::backend("mail is down"))
+        }
+    }
+
+    impl Turnstile for Down {
+        async fn verify(&self, _: &str, _: Option<&str>) -> Result<bool, SiteError> {
+            Err(SiteError::backend("siteverify is down"))
+        }
+    }
+
+    #[test]
+    fn a_service_that_is_down_gives_the_address_to_write_to() {
+        let checks: [ByMode<Down, Token>; 2] = [ByMode::Live(Down), ByMode::Preview(Token)];
+        for turnstile in &checks {
+            let problem = block(enquiry(
+                post("application/json", GOOD),
+                &config(),
+                Some(&Down),
+                Some(turnstile),
+            ))
+            .unwrap_err();
+            assert_eq!(problem.status, 503);
+            assert!(problem.detail.contains("owner@example.test"));
+            assert!(!problem.detail.contains("down"), "{}", problem.detail);
+        }
+    }
 }

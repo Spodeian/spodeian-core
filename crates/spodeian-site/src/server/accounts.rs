@@ -524,7 +524,7 @@ impl<S: AccountStore + 'static> Passkeys<S> {
             .filter(|user| user.id == user_id)
             .ok_or_else(failed)?;
         for json in &user.passkeys {
-            let mut passkey: Passkey = serde_json::from_str(json).map_err(|_| unavailable())?;
+            let mut passkey: Passkey = serde_json::from_str(json).map_err(|_| unavailable())?; // no-cover: only a corrupt stored passkey
             if passkey.cred_id() != result.cred_id() {
                 continue;
             }
@@ -982,7 +982,7 @@ fn counter(json: &str) -> Result<u64, Problem> {
     serde_json::from_str::<serde_json::Value>(json)
         .ok()
         .and_then(|value| value["cred"]["counter"].as_u64())
-        .ok_or_else(unavailable)
+        .ok_or_else(unavailable) // no-cover: only a passkey the library cannot read
 }
 
 /// A key that counts must count upwards, or two copies of it exist. Synced passkeys always
