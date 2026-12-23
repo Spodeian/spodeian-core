@@ -45,9 +45,9 @@ fn test_versioned_snapshot_roundtrip_and_raw_fallback() {
     let custom: SampleState = StateMigrator::deserialize_with_fallback("alt:99", |raw| {
         let count = raw
             .strip_prefix("alt:")
-            .ok_or_else(|| "missing prefix".to_string())?
+            .ok_or_else(|| StorageError::DeserializationFailed("missing prefix".into()))?
             .parse::<u32>()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?;
         Ok(SampleState {
             name: "alt".into(),
             count,

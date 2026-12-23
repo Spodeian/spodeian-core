@@ -272,7 +272,7 @@ fn telemetry_dashboard_modal_and_kpi_card_render_cleanly() {
     let ctx = egui::Context::default();
     let mut open = true;
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        spodeian_ui::render_telemetry_dashboard_modal(ui.ctx(), &mut open, &data);
+        spodeian_ui::render_telemetry_dashboard_modal(ui.ctx(), &data, &mut open);
         egui::CentralPanel::default().show(ui, |ui| {
             spodeian_ui::render_kpi_card(ui, "Latency", "0.42 ms", "p95");
         });
@@ -288,7 +288,7 @@ fn telemetry_dashboard_modal_and_kpi_card_render_cleanly() {
             ..egui::RawInput::default()
         };
         let mut output = ctx.run_ui(input, |ui| {
-            spodeian_ui::render_telemetry_dashboard_modal(ui.ctx(), &mut open, &data);
+            spodeian_ui::render_telemetry_dashboard_modal(ui.ctx(), &data, &mut open);
         });
         output.textures_delta.clear();
         output.platform_output

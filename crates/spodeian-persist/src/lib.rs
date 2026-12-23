@@ -23,7 +23,7 @@ use wasm_bindgen::JsCast;
 pub mod app_store;
 #[cfg(not(target_arch = "wasm32"))]
 pub use app_store::resolve_app_data_dir;
-pub use app_store::{AppStore, OpenOptions, StoreState};
+pub use app_store::{AppStore, OpenOptions, SaveOutcome, StoreState};
 pub mod store_handle;
 pub use store_handle::StoreHandle;
 
@@ -35,7 +35,7 @@ pub use undo::UndoStack;
 pub mod web_state;
 #[cfg(target_arch = "wasm32")]
 #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
-pub use web_state::{LegacyLocations, SaveOutcome, WebStateStore};
+pub use web_state::{LegacyLocations, WebStateStore};
 
 pub mod dag;
 pub mod profile;
@@ -300,7 +300,7 @@ impl StateMigrator {
     pub fn deserialize_with_fallback<T, F>(content: &str, fallback: F) -> Result<T, StorageError>
     where
         T: DeserializeOwned,
-        F: FnOnce(&str) -> Result<T, String>,
+        F: FnOnce(&str) -> Result<T, StorageError>,
     {
         let trimmed = content.trim();
         if trimmed.is_empty() {

@@ -17,26 +17,17 @@ use tracing::{error, info};
 
 /// Why a download or clipboard operation failed.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum WebUtilsError {
     /// The browser API needed is not available here (no window, no clipboard, or a
     /// native build without a clipboard implementation).
+    #[error("unavailable: {0}")]
     Unavailable(String),
     /// The browser or operating system refused or failed the operation.
+    #[error("failed: {0}")]
     Failed(String),
 }
-
-impl std::fmt::Display for WebUtilsError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unavailable(msg) => write!(f, "unavailable: {msg}"),
-            Self::Failed(msg) => write!(f, "failed: {msg}"),
-        }
-    }
-}
-
-impl std::error::Error for WebUtilsError {}
 
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 fn js_failure(context: &str, value: wasm_bindgen::JsValue) -> WebUtilsError {

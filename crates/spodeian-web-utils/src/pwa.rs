@@ -1,6 +1,7 @@
 //! Static-site post-processing helpers for Content Security Policy inline-script hashing
 //! and deterministic build-ID service-worker (`sw.js`) precache population.
 
+use crate::WebUtilsError;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -63,11 +64,12 @@ pub fn find_placeholders(html: &str) -> Vec<String> {
 pub fn check_placeholders(
     pages: &[PathBuf],
     strict: bool,
-) -> Result<Vec<PlaceholderMatch>, String> {
+) -> Result<Vec<PlaceholderMatch>, WebUtilsError> {
     let mut matches = Vec::new();
     for page in pages {
-        let html = std::fs::read_to_string(page)
-            .map_err(|e| format!("failed to read {}: {e}", page.display()))?;
+        let html = std::fs::read_to_string(page).map_err(|e| {
+            WebUtilsError::Failed(format!("failed to read {}: {e}", page.display()))
+        })?;
         for label in find_placeholders(&html) {
             matches.push(PlaceholderMatch {
                 file: page.clone(),
@@ -81,9 +83,9 @@ pub fn check_placeholders(
             .map(|m| format!("{}: {}", m.file.display(), m.label))
             .collect::<Vec<_>>()
             .join("; ");
-        return Err(format!(
+        return Err(WebUtilsError::Failed(format!(
             "unresolved draft placeholders in production build: {details}"
-        ));
+        )));
     }
     Ok(matches)
 }
@@ -546,7 +548,7 @@ mod tests {
         assert_eq!(dev_matches[0].label, "Client testimonials pending");
 
         let prod_err = check_placeholders(&[page], true).unwrap_err();
-        assert!(prod_err.contains("Client testimonials pending"));
+        assert!(prod_err.to_string().contains("Client testimonials pending"));
 
         let clean = dir.path().join("clean.html");
         std::fs::write(&clean, "<section><p>Ready</p></section>").unwrap();

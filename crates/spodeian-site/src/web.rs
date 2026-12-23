@@ -178,7 +178,7 @@ pub mod prefs {
     /// Convenience wrapper around [`apply_to_document`] using `site.default_theme`.
     ///
     /// **Stability: Experimental** · **Contexts: browser**
-    pub fn apply_for_site(prefs: &Preferences, site: &SiteManifest) {
+    pub fn apply_for_site(site: &SiteManifest, prefs: &Preferences) {
         apply_to_document(prefs, site.default_theme);
     }
 }

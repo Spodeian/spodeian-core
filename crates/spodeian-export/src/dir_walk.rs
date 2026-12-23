@@ -123,14 +123,16 @@ impl LazyFile {
     }
 
     /// Manually initializes the file content and locks `is_text`.
-    pub fn set_content(&self, content: Option<String>) -> Result<(), &'static str> {
+    pub fn set_content(&self, content: Option<String>) -> Result<(), crate::ExportError> {
         let is_some = content.is_some();
         if *self.is_text.get_or_init(|| is_some) != is_some {
-            return Err("is_text already set differently");
+            return Err(crate::ExportError::ContentAlreadySet(
+                "is_text already set differently",
+            ));
         }
         self.content
             .set(content)
-            .map_err(|_| "Content already set")?;
+            .map_err(|_| crate::ExportError::ContentAlreadySet("content already set"))?;
         Ok(())
     }
 

@@ -9,6 +9,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 For the next major release (6.0.0).
 
+- Parameter order: `spodeian_site::web::apply_for_site(site, prefs)` and
+  `spodeian_ui::render_telemetry_dashboard_modal(ctx, data, open)`.
+- `spodeian-persist` has one `SaveOutcome`: `WebStateStore::take_outcome` now reports
+  `Failed(StorageError)`, with a full quota as `StorageError::QuotaExceeded`. It is no longer
+  `Clone` or `PartialEq`.
+- `spodeian-web-utils`' `check_placeholders` returns `WebUtilsError`, which is now
+  `#[non_exhaustive]`. `LazyFile::set_content` returns `ExportError`, and the fallback parser given to
+  `deserialize_with_fallback` returns `StorageError`.
 - Browser code is behind a `web` feature in `spodeian-web-utils`, `spodeian-cache` and
   `spodeian-telemetry`. Turn it on if a wasm32 crate calls their browser functions or wants console
   logging and panic reports. `spodeian-persist` and `spodeian-ui` turn on what they use, as do
