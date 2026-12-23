@@ -45,9 +45,9 @@ fn test_versioned_snapshot_roundtrip_and_raw_fallback() {
     let custom: SampleState = StateMigrator::deserialize_with_fallback("alt:99", |raw| {
         let count = raw
             .strip_prefix("alt:")
-            .ok_or_else(|| "missing prefix".to_string())?
+            .ok_or_else(|| StorageError::DeserializationFailed("missing prefix".into()))?
             .parse::<u32>()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| StorageError::DeserializationFailed(e.to_string()))?;
         Ok(SampleState {
             name: "alt".into(),
             count,
@@ -273,12 +273,16 @@ fn backends_name_themselves_and_native_diagnostics_report_disk() {
 #[test]
 fn unreadable_content_is_reported_and_never_returned() {
     let error = StateMigrator::deserialize_with_fallback::<SampleState, _>("nonsense", |_| {
-        Err("no legacy reader".to_string())
+        Err(StorageError::DeserializationFailed(
+            "no legacy reader".into(),
+        ))
     })
     .unwrap_err();
     assert!(error.to_string().contains("no legacy reader"));
     assert!(matches!(
-        StateMigrator::deserialize_with_fallback::<SampleState, _>(" ", |_| Err(String::new())),
+        StateMigrator::deserialize_with_fallback::<SampleState, _>(" ", |_| Err(
+            StorageError::EmptyContent
+        )),
         Err(StorageError::EmptyContent)
     ));
 
@@ -440,7 +444,9 @@ mod proptests {
         #[test]
         fn state_migrator_fallback_never_panics(s in ".*") {
             let _ = StateMigrator::deserialize_with_fallback::<PropPayload, _>(&s, |_| {
-                Err("fallback failed".to_string())
+                Err(spodeian_persist::StorageError::DeserializationFailed(
+                    "fallback failed".into(),
+                ))
             });
         }
     }

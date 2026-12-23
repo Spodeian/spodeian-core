@@ -26,7 +26,7 @@ async fn first_run_loads_nothing_then_saves_and_reloads() {
     store.queue_save(r#"{"v":1}"#.into());
     store.queue_save(r#"{"v":2}"#.into()); // coalesces with the first
     store.settled().await;
-    assert_eq!(store.take_outcome(), Some(SaveOutcome::Saved));
+    assert!(matches!(store.take_outcome(), Some(SaveOutcome::Saved)));
     assert!(
         changes.get() >= 2,
         "on_change ran for the load and the save"
@@ -42,7 +42,7 @@ async fn first_run_loads_nothing_then_saves_and_reloads() {
     // An unchanged state is not rewritten, so no outcome is reported.
     reopened.queue_save(r#"{"v":2}"#.into());
     reopened.settled().await;
-    assert_eq!(reopened.take_outcome(), None);
+    assert!(reopened.take_outcome().is_none());
 }
 
 #[wasm_bindgen_test]
@@ -76,6 +76,6 @@ async fn first_save_removes_legacy_local_storage_copies() {
     assert_eq!(store.take_loaded(), Some(None));
     store.queue_save("migrated".into());
     store.settled().await;
-    assert_eq!(store.take_outcome(), Some(SaveOutcome::Saved));
+    assert!(matches!(store.take_outcome(), Some(SaveOutcome::Saved)));
     assert_eq!(storage.get_item(&legacy_key).unwrap(), None);
 }

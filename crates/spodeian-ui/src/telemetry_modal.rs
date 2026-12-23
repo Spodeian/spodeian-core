@@ -7,8 +7,8 @@ use spodeian_telemetry::TelemetryDashboardData;
 /// per-channel throughput/latency table, and JSON snapshot clipboard export.
 pub fn render_telemetry_dashboard_modal(
     ctx: &Context,
-    open: &mut bool,
     data: &TelemetryDashboardData,
+    open: &mut bool,
 ) {
     if !*open {
         return;

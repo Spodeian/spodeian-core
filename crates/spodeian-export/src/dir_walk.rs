@@ -123,14 +123,16 @@ impl LazyFile {
     }
 
     /// Manually initializes the file content and locks `is_text`.
-    pub fn set_content(&self, content: Option<String>) -> Result<(), &'static str> {
+    pub fn set_content(&self, content: Option<String>) -> Result<(), crate::ExportError> {
         let is_some = content.is_some();
         if *self.is_text.get_or_init(|| is_some) != is_some {
-            return Err("is_text already set differently");
+            return Err(crate::ExportError::ContentAlreadySet(
+                "is_text already set differently",
+            ));
         }
         self.content
             .set(content)
-            .map_err(|_| "Content already set")?;
+            .map_err(|_| crate::ExportError::ContentAlreadySet("content already set"))?;
         Ok(())
     }
 
@@ -377,6 +379,13 @@ mod tests {
 
         let file = LazyFile::new("test.txt".to_string());
         file.set_content(Some("Hello World".to_string())).unwrap();
+        // Content is set once, and its kind (text or binary) with it.
+        for again in [Some(String::new()), None] {
+            assert!(matches!(
+                file.set_content(again),
+                Err(crate::ExportError::ContentAlreadySet(_))
+            ));
+        }
         let json = serde_json::to_string(&file).unwrap();
         assert_eq!(json, "\"Hello World\"");
     }

@@ -105,6 +105,10 @@ pub enum ExportError {
     #[error("Unsafe archive entry path: {0}")]
     UnsafeArchivePath(String),
 
+    /// File content was already set, or set as the other kind (text or binary).
+    #[error("cannot set file content: {0}")]
+    ContentAlreadySet(&'static str),
+
     #[error("Invalid PNG structure: {0}")]
     InvalidPng(String),
 
