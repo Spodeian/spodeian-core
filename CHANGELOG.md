@@ -80,6 +80,8 @@ For the next major release (6.0.0).
 
 ### Fixed
 
+- `tools/merge.sh` blocks on any latest review verdict other than `pass`. Before, a `fail`
+  comment was ignored.
 - A published-file store that fails is now logged.
 - The coverage gate no longer asks for tests of a changed attribute line, and removes a coverage build
   folder that cargo cannot clean instead of counting its stale results.

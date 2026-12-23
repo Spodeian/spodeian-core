@@ -106,11 +106,10 @@ awk '$1 ~ /^(OWNER|MEMBER|COLLABORATOR)$/ && $3 != "COMMENTED" && $3 != "PENDING
   die "a reviewer requested changes"
 comments=$(pages "$api/issues/$pr/comments" '.author_association as $a
     | (.body // "") | split("\n")[] | select(startswith("Reviewed ")) | $a + " " + .')
-verdict=$(printf '%s\n' "$comments" | tr -d '\r' | sed -nE 's/^(OWNER|MEMBER|COLLABORATOR) Reviewed ([0-9a-f]{7,40}): (pass|changes needed)[[:space:]]*$/\2 \3/p' |
+verdict=$(printf '%s\n' "$comments" | tr -d '\r' | sed -nE 's/^(OWNER|MEMBER|COLLABORATOR) Reviewed ([0-9a-f]{7,40}):[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\2 \3/p' |
   tail -1)
-case $verdict in
-  *" changes needed") die "the latest review asks for changes" ;;
-esac
+# Anything but "pass" blocks, so a "fail" or a misspelt verdict cannot slip through.
+[[ -z $verdict || ${verdict#* } == pass ]] || die "the latest review asks for changes"
 if [[ $review == yes* ]]; then
   [ -n "$verdict" ] || die "no review yet: a comment must end 'Reviewed <commit>: pass'"
   reviewed=$(git rev-parse -q --verify "${verdict%% *}^{commit}") &&
