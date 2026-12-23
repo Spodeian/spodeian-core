@@ -98,9 +98,11 @@ trap 'rm -rf "$lock"' EXIT
 echo $$ >"$lock/pid"
 
 git fetch -q origin
-# Each reviewer's latest verdict; a later comment does not withdraw a request for changes.
-reviews=$(pages "$api/pulls/$pr/reviews" 'select(.state != "COMMENTED") | .user.login + " " + .state')
-awk '{ last[$1] = $2 } END { for (u in last) if (last[u] == "CHANGES_REQUESTED") exit 1 }' <<<"$reviews" ||
+# Each reviewer's latest verdict, as GitHub counts them: a later comment or an unsent (pending)
+# review does not withdraw a request for changes, and an outsider's request does not block.
+reviews=$(pages "$api/pulls/$pr/reviews" '.author_association + " " + .user.login + " " + .state')
+awk '$1 ~ /^(OWNER|MEMBER|COLLABORATOR)$/ && $3 != "COMMENTED" && $3 != "PENDING" { last[$2] = $3 }
+  END { for (u in last) if (last[u] == "CHANGES_REQUESTED") exit 1 }' <<<"$reviews" ||
   die "a reviewer requested changes"
 comments=$(pages "$api/issues/$pr/comments" '.author_association as $a
     | (.body // "") | split("\n")[] | select(startswith("Reviewed ")) | $a + " " + .')
