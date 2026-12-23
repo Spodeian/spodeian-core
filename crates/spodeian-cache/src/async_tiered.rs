@@ -81,6 +81,7 @@ impl<V: Serialize + DeserializeOwned + Clone> AsyncTieredStore<V> {
 
     /// A store with no fallback tier: items past `capacity` are dropped.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn in_memory(capacity: usize) -> Self {
         Self::build(capacity, Fallback::None, BTreeSet::new())
     }

@@ -131,12 +131,14 @@ impl WebStateStore {
     /// On `Some(None)`, save whatever state the app started with (for example one read
     /// from [`LegacyLocations`]) to move it into IndexedDB.
     #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
+    #[must_use]
     pub fn take_loaded(&self) -> Option<Option<String>> {
         self.inner.loaded.borrow_mut().take()
     }
 
     /// The result of the most recent finished save, once.
     #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
+    #[must_use]
     pub fn take_outcome(&self) -> Option<SaveOutcome> {
         self.inner.outcome.borrow_mut().take()
     }
@@ -154,6 +156,7 @@ impl WebStateStore {
 
     /// Whether the load has finished and no save is queued or running.
     #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
+    #[must_use]
     pub fn is_idle(&self) -> bool {
         !self.inner.opening.get()
             && !self.inner.saving.get()

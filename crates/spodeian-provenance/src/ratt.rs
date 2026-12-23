@@ -125,6 +125,7 @@ pub type BinaryAttributionDictionary<'a> = RattDictionary<'a>;
 
 impl<'a> RattDictionary<'a> {
     /// Mounts and validates a RATT v1 or v2 binary slice without heap allocations.
+    #[must_use]
     pub fn new(data: &'a [u8]) -> Option<Self> {
         if data.len() < HEADER_V1_SIZE || &data[0..4] != DICTIONARY_MAGIC {
             return None;
@@ -181,29 +182,34 @@ impl<'a> RattDictionary<'a> {
 
     /// Returns the RATT format version (`1` or `2`).
     #[inline]
+    #[must_use]
     pub fn version(&self) -> u16 {
         self.version
     }
 
     /// Number of asset records in the dictionary.
     #[inline]
+    #[must_use]
     pub fn len(&self) -> usize {
         self.num_entries
     }
 
     /// Whether the dictionary contains zero asset records.
     #[inline]
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.num_entries == 0
     }
 
     /// Number of TracIn influence entries in the dictionary (`0` for v1).
     #[inline]
+    #[must_use]
     pub fn influence_len(&self) -> usize {
         self.num_influences
     }
 
     /// Retrieves an asset entry by 0-based index.
+    #[must_use]
     pub fn get(&self, index: usize) -> Option<RattEntryRef<'a>> {
         if index >= self.num_entries {
             return None;
@@ -257,6 +263,7 @@ impl<'a> RattDictionary<'a> {
     }
 
     /// Retrieves a TracIn influence entry by 0-based index.
+    #[must_use]
     pub fn influence_get(&self, index: usize) -> Option<RattInfluenceRef<'a>> {
         if index >= self.num_influences {
             return None;
@@ -316,6 +323,7 @@ impl<'a> RattDictionary<'a> {
     }
 
     /// Performs an O(log N) binary search for an asset matching a 16-byte SHA-256 prefix.
+    #[must_use]
     pub fn lookup_by_prefix(&self, target_prefix: &[u8; 16]) -> Option<RattEntryRef<'a>> {
         let mut low = 0usize;
         let mut high = self.num_entries;
@@ -333,12 +341,14 @@ impl<'a> RattDictionary<'a> {
     }
 
     /// Looks up a record by full or 32+-char hexadecimal SHA-256 prefix.
+    #[must_use]
     pub fn lookup_by_hex(&self, hex_str: &str) -> Option<RattEntryRef<'a>> {
         let prefix = parse_hex_prefix_16(hex_str)?;
         self.lookup_by_prefix(&prefix)
     }
 
     /// Returns an iterator yielding all entries in index order.
+    #[must_use]
     pub fn iter(&self) -> RattIter<'a> {
         RattIter {
             dict: *self,
@@ -420,6 +430,7 @@ impl StringInterner {
 ///
 /// Influence rows whose `sha256_hex` does not match any record in `records` (for example,
 /// tombstoned items excluded before compilation) are automatically omitted.
+#[must_use]
 pub fn compile_ratt_v2(
     mut records: Vec<RattRecordInput>,
     influences: Vec<RattInfluenceInput>,

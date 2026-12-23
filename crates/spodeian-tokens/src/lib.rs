@@ -61,16 +61,19 @@ pub enum ThemeMode {
 
 impl ThemeMode {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn is_high_contrast(self) -> bool {
         matches!(self, Self::HighContrastDark | Self::HighContrastLight)
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn is_dark(self) -> bool {
         matches!(self, Self::Dark | Self::HighContrastDark)
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn next(self) -> Self {
         match self {
             Self::Dark => Self::Light,
@@ -81,11 +84,13 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn toggle(self) -> Self {
         self.next()
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Dark => "dark",
@@ -97,6 +102,7 @@ impl ThemeMode {
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
     #[allow(clippy::should_implement_trait)]
+    #[must_use]
     pub fn from_str(s: &str) -> Self {
         match s {
             "light" => Self::Light,
@@ -107,6 +113,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn display_label(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
@@ -117,6 +124,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
@@ -127,6 +135,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn icon(self) -> &'static str {
         match self {
             Self::Dark => "🌙",
@@ -158,16 +167,19 @@ pub struct ColorRgba {
 
 impl ColorRgba {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
 
     /// Returns the colour channels as an `[r, g, b, a]` byte array for `egui::Color32` conversion.
+    #[must_use]
     pub const fn to_rgba_array(self) -> [u8; 4] {
         [self.r, self.g, self.b, self.a]
     }
@@ -175,6 +187,7 @@ impl ColorRgba {
     /// Computes the relative luminance according to WCAG 2.1 specifications:
     /// $L = 0.2126 R + 0.7152 G + 0.0722 B$
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn relative_luminance(self) -> f64 {
         fn channel_l(c: u8) -> f64 {
             let s = (c as f64) / 255.0;
@@ -191,6 +204,7 @@ impl ColorRgba {
     /// Computes the WCAG contrast ratio between two colors:
     /// $\text{Ratio} = \frac{L_1 + 0.05}{L_2 + 0.05}$
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn contrast_ratio(c1: Self, c2: Self) -> f64 {
         let l1 = c1.relative_luminance();
         let l2 = c2.relative_luminance();
@@ -201,12 +215,14 @@ impl ColorRgba {
 
     /// Checks if contrast ratio meets WCAG 2.1 AA level for standard text ($\ge 4.5:1$).
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn is_wcag_aa(c1: Self, c2: Self) -> bool {
         Self::contrast_ratio(c1, c2) >= 4.5
     }
 
     /// Checks if contrast ratio meets WCAG 2.1 AAA level for high contrast ($\ge 7.0:1$).
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn is_wcag_aaa(c1: Self, c2: Self) -> bool {
         Self::contrast_ratio(c1, c2) >= 7.0
     }
@@ -244,6 +260,7 @@ pub struct ThemePalette {
 
 impl ThemePalette {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn for_mode(mode: ThemeMode) -> Self {
         match mode {
             ThemeMode::Dark => Self {
@@ -292,6 +309,7 @@ impl ThemePalette {
     }
 
     /// Converts every role to plain `[u8; 4]` RGBA arrays for `egui::Visuals`.
+    #[must_use]
     pub const fn to_egui_rgba(&self) -> EguiPaletteRgba {
         EguiPaletteRgba {
             background: self.background.to_rgba_array(),
@@ -306,6 +324,7 @@ impl ThemePalette {
     }
 
     /// Returns a copy of this palette with its `accent` colour replaced (for brand accents).
+    #[must_use]
     pub const fn with_accent(&self, accent: ColorRgba) -> Self {
         Self { accent, ..*self }
     }
@@ -324,6 +343,7 @@ impl ColorRgba {
     /// assert_eq!(ColorRgba::rgba(0, 0, 0, 128).to_css(), "rgba(0, 0, 0, 0.502)");
     /// ```
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn to_css(self) -> String {
         if self.a == 255 {
             format!("rgb({}, {}, {})", self.r, self.g, self.b)
@@ -356,6 +376,7 @@ impl ThemePalette {
     /// `border` is a decorative divider colour and does not meet the 3:1 non-text contrast
     /// ratio in every palette; do not use it as the only outline of an interactive control.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn css_custom_properties(&self, prefix: &str) -> String {
         self.css_roles()
             .iter()
@@ -378,6 +399,7 @@ impl ThemePalette {
 /// assert!(css.contains("--color-text-primary:"));
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+#[must_use]
 pub fn theme_stylesheet(prefix: &str) -> String {
     let modes = [
         ThemeMode::Dark,
@@ -433,6 +455,7 @@ impl MotionPreference {
     /// Emits `--{prefix}motion-scale`: 1 for full motion, 0 for reduced. Multiply animation
     /// and transition durations by it.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn css_custom_properties(self, prefix: &str) -> String {
         let scale = match self {
             Self::Full => 1,
@@ -444,6 +467,7 @@ impl MotionPreference {
     /// A media query that reduces motion whenever the operating system asks for it,
     /// regardless of any stored preference.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn system_preference_css(prefix: &str) -> String {
         format!(
             "@media (prefers-reduced-motion: reduce) {{\n  :root {{ --{prefix}motion-scale: 0; }}\n}}\n"
@@ -489,6 +513,7 @@ impl FontScale {
 
     /// Creates a scale, clamping out-of-range values and treating non-finite values as 1.0.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub const fn new(multiplier: f32) -> Self {
         if multiplier.is_finite() {
             Self(multiplier.clamp(Self::MIN, Self::MAX))
@@ -499,12 +524,14 @@ impl FontScale {
 
     /// The clamped multiplier.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub const fn value(self) -> f32 {
         self.0
     }
 
     /// Emits `--{prefix}font-scale`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn css_custom_properties(self, prefix: &str) -> String {
         format!("--{prefix}font-scale: {};\n", self.0)
     }
@@ -535,6 +562,7 @@ pub struct ScreenBreakpoints {
 
 impl ScreenBreakpoints {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn compute(width: f64, height: f64) -> Self {
         Self {
             is_mobile: width < 768.0,
@@ -582,6 +610,7 @@ pub struct CandlestickColors {
 impl CandlestickColors {
     /// Returns candlestick colors calibrated for the specified vision profile.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn for_mode(mode: ColorblindMode) -> Self {
         match mode {
             ColorblindMode::None => Self {
@@ -637,6 +666,7 @@ pub enum SpectrogramColormap {
 impl SpectrogramColormap {
     /// Evaluates the colormap at normalized intensity $t \in [0.0, 1.0]$.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn sample(self, t: f64) -> ColorRgba {
         let t = t.clamp(0.0, 1.0);
         match self {
@@ -703,6 +733,7 @@ impl Default for AccessibilityPreferences {
 impl AccessibilityPreferences {
     /// The motion preference these settings imply.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub const fn motion(&self) -> MotionPreference {
         if self.reduced_motion {
             MotionPreference::Reduced
@@ -713,12 +744,14 @@ impl AccessibilityPreferences {
 
     /// The font scale these settings imply, clamped to the permitted range.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub const fn font_scale(&self) -> FontScale {
         FontScale::new(self.font_scale_multiplier)
     }
 
     /// Emits the motion and font-scale custom properties for these settings.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn css_custom_properties(&self, prefix: &str) -> String {
         let mut css = self.motion().css_custom_properties(prefix);
         css.push_str(&self.font_scale().css_custom_properties(prefix));
@@ -759,6 +792,7 @@ impl CliAccessibility {
 
     /// Returns true if output should include ANSI color codes.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn use_color(&self) -> bool {
         !self.no_color
     }

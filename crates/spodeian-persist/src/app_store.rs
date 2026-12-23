@@ -64,6 +64,7 @@ pub enum SaveOutcome {
 
 impl SaveOutcome {
     /// Returns `true` when the snapshot was durably written.
+    #[must_use]
     pub fn is_saved(&self) -> bool {
         matches!(self, Self::Saved)
     }
@@ -108,6 +109,7 @@ impl OpenOptions {
     ///
     /// The database is deleted once it holds nothing else. If the record cannot be read,
     /// opening fails and it is left alone; open without this option to start fresh.
+    #[must_use]
     pub fn with_legacy_database(mut self, db_name: &str, key: &str) -> Self {
         // Carried in `legacy_keys`: a new public field would be a breaking change.
         self.legacy_keys
@@ -129,6 +131,7 @@ impl OpenOptions {
     }
 
     /// Overrides the debounce interval used by [`AppStore::save_if_due`].
+    #[must_use]
     pub fn with_debounce(mut self, debounce: Duration) -> Self {
         self.debounce = debounce;
         self
@@ -330,6 +333,7 @@ impl<T: StoreState> AppStore<T> {
     }
 
     /// Returns the store's application identifier.
+    #[must_use]
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -406,6 +410,7 @@ impl<T: StoreState> AppStore<T> {
 
     /// Path of the primary state file on native targets.
     #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
     pub fn primary_path(&self) -> &Path {
         &self.primary_path
     }

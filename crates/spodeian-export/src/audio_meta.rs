@@ -187,6 +187,7 @@ fn bmff_box(box_type: &[u8; 4], payload: &[u8]) -> Vec<u8> {
 }
 
 /// Builds a C2PA JUMBF (`jumb` / `jumd` / `json` / optional `c2pa.signature`) manifest box.
+#[must_use]
 pub fn build_c2pa_jumbf_manifest(meta: &AudioMetadata) -> Vec<u8> {
     // Standard C2PA manifest store UUID: 63327061-0011-0010-8000-00aa00389b71
     const C2PA_UUID: [u8; 16] = [
@@ -399,6 +400,7 @@ pub fn extract_wav_metadata(wav_bytes: &[u8]) -> Result<Option<AudioMetadata>, E
 }
 
 /// Encodes [`AudioMetadata`] into a standard Vorbis comment block (for FLAC `VORBIS_COMMENT` or Opus `OpusTags`).
+#[must_use]
 pub fn encode_vorbis_comment_block(meta: &AudioMetadata) -> Vec<u8> {
     let mut fields: Vec<String> = Vec::new();
     if let Some(t) = &meta.title {
@@ -558,6 +560,7 @@ fn push_id3_priv_frame(frames: &mut Vec<u8>, owner: &str, data: &[u8]) {
 }
 
 /// Encodes an ID3v2.4 header + frames (`TIT2`, `TPE1`, `TXXX`, `PRIV` C2PA) ready to prepend to MP3 audio.
+#[must_use]
 pub fn encode_id3v24_tag(meta: &AudioMetadata) -> Vec<u8> {
     let mut frames = Vec::new();
     if let Some(t) = &meta.title {

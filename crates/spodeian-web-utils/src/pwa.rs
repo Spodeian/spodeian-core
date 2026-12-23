@@ -12,6 +12,7 @@ pub const CSP_PLACEHOLDER: &str = "__INLINE_SCRIPT_HASHES__";
 
 /// Extracts Base64-encoded SHA-256 digests of every non-empty inline `<script>` body in `html`
 /// (skipping external scripts that carry a `src=` attribute).
+#[must_use]
 pub fn inline_script_hashes(html: &str) -> Vec<String> {
     let mut hashes = Vec::new();
     let mut rest = html;
@@ -37,6 +38,7 @@ pub fn inline_script_hashes(html: &str) -> Vec<String> {
 
 /// Maps a static output file under `site_root` to its normalized URL path for service-worker
 /// precaching, or `None` if the file should not be precached (`sw.js`, `_headers`, `.ts`, `.txt`).
+#[must_use]
 pub fn precache_url(site_root: &Path, file: &Path) -> Option<String> {
     let relative = file.strip_prefix(site_root).ok()?;
     let path = relative
@@ -143,6 +145,7 @@ pub fn populate_service_worker(site_root: &Path) -> std::io::Result<Option<Strin
 }
 
 /// Returns every `.html` file under `dir`, sorted deterministically.
+#[must_use]
 pub fn html_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -162,6 +165,7 @@ pub fn html_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Removes the per-render nonce added by SSR frameworks (`leptos_axum`) from `html` and normalizes
 /// any nonce-based `crossorigin` attributes on modulepreload links to `"anonymous"`.
+#[must_use]
 pub fn remove_nonce(html: &str) -> String {
     const MARKER: &str = " nonce=\"";
     let Some(start) = html.find(MARKER) else {
@@ -231,6 +235,7 @@ pub fn finalise_static_site(
 }
 
 /// Generates a deterministic XML sitemap (`sitemap.xml`) from `(path, priority)` route tuples.
+#[must_use]
 pub fn generate_sitemap_xml(base_url: &str, routes: &[(&str, &str)]) -> String {
     let base = base_url.trim_end_matches('/');
     let mut xml = String::from(
@@ -252,12 +257,14 @@ pub fn generate_sitemap_xml(base_url: &str, routes: &[(&str, &str)]) -> String {
 }
 
 /// Generates a `robots.txt` directive advertising `base_url/sitemap.xml`.
+#[must_use]
 pub fn generate_robots_txt(base_url: &str) -> String {
     let base = base_url.trim_end_matches('/');
     format!("User-agent: *\nAllow: /\nSitemap: {base}/sitemap.xml\n")
 }
 
 /// Generates `robots.txt`, disallowing all crawling when `noindex` is `true`.
+#[must_use]
 pub fn generate_robots_txt_with_noindex(base_url: &str, noindex: bool) -> String {
     if noindex {
         "User-agent: *\nDisallow: /\n".to_string()
@@ -267,6 +274,7 @@ pub fn generate_robots_txt_with_noindex(base_url: &str, noindex: bool) -> String
 }
 
 /// Idempotently inserts `X-Robots-Tag: noindex, nofollow` under the top-level `/*` `_headers` rule.
+#[must_use]
 pub fn apply_noindex_header(headers: &str) -> String {
     if headers.contains("X-Robots-Tag:") {
         return headers.to_string();

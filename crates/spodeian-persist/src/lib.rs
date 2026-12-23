@@ -116,6 +116,7 @@ impl StorageBackend {
     }
 
     /// Combines [`StorageBackend::icon`] and [`StorageBackend::label`].
+    #[must_use]
     pub fn label_with_icon(self) -> String {
         format!("{} {}", self.icon(), self.label())
     }
@@ -180,6 +181,7 @@ fn invoke_window_fn(name: &str, args: &[wasm_bindgen::JsValue]) -> bool {
 
 /// Queries current storage persistence and PWA status from the runtime environment.
 #[allow(unused_mut)]
+#[must_use]
 pub fn query_storage_diagnostics() -> StorageDiagnostics {
     let mut diag = StorageDiagnostics::default();
 

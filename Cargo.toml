@@ -128,6 +128,8 @@ needless_range_loop = "allow"
 too_many_arguments = "allow"
 needless_borrow = "allow"
 dbg_macro = "warn"
+# AGENTS.md: pure functions, constructors, builders and predicates are `#[must_use]`.
+must_use_candidate = "warn"
 undocumented_unsafe_blocks = "warn"
 
 [workspace.lints.rustdoc]

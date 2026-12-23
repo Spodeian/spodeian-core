@@ -28,12 +28,14 @@ const FOCUSABLE_SELECTOR: &str = "a[href], button:not([disabled]), input:not([di
 
 /// Normalizes an arbitrary theme string into one of [`ThemeMode`]'s canonical identifiers
 /// (`"dark"`, `"light"`, `"high-contrast-dark"`, or `"high-contrast-light"`).
+#[must_use]
 pub fn normalize_theme(raw: &str) -> &'static str {
     let lower = raw.trim().to_ascii_lowercase();
     ThemeMode::from_str(&lower).as_str()
 }
 
 /// Cycles to the next [`ThemeMode`] identifier in display order.
+#[must_use]
 pub fn toggle_theme_value(current: &str) -> &'static str {
     let normalized = normalize_theme(current);
     ThemeMode::from_str(normalized).next().as_str()
@@ -41,6 +43,7 @@ pub fn toggle_theme_value(current: &str) -> &'static str {
 
 /// Generates an inline pre-paint `<script>` snippet that restores both `<html data-theme="...">`
 /// and `<html data-dyslexia="true">` from `localStorage` before first paint to prevent FOUT/FOUC.
+#[must_use]
 pub fn prepaint_theme_and_dyslexia_script(theme_key: &str, dyslexia_key: &str) -> String {
     let escaped_theme_key = theme_key.replace('\\', "\\\\").replace('\'', "\\'");
     let escaped_dyslexia_key = dyslexia_key.replace('\\', "\\\\").replace('\'', "\\'");
@@ -78,6 +81,7 @@ pub fn apply_document_theme(theme: &str) {
 
 /// Reads the initial normalized theme identifier from `localStorage[storage_key]` or returns
 /// `"dark"`.
+#[must_use]
 pub fn get_initial_theme_with_key(storage_key: &str) -> String {
     #[cfg(target_arch = "wasm32")]
     {
@@ -96,6 +100,7 @@ pub fn get_initial_theme_with_key(storage_key: &str) -> String {
 }
 
 /// Reads the initial normalized theme identifier using [`THEME_STORAGE_KEY`].
+#[must_use]
 pub fn get_initial_theme() -> String {
     get_initial_theme_with_key(THEME_STORAGE_KEY)
 }
@@ -133,6 +138,7 @@ pub fn apply_document_dyslexia(enabled: bool) {
 
 /// Reads the stored dyslexia typography toggle from `localStorage[storage_key]` or defaults to
 /// `false`.
+#[must_use]
 pub fn get_initial_dyslexia_with_key(storage_key: &str) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -151,6 +157,7 @@ pub fn get_initial_dyslexia_with_key(storage_key: &str) -> bool {
 }
 
 /// Reads the stored dyslexia typography toggle using [`DYSLEXIA_STORAGE_KEY`].
+#[must_use]
 pub fn get_initial_dyslexia() -> bool {
     get_initial_dyslexia_with_key(DYSLEXIA_STORAGE_KEY)
 }
@@ -163,6 +170,7 @@ pub enum TabWrapTarget {
 }
 
 /// Determines whether pressing `Tab` (or `Shift+Tab`) at a modal focus boundary should wrap.
+#[must_use]
 pub fn should_wrap_modal_tab(
     shift_key: bool,
     is_first_focused: bool,
@@ -180,6 +188,7 @@ pub fn should_wrap_modal_tab(
 /// Traps keyboard `Tab` focus between `first` and `last` focusable endpoints inside a modal
 /// dialog. Callers should call `prevent_default()` when this returns `true`.
 #[cfg(target_arch = "wasm32")]
+#[must_use]
 pub fn trap_tab_between_endpoints(
     shift_key: bool,
     first: Option<&web_sys::HtmlElement>,
@@ -218,6 +227,7 @@ pub fn trap_tab_between_endpoints(
 ///
 /// Returns `true` when focus wrapped between the first and last focusable descendants (so the
 /// caller can `prevent_default()` on the event). Returns `false` outside `wasm32`.
+#[must_use]
 pub fn trap_tab_within_element(modal_id: &str, shift_key: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -267,6 +277,7 @@ pub struct ShortcutEntry {
 }
 
 /// Standard web application keyboard shortcuts adhering to WCAG 2.1 navigation patterns.
+#[must_use]
 pub fn default_web_shortcuts() -> Vec<ShortcutEntry> {
     vec![
         ShortcutEntry {
@@ -339,6 +350,7 @@ pub struct TelemetrySummaryRow {
 }
 
 /// Formats millisecond uptime into compact human-readable form (`42s`, `3m 12s`, `2h 5m`).
+#[must_use]
 pub fn format_uptime_millis(millis: u64) -> String {
     let secs = millis / 1000;
     match secs {
@@ -349,6 +361,7 @@ pub fn format_uptime_millis(millis: u64) -> String {
 }
 
 /// Formats elapsed seconds between an event timestamp and the newest snapshot timestamp.
+#[must_use]
 pub fn format_relative_age_millis(entry_millis: u64, newest_millis: u64) -> String {
     format!("{}s ago", newest_millis.saturating_sub(entry_millis) / 1000)
 }
@@ -356,6 +369,7 @@ pub fn format_relative_age_millis(entry_millis: u64, newest_millis: u64) -> Stri
 #[cfg(feature = "telemetry")]
 /// Builds the canonical 4 KPI cards (`Uptime`, `Events`, `Warnings`, `Errors`) from
 /// [`TelemetryMetrics`].
+#[must_use]
 pub fn telemetry_kpi_cards(metrics: &TelemetryMetrics) -> Vec<KpiCardSpec> {
     vec![
         KpiCardSpec {
@@ -407,11 +421,13 @@ pub struct TelemetrySummary {
 #[cfg(feature = "telemetry")]
 impl TelemetrySummary {
     /// Captures a fresh summary directly from `spodeian_telemetry::metrics_snapshot()`.
+    #[must_use]
     pub fn capture() -> Self {
         Self::from_metrics(&metrics_snapshot())
     }
 
     /// Converts a [`TelemetryMetrics`] snapshot into formatted KPI cards and summary rows.
+    #[must_use]
     pub fn from_metrics(metrics: &TelemetryMetrics) -> Self {
         let uptime_secs = metrics.uptime_millis / 1000;
         let uptime_label = format_uptime_millis(metrics.uptime_millis);
@@ -455,6 +471,7 @@ pub struct WebApp<'a> {
 
 /// Generates a deterministic Schema.org `WebApplication` JSON-LD payload for static edge SSR
 /// `<head>` injection (`<script type="application/ld+json">...`).
+#[must_use]
 pub fn generate_json_ld_webapp(app: &WebApp<'_>) -> String {
     let payload = serde_json::json!({
         "@context": "https://schema.org",
@@ -471,6 +488,7 @@ pub fn generate_json_ld_webapp(app: &WebApp<'_>) -> String {
 
 /// Detects duplicate normalized keyboard shortcut bindings across `(command_id, shortcut_hint)`
 /// pairs without requiring `egui`.
+#[must_use]
 pub fn detect_shortcut_conflicts(shortcuts: &[(&str, &str)]) -> Vec<(String, Vec<String>)> {
     spodeian_tokens::detect_shortcut_conflicts(shortcuts.iter().copied())
 }

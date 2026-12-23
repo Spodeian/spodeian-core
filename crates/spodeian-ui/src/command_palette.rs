@@ -40,6 +40,7 @@ pub struct CommandPaletteWidget {
 
 impl CommandPaletteWidget {
     /// Creates a new command palette pre-populated with `commands`.
+    #[must_use]
     pub fn new(commands: Vec<CommandEntry>) -> Self {
         Self {
             open: false,
@@ -66,6 +67,7 @@ impl CommandPaletteWidget {
     }
 
     /// Returns whether the palette modal is currently visible.
+    #[must_use]
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -86,6 +88,7 @@ impl CommandPaletteWidget {
     }
 
     /// Returns the current search query string.
+    #[must_use]
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -97,11 +100,13 @@ impl CommandPaletteWidget {
     }
 
     /// Returns the currently highlighted index within the filtered result list.
+    #[must_use]
     pub fn selected_index(&self) -> usize {
         self.selected_index
     }
 
     /// Returns indices into the command list matching the current query (case-insensitive).
+    #[must_use]
     pub fn filtered_indices(&self) -> Vec<usize> {
         let needle = self.query.trim().to_lowercase();
         if needle.is_empty() {
@@ -237,6 +242,7 @@ pub use spodeian_tokens::normalize_shortcut_hint;
 
 /// Detects shortcuts bound to more than one of `entries`.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[must_use]
 pub fn detect_shortcut_conflicts(entries: &[CommandEntry]) -> Vec<(String, Vec<String>)> {
     spodeian_tokens::detect_shortcut_conflicts(
         entries

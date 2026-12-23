@@ -64,6 +64,7 @@ pub struct BoundedMemoryCache<K, V> {
 
 impl<K: Hash + Eq + Clone, V> BoundedMemoryCache<K, V> {
     /// Creates a new in-memory cache with the specified maximum item capacity.
+    #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
@@ -74,16 +75,19 @@ impl<K: Hash + Eq + Clone, V> BoundedMemoryCache<K, V> {
     }
 
     /// Maximum number of items permitted in memory before eviction occurs.
+    #[must_use]
     pub fn capacity(&self) -> usize {
         self.capacity
     }
 
     /// Current number of items residing in RAM.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// Returns `true` if the in-memory cache is empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -306,6 +310,7 @@ impl<V: Serialize + DeserializeOwned + Clone> TieredMemoryStore<V> {
     }
 
     /// Checks if a key exists in either the in-memory tier or persistent fallback.
+    #[must_use]
     pub fn contains(&self, key: &str) -> bool {
         self.memory.contains_key(&key.to_string()) || self.fallback_index.contains_key(key)
     }
@@ -325,11 +330,13 @@ impl<V: Serialize + DeserializeOwned + Clone> TieredMemoryStore<V> {
     }
 
     /// Returns operational metrics describing cache hits, fallback usage, and memory capacity.
+    #[must_use]
     pub fn metrics(&self) -> TieredMemoryMetrics {
         self.metrics
     }
 
     /// In-memory capacity limit configured for this store.
+    #[must_use]
     pub fn memory_capacity(&self) -> usize {
         self.memory.capacity()
     }

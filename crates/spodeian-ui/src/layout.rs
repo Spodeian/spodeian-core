@@ -28,12 +28,14 @@ pub struct ScreenConstraints {
 impl ScreenConstraints {
     /// Computes constraints from available Ui dimensions.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn compute(ui: &Ui) -> Self {
         Self::from_dimensions(ui.available_width(), ui.available_height())
     }
 
     /// Computes constraints from explicit width and height.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn from_dimensions(avail_w: f32, avail_h: f32) -> Self {
         Self {
             is_mobile: avail_w < 800.0,
