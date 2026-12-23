@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Fixed
+
+- `tools/merge.sh` reads and comments on pull requests through GitHub's REST API, so it runs where
+  GraphQL is blocked (cloud agent sessions). It reads every page of comments and reviews.
+
 ## [5.2.0] - 2026-12-23
 
 New API in most crates. `spodeian-parallel` is 1.1.0, `spodeian-tokens` and `spodeian-telemetry` 1.3.0,
