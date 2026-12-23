@@ -265,7 +265,7 @@ impl Router {
             Ok(None) => return Some(Err(missing())),
             Err(error) => {
                 // The store's own message may name internals; visitors get a fixed one.
-                let _ = error;
+                log_failure("published files", &error);
                 return Some(Err(Problem::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "Published files are unavailable. Try again shortly.",

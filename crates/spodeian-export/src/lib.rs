@@ -232,14 +232,26 @@ pub fn parse_csv_line_borrowed<'a>(line: &'a str) -> Vec<std::borrow::Cow<'a, st
 
 /// Serializes headers and tabular string rows into standard RFC 4180 CSV text.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-pub fn export_to_csv(headers: &[&str], rows: &[Vec<String>]) -> String {
+pub fn export_to_csv<H, R, S>(headers: &[H], rows: &[R]) -> String
+where
+    H: AsRef<str>,
+    R: AsRef<[S]>,
+    S: AsRef<str>,
+{
     let mut out = String::new();
-    let header_line: Vec<String> = headers.iter().map(|&h| escape_csv_field(h)).collect();
+    let header_line: Vec<String> = headers
+        .iter()
+        .map(|h| escape_csv_field(h.as_ref()))
+        .collect();
     out.push_str(&header_line.join(","));
     out.push('\n');
 
     for row in rows {
-        let line: Vec<String> = row.iter().map(|f| escape_csv_field(f)).collect();
+        let line: Vec<String> = row
+            .as_ref()
+            .iter()
+            .map(|f| escape_csv_field(f.as_ref()))
+            .collect();
         out.push_str(&line.join(","));
         out.push('\n');
     }
@@ -262,16 +274,28 @@ pub fn parse_csv_table(csv_content: &str) -> Result<(Vec<String>, Vec<Vec<String
     Ok((headers, rows))
 }
 
+fn push_tsv_line<S: AsRef<str>>(out: &mut String, fields: &[S]) {
+    for (i, field) in fields.iter().enumerate() {
+        if i > 0 {
+            out.push('\t');
+        }
+        out.push_str(field.as_ref());
+    }
+    out.push('\n');
+}
+
 /// Serializes headers and tabular rows into Tab-Separated Values (TSV).
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-pub fn export_to_tsv(headers: &[&str], rows: &[Vec<String>]) -> String {
+pub fn export_to_tsv<H, R, S>(headers: &[H], rows: &[R]) -> String
+where
+    H: AsRef<str>,
+    R: AsRef<[S]>,
+    S: AsRef<str>,
+{
     let mut out = String::new();
-    out.push_str(&headers.join("\t"));
-    out.push('\n');
-
+    push_tsv_line(&mut out, headers);
     for row in rows {
-        out.push_str(&row.join("\t"));
-        out.push('\n');
+        push_tsv_line(&mut out, row.as_ref());
     }
     out
 }

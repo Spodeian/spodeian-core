@@ -1,7 +1,7 @@
 //! High-level typed application state store ([`AppStore`]).
 //!
 //! Native targets store state as an atomic [`VersionedSnapshot`] JSON file under
-//! [`resolve_app_data_dir`] (with `.bak` backup recovery and one-time legacy-key
+//! `resolve_app_data_dir` (with `.bak` backup recovery and one-time legacy-key
 //! migration). Browser (`wasm32`) targets store the [`VersionedSnapshot`] in IndexedDB
 //! under `{id}.state` and migrate/clean up `localStorage` legacy keys once.
 

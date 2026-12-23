@@ -16,7 +16,7 @@ workspace = true
 default = ["std", "serde"]
 # `Serialize` / `Deserialize` on the token types.
 serde = ["dep:serde"]
-# Without it the crate is `no_std` (it still needs `alloc`), and `CliAccessibility::new`,
+# Without it the crate is `no_std` (it still needs `alloc`), and `CliAccessibility::resolve`,
 # which reads the environment, is left out.
 std = ["serde?/std"]
 

@@ -177,28 +177,13 @@ pub async fn request_storage_persistence() -> Option<bool> {
 pub async fn estimate_storage_quota() -> Option<StorageQuotaInfo> {
     #[cfg(target_arch = "wasm32")]
     {
-        use wasm_bindgen::JsCast;
-        let window = web_sys::window()?;
-        let storage = window.navigator().storage();
-        let est_promise = storage.estimate().ok()?;
-        let est_val = wasm_bindgen_futures::JsFuture::from(est_promise)
-            .await
-            .ok()?;
-        let est: web_sys::StorageEstimate = est_val.dyn_into().ok()?;
-        let usage_bytes = est.get_usage().unwrap_or(0.0).max(0.0) as u64;
-        let quota_bytes = est.get_quota().unwrap_or(0.0).max(0.0) as u64;
-        let persisted = if let Ok(p) = storage.persisted() {
-            wasm_bindgen_futures::JsFuture::from(p)
-                .await
-                .ok()
-                .and_then(|v| v.as_bool())
-        } else {
-            None
-        };
+        use spodeian_cache::web::{is_storage_persisted, storage_estimate};
+        let estimate = storage_estimate().await.ok()?;
         Some(StorageQuotaInfo {
-            usage_bytes,
-            quota_bytes,
-            persisted,
+            // `as` saturates, and takes NaN and negatives to 0.
+            usage_bytes: estimate.usage_bytes as u64,
+            quota_bytes: estimate.quota_bytes as u64,
+            persisted: is_storage_persisted().await.ok(),
         })
     }
     #[cfg(not(target_arch = "wasm32"))]

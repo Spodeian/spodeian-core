@@ -10,6 +10,9 @@
 extern crate alloc;
 
 use alloc::{format, string::String};
+mod shortcut;
+pub use shortcut::{detect_shortcut_conflicts, normalize_shortcut_hint};
+
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -721,7 +724,7 @@ impl AccessibilityPreferences {
 
 /// Command-line accessibility and output formatting helper.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CliAccessibility {
     /// Suppress ANSI colors and unicode borders for screen readers and logging.
     pub plain: bool,
@@ -732,16 +735,22 @@ pub struct CliAccessibility {
 }
 
 impl CliAccessibility {
-    /// Detects accessibility settings from CLI flags and system environment variables (`NO_COLOR`).
-    #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    /// Applies what the command-line flags imply: `plain`, `json` and the `NO_COLOR`
+    /// environment variable all turn color off.
+    ///
+    /// ```
+    /// use spodeian_tokens::CliAccessibility;
+    ///
+    /// let cli = CliAccessibility { json: true, ..Default::default() }.resolve();
+    /// assert!(!cli.use_color());
+    /// ```
+    #[doc = "**Stability: Stable** — semver-guaranteed since v6.0"]
     #[cfg(feature = "std")]
-    pub fn new(plain: bool, json: bool, no_color_flag: bool) -> Self {
+    #[must_use]
+    pub fn resolve(mut self) -> Self {
         let env_no_color = std::env::var_os("NO_COLOR").is_some();
-        Self {
-            plain,
-            json,
-            no_color: plain || json || no_color_flag || env_no_color,
-        }
+        self.no_color |= self.plain || self.json || env_no_color;
+        self
     }
 
     /// Returns true if output should include ANSI color codes.

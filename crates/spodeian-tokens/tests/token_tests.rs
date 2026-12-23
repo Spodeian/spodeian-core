@@ -89,22 +89,33 @@ fn test_spectrogram_colormaps() {
     }
 }
 
-// `CliAccessibility::new` reads the environment, so it exists only with `std`.
+// `CliAccessibility::resolve` reads the environment, so it exists only with `std`.
 #[cfg(feature = "std")]
 #[test]
 fn test_cli_accessibility_helpers() {
     use spodeian_tokens::CliAccessibility;
 
-    let cli_plain = CliAccessibility::new(true, false, false);
+    let cli_plain = CliAccessibility {
+        plain: true,
+        ..Default::default()
+    }
+    .resolve();
     assert!(cli_plain.plain);
     assert!(cli_plain.no_color);
     assert!(!cli_plain.use_color());
 
-    let cli_json = CliAccessibility::new(false, true, false);
+    let cli_json = CliAccessibility {
+        json: true,
+        ..Default::default()
+    }
+    .resolve();
     assert!(cli_json.json);
     assert!(cli_json.no_color);
 
-    let cli_standard = CliAccessibility::new(false, false, false);
+    let cli_standard = CliAccessibility {
+        ..Default::default()
+    }
+    .resolve();
     assert!(!cli_standard.plain);
     assert!(!cli_standard.json);
 }

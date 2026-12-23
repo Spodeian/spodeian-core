@@ -20,8 +20,16 @@ For the next major release (6.0.0).
   `Failed(StorageError)`, with a full quota as `StorageError::QuotaExceeded`, so its message text
   differs. It is no longer
   `Clone` or `PartialEq`.
-- `spodeian-web-utils`' `check_placeholders` returns `WebUtilsError`. `LazyFile::set_content` returns `ExportError`, and the fallback parser given to
+- `LazyFile::set_content` returns `ExportError`, and the fallback parser given to
   `deserialize_with_fallback` returns `StorageError`.
+- `spodeian-web-utils`' `pwa` placeholder scan (`PLACEHOLDER_ATTR`, `PlaceholderMatch`,
+  `find_placeholders`, `check_placeholders`) is gone: use `spodeian_site::guard`, which also reports
+  an unterminated attribute.
+- `CliAccessibility::new(plain, json, no_color_flag)` is now
+  `CliAccessibility { plain, json, no_color: no_color_flag }.resolve()`.
+- `spodeian_leptos_ui::generate_json_ld_webapp` takes a `WebApp` with named fields.
+- `export_to_csv`, `export_to_tsv` and `AsyncTieredStore`'s `get_many` and `remove_many` accept any
+  string-like slices. A call that passes a literal empty slice may now need its type written.
 - Browser code is behind a `web` feature in `spodeian-web-utils`, `spodeian-cache` and
   `spodeian-telemetry`. Turn it on if a wasm32 crate calls their browser functions or wants console
   logging and panic reports. `spodeian-persist` and `spodeian-ui` turn on what they use, as do
@@ -58,12 +66,20 @@ For the next major release (6.0.0).
 
 ### Fixed
 
+- A published-file store that fails is now logged.
 - The coverage gate no longer asks for tests of a changed attribute line, and removes a coverage build
   folder that cargo cannot clean instead of counting its stale results.
 - `spodeian-export` builds with `safetensors` or `jsonl` on its own; `safetensors` did not compile
   at all.
 - `tools/merge.sh` reads and comments on pull requests through GitHub's REST API, so it runs where
   GraphQL is blocked (cloud agent sessions). It reads every page of comments and reviews.
+
+### Added
+
+- `spodeian-tokens` has `normalize_shortcut_hint` and `detect_shortcut_conflicts`; the egui and
+  Leptos kits now share them.
+- `trigger_text_download_or_log`, `trigger_binary_download_or_log` and `copy_to_clipboard_or_log`
+  in `spodeian-web-utils`. The old names stay.
 
 ## [5.2.0] - 2026-12-23
 
