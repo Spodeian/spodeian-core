@@ -26,18 +26,27 @@ Done when every page's title and description come from `SITE`.
 
 - Add `crates/xtask`, which calls `spodeian_site::build::xtask::main_with` with an
   `XtaskConfig` and a `render(&PageDef)` function. For a hydrated site, `render` renders the
-  app's own shell for that path.
+  app's own shell for that path, after setting up what the server would: the async executor, a
+  reactive `Owner` with an `SsrSharedContext`, the meta context and the `RequestUrl`.
 - Render with `to_html_stream_in_order`, and add the server context's pending data as a
   `<script>` before `</body>`. Without it, error boundaries fail to hydrate.
 - If you build the hashed file names yourself, take the newest `hash.txt`: a dev build leaves
   an older release one behind, and the pages then link to files that do not exist.
-- A full build (without `--test`) needs `cargo-leptos`, `wasm-bindgen`, `worker-build` and a
-  global `wrangler` on `PATH`, on your machine and in CI.
+- A build needs `cargo-leptos`, `wasm-bindgen` and `worker-build`, on your machine and in CI,
+  with or without `--test`. Without `--test` it also checks the Worker's size with `wrangler`,
+  taken from `node_modules/.bin` at the project root if there, otherwise from `PATH`.
+- Static files reach `dist/public` from the root `public/` folder and from cargo-leptos's site
+  root. Check that the old site's assets are in one of them.
 - Set `[workspace.metadata.spodeian]` (`client`, `worker`, `pwa`) in the root `Cargo.toml`.
 - Point `wrangler.toml` at the new output: `main = "dist/worker/index.js"` and
   `[assets] directory = "dist/public"`.
 - Keep `__INLINE_SCRIPT_HASHES__` in the `script-src` of `_headers`; the build fills it in.
 - Change `tools/ci-steps.sh` to build with `cargo run -p xtask -- build --env preview`.
+- In the same step, change every workflow and script that publishes the site, including release
+  and static deploys, to `xtask build`, then delete the old build script. Otherwise they keep
+  publishing the old folder, which `wrangler.toml` no longer matches and which the draft check
+  of step 3 does not cover.
+- Check the hosting provider's own build settings: they must publish `dist/public` too.
 
 Done when `dist/public` has the same pages, sitemap and assets as the old build.
 
@@ -72,15 +81,13 @@ Done when the screenshots match in all four themes.
   with a real preview namespace before deploying.
 - Make the browser tests run the preview Worker (`wrangler dev --env preview`).
 
+- Reading the preview outbox needs an `OUTBOX_TOKEN`, sent as a bearer token.
+
 Done when a preview enquiry appears in the outbox.
 
-## 6. Deploy with `xtask`
+## 6. Deploy a preview and rehearse a rollback
 
-- Change every workflow and script that publishes the site, including release and static
-  deploys, to build with `xtask build`, then delete the old build script.
-- Check the hosting provider's own build settings: one that still publishes the old output
-  folder would publish an empty site.
-- The kit's `sw.js` replaces the site's own and leaves its old caches in visitors'
-  browsers; decide whether to clear them.
-- Still to do on the first site: deploy a preview, rehearse a rollback, and record the CI
-  build time.
+- Deploy with `cargo run -p xtask -- deploy --env preview`, then rehearse `rollback`.
+- With `pwa = true` the kit's `sw.js` replaces the site's own and leaves its old caches in
+  visitors' browsers; decide whether to clear them.
+- Record the CI build time.
