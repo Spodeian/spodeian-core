@@ -5430,7 +5430,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-persist"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "crc32fast",
  "js-sys",
@@ -5462,7 +5462,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-site"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "form_urlencoded",
  "futures-util",
@@ -5546,7 +5546,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-web-utils"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "base64 0.22.1",
  "js-sys",
