@@ -53,7 +53,9 @@ pub struct SiteManifest {
     pub notices: &'static [Notice],
     /// `Some` for `*.spodeian.trade` apps, `None` for client sites.
     pub ecosystem: Option<&'static Ecosystem>,
-    /// Forbidden and required wording.
+    /// Forbidden and required wording. Browser code compiles `SITE` in, so declare these with
+    /// [`GuardRules::for_build`]: a struct literal ships the terms, and the build's scan then
+    /// finds them.
     pub guard: GuardRules,
     /// Decides the browser storage tiers.
     pub kind: SiteKind,

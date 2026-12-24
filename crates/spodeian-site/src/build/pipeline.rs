@@ -6,7 +6,7 @@
 //! **Contexts: build**
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -159,13 +159,10 @@ impl From<serde_json::Error> for Error {
 /// # Errors
 /// An error finding that no exception covers, a failing command, or unreadable project metadata.
 pub fn check(project: &Project<'_>) -> Result<Vec<Finding>, Error> {
-    let (shape, _) = metadata(project.root)?;
+    let (shape, _, packages) = metadata(project.root)?;
     let findings = content_findings(project, &shape);
     verdict(&findings)?;
-    run(
-        project,
-        &check_steps(project.root, shape.client, shape.worker),
-    )?;
+    run(project, &check_steps(project, &shape, &packages))?;
     Ok(findings)
 }
 
@@ -225,7 +222,7 @@ pub fn build_opts<F>(
 where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
-    let (shape, target) = metadata(project.root)?;
+    let (shape, target, packages) = metadata(project.root)?;
     let dist = project.root.join("dist");
     let public = dist.join("public");
     let report_path = dist.join("report.json");
@@ -264,10 +261,7 @@ where
     write(&report)?;
     verdict(&report.findings)?;
     if !options.skip_check {
-        run(
-            project,
-            &check_steps(project.root, shape.client, shape.worker),
-        )?;
+        run(project, &check_steps(project, &shape, &packages))?;
     }
     if matches!(shape.client, Client::Islands | Client::Hydrate) {
         // Everything left here is copied into `dist/public`, so start empty.
@@ -506,37 +500,65 @@ fn with_prefs_scripts(html: &str, site: &SiteManifest) -> Result<String, Error> 
     Ok(html.replacen("<head>", &scripts, 1))
 }
 
-/// Leptos projects follow the templates' layout: `app` has the `ssr` and `hydrate` features,
-/// `web` is the browser crate and `crates/api` is the Worker (package `api`).
-fn check_steps(root: &Path, client: Client, worker: bool) -> Vec<Step> {
-    let clippy = |extra: &[&str]| {
-        let args = [&["clippy"], extra, &["--", "-D", "warnings"]].concat();
-        step("cargo", root, args)
+/// Each workspace member's feature names.
+pub(crate) type Packages = BTreeMap<String, BTreeSet<String>>;
+
+/// Leptos projects follow the templates' layout: `web` is the browser crate, an optional `app`
+/// holds what it shares with the server, and `crates/api` is the Worker (package `api`). Only
+/// features those crates declare are passed, and only what ships to a browser is linted on wasm32.
+fn check_steps(project: &Project<'_>, shape: &Shape, packages: &Packages) -> Vec<Step> {
+    let clippy = |args: Vec<String>| {
+        let head = std::iter::once("clippy".to_string());
+        let tail = ["--", "-D", "warnings"].map(String::from);
+        step("cargo", project.root, head.chain(args).chain(tail))
     };
-    let mut steps = vec![step("cargo", root, ["fmt", "--all", "--", "--check"])];
-    match client {
-        Client::None => steps.push(clippy(&["--workspace", "--all-targets"])),
-        Client::Csr => steps.extend([
-            clippy(&["--workspace", "--all-targets"]),
-            // `xtask` only ever runs on the host.
-            clippy(&["--workspace", "--exclude", "xtask", "--target", WASM]),
-        ]),
-        Client::Islands | Client::Hydrate => steps.extend([
-            clippy(&["--workspace", "--all-targets", "--features", "app/ssr"]),
-            clippy(&[
-                "-p",
-                "app",
-                "-p",
-                "web",
-                "--target",
-                WASM,
-                "--features",
-                "app/hydrate,web/hydrate",
-            ]),
-        ]),
+    let owned = |args: &[&str]| args.iter().map(|&a| a.to_string()).collect::<Vec<_>>();
+    let features = |mode: &str| {
+        let on: Vec<String> = ["app", "web"]
+            .into_iter()
+            .filter(|name| packages.get(*name).is_some_and(|f| f.contains(mode)))
+            .map(|name| format!("{name}/{mode}"))
+            .collect();
+        if on.is_empty() {
+            Vec::new()
+        } else {
+            vec!["--features".to_string(), on.join(",")]
+        }
+    };
+    let mode = match shape.client {
+        Client::None => None,
+        Client::Csr => Some("csr"),
+        Client::Islands | Client::Hydrate => Some("hydrate"),
+    };
+
+    let fmt = ["fmt", "--all", "--", "--check"];
+    let mut steps = vec![step("cargo", project.root, fmt)];
+    let mut host = owned(&["--workspace", "--all-targets"]);
+    if matches!(shape.client, Client::Islands | Client::Hydrate) {
+        host.extend(features("ssr"));
     }
-    if worker {
-        steps.push(clippy(&["-p", "api", "--target", WASM]));
+    steps.push(clippy(host));
+    if let Some(mode) = mode {
+        // Clippy also lints the members these depend on.
+        let mut wasm = if packages.contains_key("web") {
+            let surfaces = project.site.egui.iter().map(|s| format!("egui-{}", s.name));
+            ["app", "web"]
+                .into_iter()
+                .map(String::from)
+                .chain(surfaces)
+                .filter(|name| packages.contains_key(name))
+                .flat_map(|name| ["-p".to_string(), name])
+                .collect()
+        } else {
+            // `xtask` only ever runs on the host.
+            owned(&["--workspace", "--exclude", "xtask"])
+        };
+        wasm.extend(owned(&["--target", WASM]));
+        wasm.extend(features(mode));
+        steps.push(clippy(wasm));
+    }
+    if shape.worker {
+        steps.push(clippy(owned(&["-p", "api", "--target", WASM])));
     }
     steps
 }
@@ -709,7 +731,7 @@ fn output(command: &mut Command) -> Result<String, Error> {
 }
 
 /// The project's [`Shape`] and Cargo's target directory.
-pub(crate) fn metadata(root: &Path) -> Result<(Shape, PathBuf), Error> {
+pub(crate) fn metadata(root: &Path) -> Result<(Shape, PathBuf, Packages), Error> {
     let json = output(
         Command::new("cargo")
             .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -721,7 +743,19 @@ pub(crate) fn metadata(root: &Path) -> Result<(Shape, PathBuf), Error> {
     let target = json["target_directory"]
         .as_str()
         .ok_or_else(|| Error("cargo metadata names no target directory".to_string()))?;
-    Ok((shape, PathBuf::from(target)))
+    Ok((shape, PathBuf::from(target), packages(&json)))
+}
+
+fn packages(metadata: &serde_json::Value) -> Packages {
+    let list = metadata["packages"].as_array();
+    list.into_iter()
+        .flatten()
+        .filter_map(|package| {
+            let features = package["features"].as_object();
+            let names = features.into_iter().flat_map(|f| f.keys().cloned());
+            Some((package["name"].as_str()?.to_string(), names.collect()))
+        })
+        .collect()
 }
 
 /// Reads `[workspace.package].version` or `[package].version` from `Cargo.toml`.
@@ -853,9 +887,102 @@ mod tests {
         assert_eq!(read("[workspace]"), "target/site");
     }
 
+    /// The clippy steps (fmt left out) for a workspace of `(package, features)`.
+    fn steps_for(
+        client: Client,
+        worker: bool,
+        members: &[(&str, &[&str])],
+        site: &SiteManifest,
+    ) -> Vec<String> {
+        let shape = Shape {
+            client,
+            worker,
+            pwa: false,
+            wrangler_envs: BTreeMap::new(),
+            secrets: Vec::new(),
+            mail_domain: None,
+            dkim_selector: None,
+            worker_budget_kb: None,
+        };
+        let project = Project {
+            root: Path::new("r"),
+            site,
+            content: &[],
+            env: Env::Preview,
+        };
+        let members: Vec<_> = members
+            .iter()
+            .map(|&(name, features)| {
+                serde_json::json!({"name": name, "features":
+                features.iter().map(|&f| (f, serde_json::json!([]))).collect::<BTreeMap<_, _>>()})
+            })
+            .collect();
+        let packages = packages(&serde_json::json!({ "packages": members }));
+        lines(&check_steps(&project, &shape, &packages)).split_off(1)
+    }
+
+    #[test]
+    fn lints_pass_only_the_features_and_browser_crates_a_project_has() {
+        const SITE: SiteManifest = SiteManifest {
+            egui: &[EguiSurface {
+                name: "chart",
+                mount: Mount::Embedded,
+                fallback: "",
+            }],
+            ..SiteManifest::DEFAULTS
+        };
+        // The template's layout, with a surface and a desktop crate that is not built for wasm32.
+        let template: &[(&str, &[&str])] = &[
+            ("app", &["ssr", "hydrate"]),
+            ("web", &["hydrate"]),
+            ("egui-chart", &[]),
+            ("native", &[]),
+        ];
+        assert_eq!(
+            steps_for(Client::Islands, false, template, &SITE),
+            [
+                "cargo clippy --workspace --all-targets --features app/ssr -- -D warnings",
+                "cargo clippy -p app -p web -p egui-chart --target wasm32-unknown-unknown \
+                 --features app/hydrate,web/hydrate -- -D warnings",
+            ]
+        );
+        // No `app` crate: `web` holds both render modes.
+        assert_eq!(
+            steps_for(
+                Client::Hydrate,
+                false,
+                &[("web", &["ssr", "hydrate"])],
+                &SiteManifest::DEFAULTS
+            ),
+            [
+                "cargo clippy --workspace --all-targets --features web/ssr -- -D warnings",
+                "cargo clippy -p web --target wasm32-unknown-unknown --features web/hydrate \
+                 -- -D warnings",
+            ]
+        );
+        assert_eq!(
+            steps_for(
+                Client::Csr,
+                false,
+                &[("app", &["csr"]), ("web", &[]), ("native", &[])],
+                &SiteManifest::DEFAULTS
+            ),
+            [
+                "cargo clippy --workspace --all-targets -- -D warnings",
+                "cargo clippy -p app -p web --target wasm32-unknown-unknown --features app/csr \
+                 -- -D warnings",
+            ]
+        );
+        // Without a `web` crate there is no telling which members ship, so all are linted.
+        assert_eq!(
+            steps_for(Client::Csr, false, &[("ui", &[])], &SiteManifest::DEFAULTS)[1],
+            "cargo clippy --workspace --exclude xtask --target wasm32-unknown-unknown -- -D warnings"
+        );
+    }
+
     #[test]
     fn worker_and_shell_extras() {
-        let steps = lines(&check_steps(Path::new("r"), Client::None, true));
+        let steps = steps_for(Client::None, true, &[], &SiteManifest::DEFAULTS);
         assert_eq!(
             steps.last().unwrap(),
             "cargo clippy -p api --target wasm32-unknown-unknown -- -D warnings"
