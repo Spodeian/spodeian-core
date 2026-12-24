@@ -4,8 +4,9 @@ The steps taken to move a pre-rendered, hydrated Leptos site with an enquiry for
 Cloudflare Worker onto `spodeian-site`, as released in v5.2.0. Do them in order, one pull
 request each. Steps 2 to 4 each depend on the one before only through `xtask`.
 
-**Not yet tried:** `xtask deploy` to a preview, `xtask rollback`, and the deploy workflows
-running in GitHub Actions. Treat step 6 as a plan, and correct this file when you run it.
+**Not yet tried:** `xtask deploy` to a preview, `xtask rollback`, and the changed deploy
+workflows running in GitHub Actions. Treat those as a plan, and correct this file when you
+run them.
 
 ## Before you start
 
@@ -81,7 +82,8 @@ Done when the screenshots match in all four themes.
   with a real preview namespace before deploying.
 - Make the browser tests run the preview Worker (`wrangler dev --env preview`).
 
-- Reading the preview outbox needs an `OUTBOX_TOKEN`, sent as a bearer token.
+- The outbox route is `Auth::Admin`: register a check with `Router::admin` (for example
+  `has_bearer` against a secret such as `OUTBOX_TOKEN`), or every read is refused.
 
 Done when a preview enquiry appears in the outbox.
 
