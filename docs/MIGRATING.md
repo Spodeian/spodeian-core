@@ -5,9 +5,11 @@ Cloudflare Worker onto `spodeian-site`. The steps were written against v5.2.0 an
 rechecked against v6.0.0. Do them in order, one pull
 request each. Steps 2 to 4 each depend on the one before only through `xtask`.
 
-**Not yet tried:** `xtask deploy` to a preview, `xtask rollback`, and the changed deploy
-workflows running in GitHub Actions. Treat those as a plan, and correct this file when you
-run them.
+**Not yet tried:** `xtask deploy`, `xtask rollback`, and the changed deploy workflows running
+in GitHub Actions. The preview deploys and rollbacks under step 6 used plain `wrangler`. Treat
+the rest as a plan, and correct this file when you run it.
+
+"Next release" below means fixes on core `dev` that are not in 6.0.1.
 
 ## Before you start
 
@@ -40,6 +42,9 @@ Done when every page's title and description come from `SITE`.
 - Static files reach `dist/public` from the root `public/` folder and from cargo-leptos's site
   root. Check that the old site's assets are in one of them.
 - Set `[workspace.metadata.spodeian]` (`client`, `worker`, `pwa`) in the root `Cargo.toml`.
+- Up to 6.0.1, `xtask check` and `build` always ask for `app/ssr` (and `app/hydrate`). A project
+  without those features has to pass `--skip-check` and run fmt and clippy itself. The next
+  release passes only the features that exist.
 - Point `wrangler.toml` at the new output: `main = "dist/worker/index.js"` and
   `[assets] directory = "dist/public"`.
 - Keep `__INLINE_SCRIPT_HASHES__` in the `script-src` of `_headers`; the build fills it in.
@@ -60,6 +65,8 @@ Done when `dist/public` has the same pages, sitemap and assets as the old build.
 - Allow the production flag in `[workspace.lints.rust]`:
   `unexpected_cfgs = { level = "warn", check-cfg = ["cfg(spodeian_production)"] }`.
 - Wrap placeholder copy in `<Draft>`.
+- If the site lists guard terms, declare `SITE.guard` with `GuardRules::for_build`. A struct
+  literal ships the terms in the browser bundles, and the build's scan then fails.
 
 Done when `build --env production` fails while a draft is left, and passes without one.
 
@@ -90,7 +97,33 @@ Done when a preview enquiry appears in the outbox.
 
 ## 6. Deploy a preview and rehearse a rollback
 
-- Deploy with `cargo run -p xtask -- deploy --env preview`, then rehearse `rollback`.
+With the kit's commands (not yet tried):
+
+- `cargo run -p xtask -- deploy --env preview`, then `cargo run -p xtask -- rollback --env preview`.
+  `--env` is required. `rollback` restores the version recorded in `dist/report.json`, and
+  refuses if anything else has been deployed since.
+- A non-production environment must stay on `workers.dev` (`routes = []`), and share no D1, KV,
+  R2 or rate-limit resource with production. `--env dev` means wrangler's `preview` environment
+  unless `wrangler_envs` says otherwise. So a dev host on its own domain is refused: deploy it
+  with `wrangler`.
+
+With `wrangler`, as rehearsed (build first with `cargo run -p xtask -- build --env preview`):
+
+- `wrangler deploy --env <name>`, and note the version id it prints. Deploy once more if there is
+  no earlier version to go back to.
+- `wrangler rollback <previous id> --env <name>`. Roll forward with the same command and the
+  newer id.
+- Wait about 40 seconds before judging the result: old and new responses can be mixed until then.
+
+Then check:
+
 - With `pwa = true` the kit's `sw.js` replaces the site's own and leaves its old caches in
-  visitors' browsers; decide whether to clear them.
+  visitors' browsers; decide whether to clear them. Use 6.0.1 or later: the 6.0.0 worker fails to
+  install on a site with `_redirects`.
+- Up to 6.0.1 the site registers `sw.js` itself. From the next release the kit does, and the
+  site's own registration can go.
+- Confirm in an ordinary browser that the worker registers and that a page loads offline.
+- On a custom domain, Cloudflare's zone settings can change what is served. On `spodeian.trade`,
+  managed `robots.txt` adds `Allow: /` above the preview's `Disallow: /` (the `noindex` header
+  still applies), and the site's CSP blocks an inline script that Cloudflare injects.
 - Record the CI build time.
