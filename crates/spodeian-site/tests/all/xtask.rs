@@ -149,47 +149,30 @@ fn every_xtask_command_runs_on_static_fixture() {
 }
 
 #[test]
-fn release_stops_when_ci_fails() {
-    let root = fixture_copy("release-stops");
-    let remote = root.with_extension("git");
-    if remote.exists() {
-        fs::remove_dir_all(&remote).unwrap();
-    }
-    fs::write(root.join(".gitignore"), "target/\ndist/\nCargo.lock\n").unwrap();
-    let git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
-            .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=none"])
-            .args(args)
-            .current_dir(&root)
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
-    git(&["init", "--quiet", "--initial-branch=dev"]);
-    git(&["add", "."]);
-    git(&["commit", "--quiet", "-m", "fixture"]);
-    git(&["init", "--quiet", "--bare", remote.to_str().unwrap()]);
-    git(&["remote", "add", "origin", remote.to_str().unwrap()]);
-    git(&["push", "--quiet", "origin", "dev", "dev:main"]);
-
-    let content = [("hero", "Lorem ipsum dolor sit amet")];
+fn release_runs_the_repos_release_script() {
+    let root = fixture_copy("release-script");
+    let status = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let content: [(&str, &str); 0] = [];
     let config = XtaskConfig::new(&root, &SITE, &content);
-    // No e2e suite and filler text: either must stop it before `gh` is reached.
-    let error = run(&config, Command::Release).unwrap_err().to_string();
-    assert!(error.contains("no e2e/ suite"), "{error}");
-    fs::create_dir_all(root.join("e2e")).unwrap();
-    fs::write(root.join("e2e/package.json"), "{}\n").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "--quiet", "-m", "e2e"]);
-    git(&["push", "--quiet", "origin", "dev"]);
-    let error = run(&config, Command::Release).unwrap_err().to_string();
-    assert!(error.contains("content check"), "{error}");
+    let release = || run(&config, Command::Release).map_err(|e| e.to_string());
+    let error = release().unwrap_err();
+    assert!(error.contains("no tools/release.sh"), "{error}");
 
-    // A commit on main that dev lacks would make an unchecked merge.
-    git(&["commit", "--quiet", "--allow-empty", "-m", "hotfix"]);
-    git(&["push", "--quiet", "origin", "dev:main"]);
-    git(&["reset", "--quiet", "--hard", "origin/dev"]);
-    let error = run(&config, Command::Release).unwrap_err().to_string();
-    assert!(error.contains("merge main into dev"), "{error}");
+    fs::create_dir_all(root.join("tools")).unwrap();
+    fs::write(
+        root.join("tools/release.sh"),
+        "echo ran >released\nexit 1\n",
+    )
+    .unwrap();
+    let error = release().unwrap_err();
+    assert!(error.contains("failed"), "{error}");
+    assert!(root.join("released").is_file(), "the script did not run");
+
+    fs::write(root.join("tools/release.sh"), "true\n").unwrap();
+    assert!(release().is_ok());
 }
