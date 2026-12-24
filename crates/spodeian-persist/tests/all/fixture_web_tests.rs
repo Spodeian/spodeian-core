@@ -163,7 +163,7 @@ async fn real_app_save_fixtures_migrate_to_indexeddb_in_browser() {
         .await
         .unwrap();
     assert_eq!(loaded.unwrap().preset_titles, ["Monsoon Canopy Preset"]);
-    assert_eq!(storage.get_item(&rain_key).unwrap(), None);
+    assert!(storage.get_item(&rain_key).unwrap().is_some());
     s.close();
     let (s2, reloaded) = AppStore::<RainAiMigratedState>::open(&rain_id, &[])
         .await
@@ -187,7 +187,7 @@ async fn real_app_save_fixtures_migrate_to_indexeddb_in_browser() {
         loaded.unwrap().spec_name.as_deref(),
         Some("tiny-decoder-v1")
     );
-    assert_eq!(storage.get_item(&aid_key).unwrap(), None);
+    assert!(storage.get_item(&aid_key).unwrap().is_some());
     s.close();
 
     // Algebra Engine
@@ -203,7 +203,7 @@ async fn real_app_save_fixtures_migrate_to_indexeddb_in_browser() {
         .await
         .unwrap();
     assert_eq!(loaded.unwrap().sliders.get("c"), Some(&-3.0));
-    assert_eq!(storage.get_item(&alg_key).unwrap(), None);
+    assert!(storage.get_item(&alg_key).unwrap().is_some());
     s.close();
 
     // Revisited IPIP-NEO v1.6.2
@@ -218,6 +218,6 @@ async fn real_app_save_fixtures_migrate_to_indexeddb_in_browser() {
     let loaded = loaded.unwrap();
     assert!(loaded.dyslexia_friendly);
     assert_eq!((loaded.answered, loaded.total), (1, 2));
-    assert_eq!(storage.get_item(&ipip_key).unwrap(), None);
+    assert!(storage.get_item(&ipip_key).unwrap().is_some());
     s.close();
 }

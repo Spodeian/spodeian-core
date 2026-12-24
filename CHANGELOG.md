@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Changed
+
+- `spodeian-persist`: migrating legacy keys, files or databases now leaves the originals in place, so
+  rolling a release back still finds them. `AppStore::reset` deletes them with the primary state.
+
 ## [6.0.0] - 2026-12-24
 
 Breaking changes, so cache, telemetry, tokens, ui and web-utils go to 2.0.0, export to 3.0.0, and
