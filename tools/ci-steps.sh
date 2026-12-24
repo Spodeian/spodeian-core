@@ -7,6 +7,11 @@ step "clippy" cargo clippy "${PKGS[@]}" --all-targets -- -D warnings
 # Not --all-targets: that also runs every benchmark as a test. clippy above still builds them.
 step "tests" run_tests --profile ci
 step "doc tests" cargo test --doc "${PKGS[@]}"
+if command -v node >/dev/null; then
+  reads "crates/spodeian-site tools" step "service worker" node --test crates/spodeian-site/tests/sw.test.mjs
+else
+  missing "service worker" Node
+fi
 step "wasm32 check" env CLIPPY_CONF_DIR="$(pwd -W 2>/dev/null || pwd)/tools/wasm-clippy" \
   cargo clippy "${PKGS[@]}" --target wasm32-unknown-unknown -- -D warnings
 # The scripts' own tests take minutes, and read only these (.gitattributes sets line endings).

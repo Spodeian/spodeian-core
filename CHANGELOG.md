@@ -10,6 +10,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `spodeian-persist`: migrating legacy keys, files or databases now leaves the originals in place, so
   rolling a release back still finds them. `AppStore::reset` deletes them with the primary state.
 
+### Fixed
+
+- `spodeian-site`'s `sw.js`: after a deploy a returning visitor could get the new HTML with the old
+  JS or wasm. Code outside hashed names is now fetched network-first, and the precache stays as
+  installed, so offline pages match their code.
+- `spodeian-site`'s `sw.js`: offline, an address with a query now gets its page, and the 404 page
+  no longer fails on hosts that redirect `/404.html`. Only the current build's cache is read.
+  A visitor who already has the old worker can still see mixed builds after that first deploy,
+  until they close all of the site's tabs.
+- `spodeian-web-utils`: `_redirects` is no longer precached. A site with redirects could not install
+  its service worker at all.
+
 ## [6.0.0] - 2026-12-24
 
 Breaking changes, so cache, telemetry, tokens, ui and web-utils go to 2.0.0, export to 3.0.0, and
