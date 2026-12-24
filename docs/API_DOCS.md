@@ -7,8 +7,8 @@ provenance tracking, and static auditing.
 Each release is tagged `v<version>` on `main`. Depend on individual crates by git tag:
 
 ```toml
-spodeian-cache = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.4.1" }
-spodeian-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0", version = "^1.5.0" }
+spodeian-cache = { git = "https://github.com/Spodeian/spodeian-core", tag = "v6.0.0", version = "^2.0.0" }
+spodeian-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v6.0.0", version = "^2.0.0" }
 ```
 
 Use the bar at the top of any page to switch between `main` (latest release) and `dev`, and

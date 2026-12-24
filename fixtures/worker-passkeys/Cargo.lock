@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-site"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "form_urlencoded",
  "futures-util",
@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "spodeian-tokens"
-version = "1.3.0"
+version = "2.0.0"
 dependencies = [
  "libm",
  "serde",

@@ -5,13 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-24
+
+Breaking changes, so cache, telemetry, tokens, ui and web-utils go to 2.0.0, export to 3.0.0, and
+persist, site and leptos-ui to the next 0.x minor. Parallel gains a feature (1.2.0); audit and
+provenance only add to their APIs.
+
 ### Added (docs)
 
 - `docs/MIGRATING.md`: how to move a hydrated Leptos site onto the kit.
 
 ### Breaking
-
-For the next major release (6.0.0).
 
 - `spodeian-ui`'s license field is now `PolyForm-Noncommercial-1.0.0 AND OFL-1.1`, for the
   embedded font. A dependent's `cargo deny` fails until its `deny.toml` has the exception
