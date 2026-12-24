@@ -48,6 +48,9 @@ jobs:
       - name: Run Documentation Tests
         run: cargo test --doc --workspace
 
+      - name: Test the Service Worker
+        run: node --test crates/spodeian-site/tests/sw.test.mjs
+
       - name: Check WebAssembly Compilation
         run: CLIPPY_CONF_DIR="$PWD/tools/wasm-clippy" cargo clippy --workspace --features spodeian-ui/persist,spodeian-ui/telemetry,spodeian-leptos-ui/telemetry --target wasm32-unknown-unknown -- -D warnings
 
