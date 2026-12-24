@@ -41,8 +41,9 @@ spodeian-ui = { git = "https://github.com/Spodeian/spodeian-core", tag = "v5.2.0
 A project that enables `spodeian-site`'s `accounts` feature must also patch `webauthn-rs-core`
 ([`PATCH.md`](vendor/webauthn-rs-core/PATCH.md)).
 
-Guides: [egui apps](docs/EGUI_APPS.md) and
-[template integration](docs/TEMPLATE_INTEGRATION_GUIDE.md).
+Guides: [egui apps](docs/EGUI_APPS.md),
+[template integration](docs/TEMPLATE_INTEGRATION_GUIDE.md) and
+[moving a Leptos site onto the kit](docs/MIGRATING.md).
 API documentation: [latest release (`main`)](https://spodeian.github.io/spodeian-core/main/) ([`wasm32`](https://spodeian.github.io/spodeian-core/main/wasm/)) and [`dev`](https://spodeian.github.io/spodeian-core/dev/) ([`wasm32`](https://spodeian.github.io/spodeian-core/dev/wasm/)) ([index](https://spodeian.github.io/spodeian-core/)).
 
 ---
