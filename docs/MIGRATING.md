@@ -1,7 +1,8 @@
 # Moving a Leptos site onto the kit
 
 The steps taken to move a pre-rendered, hydrated Leptos site with an enquiry form and a
-Cloudflare Worker onto `spodeian-site`, as released in v5.2.0. Do them in order, one pull
+Cloudflare Worker onto `spodeian-site`. The steps were written against v5.2.0 and not yet
+rechecked against v6.0.0. Do them in order, one pull
 request each. Steps 2 to 4 each depend on the one before only through `xtask`.
 
 **Not yet tried:** `xtask deploy` to a preview, `xtask rollback`, and the changed deploy
