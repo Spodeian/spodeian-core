@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [6.0.1] - 2026-12-24
+
+No API changes: persist goes to 0.3.1, site to 0.4.1 and web-utils to 2.0.1.
+
 ### Changed
 
 - `spodeian-persist`: migrating legacy keys, files or databases now leaves the originals in place, so

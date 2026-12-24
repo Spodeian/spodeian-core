@@ -20,7 +20,7 @@ exclude = ["fixtures", "vendor", "tools/doc-site"]
 [workspace.package]
 # Release version of the workspace as a whole: each release is tagged `v<version>`. Every
 # crate sets its own version in its manifest, bumped by semver for that crate's own changes.
-version = "6.0.0"
+version = "6.0.1"
 authors = ["Liam <spodeian@proton.me>"]
 edition = "2024"
 rust-version = "1.98.1"
@@ -38,11 +38,11 @@ spodeian-cache = { path = "crates/spodeian-cache", version = "2.0.0" }
 spodeian-tokens = { path = "crates/spodeian-tokens", version = "2.0.0", default-features = false }
 spodeian-telemetry = { path = "crates/spodeian-telemetry", version = "2.0.0" }
 spodeian-export = { path = "crates/spodeian-export", version = "3.0.0" }
-spodeian-web-utils = { path = "crates/spodeian-web-utils", version = "2.0.0" }
+spodeian-web-utils = { path = "crates/spodeian-web-utils", version = "2.0.1" }
 spodeian-ui = { path = "crates/spodeian-ui", version = "2.0.0" }
-spodeian-persist = { path = "crates/spodeian-persist", version = "0.3.0" }
+spodeian-persist = { path = "crates/spodeian-persist", version = "0.3.1" }
 spodeian-leptos-ui = { path = "crates/spodeian-leptos-ui", version = "0.4.0" }
-spodeian-site = { path = "crates/spodeian-site", version = "0.4.0" }
+spodeian-site = { path = "crates/spodeian-site", version = "0.4.1" }
 spodeian-provenance = { path = "crates/spodeian-provenance", version = "0.2.2" }
 spodeian-audit = { path = "crates/spodeian-audit", version = "0.1.2" }
 
