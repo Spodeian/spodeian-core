@@ -107,7 +107,7 @@ fn recovers_from_backup_and_migrates_old_schema_and_legacy_keys() {
         })
     );
     assert!(store.primary_path().exists());
-    assert!(!legacy_path.exists());
+    assert!(legacy_path.exists(), "the original stays for a rollback");
 
     // 2. Write a second snapshot so .bak holds v2 rev=1, then corrupt primary.
     let updated = SampleDocV2 {

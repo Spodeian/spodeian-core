@@ -90,7 +90,7 @@ async fn migrates_v1_indexeddb_snapshot_to_v2() {
 }
 
 #[wasm_bindgen_test]
-async fn migrates_and_clears_legacy_local_storage_key() {
+async fn migrates_a_legacy_local_storage_key_and_clears_it_on_reset() {
     let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
     let app_id = unique("app-legacy");
     let legacy_key = unique("legacy_app_state");
@@ -108,7 +108,7 @@ async fn migrates_and_clears_legacy_local_storage_key() {
             revision: 1,
         })
     );
-    assert_eq!(storage.get_item(&legacy_key).unwrap(), None);
+    assert!(storage.get_item(&legacy_key).unwrap().is_some());
     store.close();
 
     // Confirm migrated state is now durable in IndexedDB without any legacy keys.
@@ -122,6 +122,18 @@ async fn migrates_and_clears_legacy_local_storage_key() {
     );
     let _ = SaveOutcome::Saved;
     reopened.close();
+
+    let (mut store, _) = AppStore::<BrowserDocV2>::open(&app_id, &[&legacy_key])
+        .await
+        .unwrap();
+    store.reset().await.unwrap();
+    assert_eq!(storage.get_item(&legacy_key).unwrap(), None);
+    store.close();
+    let (store, cleared) = AppStore::<BrowserDocV2>::open(&app_id, &[&legacy_key])
+        .await
+        .unwrap();
+    assert_eq!(cleared, None);
+    store.close();
 }
 
 #[wasm_bindgen_test]
@@ -137,16 +149,21 @@ async fn a_legacy_database_record_moves_across_once_and_unreadable_ones_are_kept
         .await
         .unwrap();
     assert_eq!(loaded.unwrap().title, "from web state store");
-    // The old database is gone, so a tab still on the old version cannot save into it.
-    // The browser deletes it shortly after being asked, not at once.
-    let pause = js_sys::Promise::new(&mut |resolve, _| {
-        let window = web_sys::window().unwrap();
-        window
-            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 200)
-            .unwrap();
-    });
-    wasm_bindgen_futures::JsFuture::from(pause).await.unwrap();
-    assert!(old.put_bytes("session", b"late").await.is_err());
+    store.close();
+    assert!(old.get_bytes("session").await.unwrap().is_some());
+    old.close();
+
+    // Reset clears the old record too, or the next open would bring it back.
+    let new_id = unique("new");
+    let (mut store, _) = AppStore::<BrowserDocV2>::open_with(options(&new_id))
+        .await
+        .unwrap();
+    store.reset().await.unwrap();
+    store.close();
+    let (store, cleared) = AppStore::<BrowserDocV2>::open_with(options(&new_id))
+        .await
+        .unwrap();
+    assert_eq!(cleared, None);
     store.close();
 
     let old = IndexedDbStore::open(&old_name, "state").await.unwrap();

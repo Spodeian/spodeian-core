@@ -182,7 +182,7 @@ fn real_app_save_fixtures_load_and_migrate_on_native() {
                 precipitation_mm_h: 18.5,
             })
         );
-        assert!(!legacy.exists());
+        assert!(legacy.exists(), "the original stays for a rollback");
         let saved: VersionedSnapshot<RainAiMigratedState> =
             serde_json::from_str(&std::fs::read_to_string(store.primary_path()).unwrap()).unwrap();
         assert_eq!(saved.schema_version, 2);
@@ -208,7 +208,7 @@ fn real_app_save_fixtures_load_and_migrate_on_native() {
                 bottom_dock_visible: false,
             })
         );
-        assert!(!legacy.exists());
+        assert!(legacy.exists(), "the original stays for a rollback");
     }
 
     // Algebra Engine (urae-notebook)
@@ -229,7 +229,7 @@ fn real_app_save_fixtures_load_and_migrate_on_native() {
         let loaded = loaded.unwrap();
         assert_eq!(loaded.sliders.get("a"), Some(&2.0));
         assert_eq!(loaded.plots, vec!["f(x)".to_owned()]);
-        assert!(!legacy.exists());
+        assert!(legacy.exists(), "the original stays for a rollback");
     }
 
     // Revisited IPIP-NEO v1.6.2 VersionedSnapshot
@@ -237,7 +237,7 @@ fn real_app_save_fixtures_load_and_migrate_on_native() {
         let dir = tempdir().unwrap();
         let legacy = dir.path().join("revisited_ipip_neo_state.json");
         std::fs::write(&legacy, include_str!("../fixtures/ipip_neo_v1_6_2.json")).unwrap();
-        let (store, loaded) = block_on(AppStore::<IpipMigratedState>::open_in_dir(
+        let (mut store, loaded) = block_on(AppStore::<IpipMigratedState>::open_in_dir(
             dir.path(),
             "ipip-neo",
             &["revisited_ipip_neo_state", "app"],
@@ -253,9 +253,19 @@ fn real_app_save_fixtures_load_and_migrate_on_native() {
                 snapshot_ids: vec!["snap-1-baseline".into()],
             })
         );
-        assert!(!legacy.exists());
+        assert!(legacy.exists(), "the original stays for a rollback");
         let saved: VersionedSnapshot<IpipMigratedState> =
             serde_json::from_str(&std::fs::read_to_string(store.primary_path()).unwrap()).unwrap();
         assert_eq!(saved.schema_version, 2);
+
+        block_on(store.reset()).unwrap();
+        assert!(!legacy.exists(), "cleared answers must not come back");
+        let (_, reopened) = block_on(AppStore::<IpipMigratedState>::open_in_dir(
+            dir.path(),
+            "ipip-neo",
+            &["revisited_ipip_neo_state", "app"],
+        ))
+        .unwrap();
+        assert_eq!(reopened, None);
     }
 }
