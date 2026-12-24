@@ -21,6 +21,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   until they close all of the site's tabs.
 - `spodeian-web-utils`: `_redirects` is no longer precached. A site with redirects could not install
   its service worker at all.
+- `spodeian-site`: with `client = "islands"`, `finalise` gives Leptos's island loader an idle
+  timeout in every page. Without one the islands can stay dead when the browser never goes idle.
+  A site's own copy of this workaround can go.
 
 ## [6.0.0] - 2026-12-24
 
