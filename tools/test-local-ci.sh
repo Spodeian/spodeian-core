@@ -302,6 +302,10 @@ printf 'pub const fn k(a: u8) -> u16 {\n    a\n}\nunsafe fn u() {}\npub fn long(
 only_const yes "and so is a signature that changes more than const"
 printf 'pub fn k(a: u8) -> u8 {\n    a\n}\nunsafe fn u() {}\npub fn long(a: u8) {}\nconst fn new() {}\n' >a/src/c.rs
 only_const yes "and a new const fn"
+printf 'pub const fn k(a: u8) -> u8 {\n    a\n}\nunsafe fn u() {}\npub fn long(a: u8) {} // x\n' >a/src/c.rs
+only_const yes "a hunk holding a comment is judged"
+printf 'pub fn k(a: u8)\n    -> u8 {\n    a\n}\nunsafe fn u() {}\npub fn long(a: u8) {}\n' >a/src/c.rs
+only_const yes "and so is a change of layout alone"
 git checkout -q a/src/c.rs
 
 printf '[classes]\n  critcal = ["a/"]\n' >tools/repo.toml

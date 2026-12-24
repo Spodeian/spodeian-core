@@ -32,13 +32,13 @@ changed_lines() {
       tr -d '\r' | awk '
       # Prints what the hunk added, unless all it did was add "const" to functions.
       function flush() {
-        if (was == "" || bare(was) != bare(now)) printf "%s", held
+        if (consts(now) <= consts(was) || (was now) ~ /\/\/|\/\*|"/ || bare(was) != bare(now)) printf "%s", held
         was = now = held = ""
       }
-      # Ignores layout, so a signature rustfmt wraps differently still matches. A hunk with a
-      # string in it is left as it is, as spaces there matter.
+      function consts(s) { return gsub(/const[ \t]+(unsafe[ \t]+)?fn /, "", s) }
+      # Ignores layout, so a signature rustfmt wraps differently still matches. Layout can change
+      # what runs beside a comment or inside a string, so flush() judges hunks that hold either.
       function bare(s) {
-        if (s ~ /"/) return s
         gsub(/[ \t]+/, " ", s)
         gsub(/const (unsafe )?fn /, "\001&", s)
         gsub(/\001const /, "", s)
