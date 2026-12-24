@@ -26,6 +26,11 @@ use crate::manifest::{Env, Mount, PageDef, Render, SiteManifest};
 pub const SURFACE_ATTR: &str = "data-spodeian-surface";
 
 const SW_TEMPLATE: &str = include_str!("sw.js");
+/// Leptos's island loader waits for an idle callback with no timeout, which may never come, and
+/// the islands then stay dead. It is a module, so this runs first from anywhere in `<head>`.
+const IDLE_TIMEOUT: &str = "<script>(function(){var idle=window.requestIdleCallback;\
+    if(idle)window.requestIdleCallback=function(c){return idle.call(window,c,{timeout:200})}})();\
+    </script>";
 const LEFTOVER_TOKENS: [&str; 4] = [
     "__BUILD_ID__",
     "__PRECACHE_URLS__",
@@ -253,8 +258,17 @@ fn run_finalise(
         .filter(|p| p.extension().is_some_and(|e| e == "html"))
         .cloned()
         .collect();
+    // Before the CSP hashes and the service worker's build ID are taken from the pages.
     let html_docs: Vec<(String, String)> = spodeian_parallel::par_map_min(&html_paths, 4, |page| {
-        fs::read_to_string(page).map(|html| (rel_path(public, page), html))
+        let mut html = fs::read_to_string(page)?;
+        if options.client == Client::Islands
+            && !html.contains(IDLE_TIMEOUT)
+            && let Some(head_end) = html.find("</head>")
+        {
+            html.insert_str(head_end, IDLE_TIMEOUT);
+            fs::write(page, &html)?;
+        }
+        std::io::Result::Ok((rel_path(public, page), html))
     })
     .into_iter()
     .collect::<Result<Vec<_>, _>>()?;
@@ -955,6 +969,39 @@ mod tests {
                 .any(|f| f.problem.contains("Leptos wasm"))
         );
         assert!(out.findings.iter().any(|f| f.problem.contains("/pkg/")));
+    }
+
+    #[test]
+    fn islands_pages_give_the_loader_an_idle_timeout_the_csp_allows() {
+        let dir = std::env::temp_dir().join(format!("finalise-idle-{}", std::process::id()));
+        let page = "<html><head><title>a</title></head><body></body></html>";
+        let site = SiteManifest { pages: &[], ..SITE };
+        for client in [Client::Islands, Client::Hydrate] {
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("index.html"), page).unwrap();
+            let options = FinaliseOptions {
+                env: Env::Preview,
+                client,
+                pwa: false,
+                build_id: "b".into(),
+            };
+            // Twice: `xtask finalise` can run over a finished folder.
+            for _ in 0..2 {
+                finalise_with_report(&dir, &site, &options).1.unwrap();
+            }
+            let html = fs::read_to_string(dir.join("index.html")).unwrap();
+            let headers = fs::read_to_string(dir.join("_headers")).unwrap();
+            if client == Client::Islands {
+                assert_eq!(html.matches(IDLE_TIMEOUT).count(), 1);
+                assert!(html.contains(&format!("{IDLE_TIMEOUT}</head>")));
+                for hash in inline_script_hashes(&html) {
+                    assert!(headers.contains(&hash), "{headers}");
+                }
+            } else {
+                assert_eq!(html, page);
+            }
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

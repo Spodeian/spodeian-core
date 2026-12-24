@@ -37,7 +37,8 @@ pub fn inline_script_hashes(html: &str) -> Vec<String> {
 }
 
 /// Maps a static output file under `site_root` to its normalized URL path for service-worker
-/// precaching, or `None` if the file should not be precached (`sw.js`, `_headers`, `.ts`, `.txt`).
+/// precaching, or `None` if the file should not be precached (`sw.js`, `_headers`, `_redirects`, `.ts`,
+/// `.txt`).
 #[must_use]
 pub fn precache_url(site_root: &Path, file: &Path) -> Option<String> {
     let relative = file.strip_prefix(site_root).ok()?;
@@ -47,7 +48,11 @@ pub fn precache_url(site_root: &Path, file: &Path) -> Option<String> {
         .collect::<Vec<_>>()
         .join("/");
 
-    if path == "sw.js" || path == "_headers" || path.ends_with(".ts") || path.ends_with(".txt") {
+    // Hosts read `_headers` and `_redirects` and don't serve them: precaching one fails the install.
+    if matches!(path.as_str(), "sw.js" | "_headers" | "_redirects")
+        || path.ends_with(".ts")
+        || path.ends_with(".txt")
+    {
         return None;
     }
 
@@ -346,6 +351,7 @@ mod tests {
             Some("/pkg/web.abc.wasm")
         );
         assert_eq!(url("sw.js"), None);
+        assert_eq!(url("_redirects"), None);
         assert_eq!(url("_headers"), None);
         assert_eq!(url("pkg/web.d.abc.ts"), None);
         assert_eq!(url("fonts/OFL.txt"), None);

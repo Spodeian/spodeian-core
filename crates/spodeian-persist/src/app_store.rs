@@ -3,7 +3,10 @@
 //! Native targets store state as an atomic [`VersionedSnapshot`] JSON file under
 //! `resolve_app_data_dir` (with `.bak` backup recovery and one-time legacy-key
 //! migration). Browser (`wasm32`) targets store the [`VersionedSnapshot`] in IndexedDB
-//! under `{id}.state` and migrate/clean up `localStorage` legacy keys once.
+//! under `{id}.state` and migrate legacy keys and databases once.
+//!
+//! Migrating copies: the originals stay, so that rolling a release back still finds them.
+//! [`AppStore::reset`] deletes them with the primary state.
 
 use crate::{StorageError, VersionedSnapshot};
 use serde::Serialize;
@@ -75,7 +78,8 @@ impl SaveOutcome {
 pub struct OpenOptions {
     /// Application / site identifier (`SITE.id`), used to derive storage names.
     pub id: String,
-    /// Legacy storage keys / filenames to probe and clean up if primary state is missing.
+    /// Legacy storage keys / filenames to migrate if primary state is missing; kept until
+    /// [`AppStore::reset`].
     /// It also carries [`Self::with_legacy_database`] and `with_dir`, so set it through the builders.
     pub legacy_keys: Vec<String>,
     /// Minimum interval between debounced writes in [`AppStore::save_if_due`].
@@ -107,8 +111,9 @@ impl OpenOptions {
     /// Also migrates the record `key` of an earlier IndexedDB database (as written by
     /// `WebStateStore`), ahead of any `localStorage` key. Browser only.
     ///
-    /// The database is deleted once it holds nothing else. If the record cannot be read,
-    /// opening fails and it is left alone; open without this option to start fresh.
+    /// [`AppStore::reset`] deletes the record, and the database once it holds nothing else.
+    /// If the record cannot be read, opening fails and it is left alone; open without this
+    /// option to start fresh.
     #[must_use]
     pub fn with_legacy_database(mut self, db_name: &str, key: &str) -> Self {
         // Carried in `legacy_keys`: a new public field would be a breaking change.
@@ -205,6 +210,8 @@ pub struct AppStore<T> {
     persisted_requested: bool,
     debounce: Duration,
     dirty_since: Option<Instant>,
+    /// Where older releases saved, for [`Self::reset`] to clear.
+    legacy_keys: Vec<String>,
     _marker: PhantomData<T>,
 }
 
@@ -250,6 +257,7 @@ impl<T: StoreState> AppStore<T> {
             persisted_requested: false,
             debounce: options.debounce,
             dirty_since: None,
+            legacy_keys: options.legacy_keys.clone(),
             _marker: PhantomData,
         };
 
@@ -276,15 +284,13 @@ impl<T: StoreState> AppStore<T> {
             let migrated = decode_snapshot_str::<T>(&content)?;
             let json = StateMigrator::serialize_versioned(&migrated, T::SCHEMA, unix_secs())?;
             store.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await?;
-            retire_legacy_database(old, name, key).await;
-            remove_legacy_local_storage::<T>(&options.legacy_keys);
+            old.close();
             return Ok((store, Some(migrated)));
         }
 
         if let Some(migrated) = load_legacy_local_storage::<T>(&options.legacy_keys) {
             let json = StateMigrator::serialize_versioned(&migrated, T::SCHEMA, unix_secs())?;
             store.db.put_bytes(IDB_RECORD_KEY, json.as_bytes()).await?;
-            remove_legacy_local_storage::<T>(&options.legacy_keys);
             return Ok((store, Some(migrated)));
         }
 
@@ -316,6 +322,7 @@ impl<T: StoreState> AppStore<T> {
             primary_path,
             debounce,
             dirty_since: None,
+            legacy_keys: legacy_keys.iter().map(|&k| k.to_owned()).collect(),
             _marker: PhantomData,
         };
 
@@ -325,7 +332,6 @@ impl<T: StoreState> AppStore<T> {
 
         if let Some(migrated) = load_legacy_files::<T>(dir, legacy_keys)? {
             save_state_atomic_file(&store.primary_path, &migrated, T::SCHEMA, unix_secs())?;
-            remove_legacy_files::<T>(dir, legacy_keys);
             return Ok((store, Some(migrated)));
         }
 
@@ -383,20 +389,27 @@ impl<T: StoreState> AppStore<T> {
         }
     }
 
-    /// Clears persisted state for this store.
+    /// Clears persisted state for this store, including the legacy copies it was opened with,
+    /// so that the next open cannot bring them back.
     pub async fn reset(&mut self) -> Result<(), StorageError> {
         self.dirty_since = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            remove_if_exists(&self.primary_path)?;
-            let bak = crate::companion_path(&self.primary_path, ".bak");
-            remove_if_exists(&bak)?;
-            let tmp = crate::companion_path(&self.primary_path, ".tmp");
-            remove_if_exists(&tmp)?;
-            Ok(())
+            // Oldest copy first, so that stopping part way never uncovers an older one.
+            let dir = self.primary_path.parent().unwrap_or_else(|| Path::new("."));
+            remove_legacy_files::<T>(dir, &self.legacy_keys)?;
+            remove_if_exists(&crate::companion_path(&self.primary_path, ".tmp"))?;
+            remove_if_exists(&crate::companion_path(&self.primary_path, ".bak"))?;
+            remove_if_exists(&self.primary_path)
         }
         #[cfg(target_arch = "wasm32")]
         {
+            // Legacy copies first: if clearing stops part way, the primary still hides them.
+            for (name, key) in self.legacy_keys.iter().filter_map(|k| legacy_database(k)) {
+                let old = IndexedDbStore::open(name, IDB_STORE_NAME).await?;
+                retire_legacy_database(old, name, key).await?;
+            }
+            remove_legacy_local_storage::<T>(&self.legacy_keys);
             self.db.delete(IDB_RECORD_KEY).await?;
             Ok(())
         }
@@ -460,19 +473,21 @@ fn legacy_database(legacy_key: &str) -> Option<(&str, &str)> {
     legacy_key.strip_prefix(LEGACY_DB_PREFIX)?.split_once('/')
 }
 
-/// The copy is already safe, so a failure here is logged rather than returned.
+/// Deletes a migrated record, and its database once that holds nothing else.
 #[cfg(target_arch = "wasm32")]
-async fn retire_legacy_database(old: IndexedDbStore, name: &str, key: &str) {
-    if let Err(e) = old.delete(key).await {
-        tracing::warn!("Could not clear the old record in {name}: {e}");
-    }
-    let empty = old.keys().await.is_ok_and(|keys| keys.is_empty());
+async fn retire_legacy_database(
+    old: IndexedDbStore,
+    name: &str,
+    key: &str,
+) -> Result<(), StorageError> {
+    let deleted = old.delete(key).await;
+    let empty = deleted.is_ok() && old.keys().await.is_ok_and(|keys| keys.is_empty());
     old.close();
-    // Deleting the database also stops a tab still on the old version from saving into it,
-    // where nothing would ever read the changes: its saves fail and it says so.
+    // Deleting the database also stops a tab still on the old version from saving into it.
     if empty && let Some(Ok(Some(factory))) = web_sys::window().map(|w| w.indexed_db()) {
         let _ = factory.delete_database(name);
     }
+    Ok(deleted?)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -572,16 +587,20 @@ fn load_legacy_files<T: StoreState>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn remove_legacy_files<T: StoreState>(dir: &Path, legacy_keys: &[&str]) {
-    for &key in legacy_keys {
+fn remove_legacy_files<T: StoreState>(
+    dir: &Path,
+    legacy_keys: &[String],
+) -> Result<(), StorageError> {
+    for key in legacy_keys {
         for path in legacy_candidates(dir, key) {
             if std::fs::read_to_string(&path)
                 .is_ok_and(|content| decode_snapshot_str::<T>(&content).is_ok())
             {
-                let _ = std::fs::remove_file(path);
+                remove_if_exists(&path)?;
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
