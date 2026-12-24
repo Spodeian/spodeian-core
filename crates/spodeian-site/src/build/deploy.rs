@@ -264,7 +264,7 @@ fn workers_dev_url(output: &str) -> Option<String> {
 /// Stages 5–7 on a finished build. Returns the URL that was checked.
 pub(crate) fn deploy(project: &Project<'_>, build_id: &str) -> Result<String, Error> {
     let root = project.root;
-    let (shape, _) = metadata(root)?;
+    let (shape, ..) = metadata(root)?;
     let environment = wrangler_env(&shape, project.env);
 
     require_isolated(root, &shape, project.env)?;
@@ -472,7 +472,7 @@ fn judge(
 /// `xtask rollback`: restores the version recorded by the last deploy.
 pub(crate) fn rollback(project: &Project<'_>) -> Result<String, Error> {
     let root = project.root;
-    let (shape, _) = metadata(root)?;
+    let (shape, ..) = metadata(root)?;
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("dist/report.json"))?)?;
     let environment = wrangler_env(&shape, project.env);
@@ -524,7 +524,7 @@ fn rollback_target(
 
 /// `xtask serve`: `dist/` as deployed, with local bindings.
 pub(crate) fn serve(project: &Project<'_>) -> Result<String, Error> {
-    let (shape, _) = metadata(project.root)?;
+    let (shape, ..) = metadata(project.root)?;
     if project.env == Env::Production {
         return Err(Error("serve never uses production bindings".into()));
     }
@@ -613,7 +613,7 @@ pub(crate) fn republish(project: &Project<'_>, url: Option<&str>) -> Result<Stri
 
 pub(crate) fn seed(project: &Project<'_>) -> Result<String, Error> {
     let root = project.root;
-    let (shape, _) = metadata(root)?;
+    let (shape, ..) = metadata(root)?;
     if project.env == Env::Production {
         return Err(Error("production is never seeded".into()));
     }
@@ -792,7 +792,7 @@ fn lock_problems(lock: &str, cli: Option<&str>) -> Vec<String> {
 /// `xtask doctor`: this machine and clone can build and publish the project.
 pub(crate) fn doctor(project: &Project<'_>) -> Result<String, Error> {
     let root = project.root;
-    let (shape, _) = metadata(root)?;
+    let (shape, ..) = metadata(root)?;
     let mut problems = Vec::new();
     let version = |program: PathBuf| {
         read(root, program, &["--version"])

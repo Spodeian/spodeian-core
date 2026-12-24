@@ -620,7 +620,7 @@ where
             out,
         } => {
             let public = out.unwrap_or_else(|| config.root.join("dist/public"));
-            let (shape, _) = metadata(config.root)?;
+            let (shape, ..) = metadata(config.root)?;
             let client = if spa { Client::Csr } else { shape.client };
             let options = FinaliseOptions {
                 env,

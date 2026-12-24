@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Fixed
+- `spodeian-site`: with `pwa = true`, every page now registers the `sw.js` that `xtask` writes
+  (not inside a Tauri window). A project's own registration can go.
+- `spodeian-site`: `xtask check` and `build` pass `app/ssr`, `app/hydrate` and `web/hydrate` only
+  where those features exist, so a project without them no longer needs `--skip-check`.
+- `spodeian-site`: the wasm32 clippy of a client-rendered project lints `app`, `web`, what they
+  depend on and the egui surfaces, not every member. A project without a `web` crate is linted as
+  before. Islands and hydrate projects now lint their egui surfaces on wasm32 too.
+- `spodeian-site`: a guard term found in a `.wasm` file says to declare the list with
+  `GuardRules::for_build`; a struct literal in `SITE` ships the terms to the browser.
+
 ## [6.0.1] - 2026-12-24
 
 No API changes: persist goes to 0.3.1, site to 0.4.1 and web-utils to 2.0.1.

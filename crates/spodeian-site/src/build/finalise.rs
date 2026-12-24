@@ -31,6 +31,11 @@ const SW_TEMPLATE: &str = include_str!("sw.js");
 const IDLE_TIMEOUT: &str = "<script>(function(){var idle=window.requestIdleCallback;\
     if(idle)window.requestIdleCallback=function(c){return idle.call(window,c,{timeout:200})}})();\
     </script>";
+/// Registers the `sw.js` this stage writes. Not inside a Tauri window: the app already holds every
+/// file, and a cached copy would outlive an app update.
+const SW_REGISTER: &str = "<script>if('serviceWorker' in navigator&&!window.__TAURI_INTERNALS__)\
+    addEventListener('load',function(){navigator.serviceWorker.register('/sw.js')\
+    .catch(function(e){console.warn('service worker',e)})})</script>";
 const LEFTOVER_TOKENS: [&str; 4] = [
     "__BUILD_ID__",
     "__PRECACHE_URLS__",
@@ -54,7 +59,7 @@ pub struct FinaliseOptions {
     pub env: Env,
     /// Leptos browser runtime shape.
     pub client: Client,
-    /// Whether to emit and populate `sw.js`.
+    /// Whether to emit and populate `sw.js`, and register it from every page.
     pub pwa: bool,
     /// Build identifier (typically the short git SHA); when empty or `"unknown"`, a content hash
     /// is computed by `populate_service_worker`.
@@ -261,11 +266,21 @@ fn run_finalise(
     // Before the CSP hashes and the service worker's build ID are taken from the pages.
     let html_docs: Vec<(String, String)> = spodeian_parallel::par_map_min(&html_paths, 4, |page| {
         let mut html = fs::read_to_string(page)?;
-        if options.client == Client::Islands
-            && !html.contains(IDLE_TIMEOUT)
-            && let Some(head_end) = html.find("</head>")
-        {
-            html.insert_str(head_end, IDLE_TIMEOUT);
+        let scripts = [
+            (options.client == Client::Islands, IDLE_TIMEOUT),
+            (options.pwa, SW_REGISTER),
+        ];
+        let mut changed = false;
+        for (wanted, script) in scripts {
+            if wanted
+                && !html.contains(script)
+                && let Some(head_end) = html.find("</head>")
+            {
+                html.insert_str(head_end, script);
+                changed = true;
+            }
+        }
+        if changed {
             fs::write(page, &html)?;
         }
         std::io::Result::Ok((rel_path(public, page), html))
@@ -428,6 +443,13 @@ fn run_finalise(
                     .replace("{{", "  ")
                     .replace("{%", "  ");
                 scan_guard_text(&text, &rel, site, strict_copy, &mut found);
+                // The other way a term gets here: the manifest's own list, compiled in.
+                for f in &mut found {
+                    f.problem.push_str(
+                        " (compiled in; if only the guard list names it, build that list \
+                         with GuardRules::for_build)",
+                    );
+                }
             }
             _ if name == "_headers" => {
                 let text = fs::read_to_string(file)?;
@@ -716,6 +738,27 @@ mod tests {
             pwa,
             build_id: "abc123def456".to_string(),
         }
+    }
+
+    #[test]
+    fn pwa_pages_register_the_service_worker_once() {
+        let public = temp_dir("register");
+        prerender(&public, &SITE, |p| Ok(default_page_html(&SITE, p))).unwrap();
+        for _ in 0..2 {
+            finalise(&public, &SITE, &opts(Env::Production, true)).unwrap();
+        }
+        let html = fs::read_to_string(public.join("index.html")).unwrap();
+        assert_eq!(html.matches(SW_REGISTER).count(), 1, "{html}");
+        let headers = fs::read_to_string(public.join("_headers")).unwrap();
+        for hash in inline_script_hashes(SW_REGISTER) {
+            assert!(headers.contains(&hash), "{headers}");
+        }
+
+        let plain = temp_dir("no-register");
+        prerender(&plain, &SITE, |p| Ok(default_page_html(&SITE, p))).unwrap();
+        finalise(&plain, &SITE, &opts(Env::Production, false)).unwrap();
+        let html = fs::read_to_string(plain.join("index.html")).unwrap();
+        assert!(!html.contains("serviceWorker"), "{html}");
     }
 
     #[test]
