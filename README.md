@@ -42,7 +42,8 @@ A project that enables `spodeian-site`'s `accounts` feature must also patch `web
 ([`PATCH.md`](vendor/webauthn-rs-core/PATCH.md)).
 
 Guides: [egui apps](docs/EGUI_APPS.md) and
-[template integration](docs/TEMPLATE_INTEGRATION_GUIDE.md).
+[template integration](docs/TEMPLATE_INTEGRATION_GUIDE.md), and
+[moving a Leptos site onto the kit](docs/MIGRATING.md).
 API documentation: [latest release (`main`)](https://spodeian.github.io/spodeian-core/main/) ([`wasm32`](https://spodeian.github.io/spodeian-core/main/wasm/)) and [`dev`](https://spodeian.github.io/spodeian-core/dev/) ([`wasm32`](https://spodeian.github.io/spodeian-core/dev/wasm/)) ([index](https://spodeian.github.io/spodeian-core/)).
 
 ---

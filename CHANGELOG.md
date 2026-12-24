@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added (docs)
+
+- `docs/MIGRATING.md`: how to move a hydrated Leptos site onto the kit.
+
 ### Breaking
 
 For the next major release (6.0.0).
