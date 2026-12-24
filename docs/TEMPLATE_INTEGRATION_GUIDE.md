@@ -1,7 +1,8 @@
 # Spodeian Template & Ecosystem Integration Guide
 
 How the two application templates, `efficient-leptos-template` and `efficient-egui-template`,
-use the `spodeian-core` crates. The snippets match core v5.2.0.
+use the `spodeian-core` crates. The templates are still on core v5.2.0, and this guide describes
+them as they are on that release: its snippets and features do not apply to v6.0.0.
 
 ---
 
