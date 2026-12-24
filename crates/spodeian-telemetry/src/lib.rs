@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Universal telemetry, logging, in-memory diagnostic buffer, and panic capture system.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -56,6 +57,7 @@ pub struct LogRingBuffer {
 impl LogRingBuffer {
     /// Creates a new circular ring buffer with the given capacity.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
@@ -108,7 +110,7 @@ impl LogRingBuffer {
 
     /// Returns the maximum number of entries the buffer retains.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-    pub fn capacity(&self) -> usize {
+    pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
@@ -153,7 +155,7 @@ static LEVEL_COUNTS: [AtomicU64; 5] = [
 ];
 
 #[cfg(not(feature = "server"))]
-fn level_index(level: &tracing::Level) -> usize {
+const fn level_index(level: &tracing::Level) -> usize {
     match *level {
         tracing::Level::ERROR => 0,
         tracing::Level::WARN => 1,
@@ -202,7 +204,8 @@ pub struct TelemetryMetrics {
 impl TelemetryMetrics {
     /// Total events recorded across all levels.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-    pub fn total_events(&self) -> u64 {
+    #[must_use]
+    pub const fn total_events(&self) -> u64 {
         self.errors + self.warnings + self.infos + self.debugs + self.traces
     }
 }
@@ -307,6 +310,8 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RingBufferLayer {
 ///
 /// On desktop and mobile, catches panics, prints a formatted error message, and
 /// records a crash log. On WebAssembly, installs `console_error_panic_hook`.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
+#[allow(clippy::print_stderr)] // A crash report has to show with no subscriber.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 pub fn install_panic_hook(app_name: &'static str) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -344,6 +349,7 @@ pub fn install_panic_hook(app_name: &'static str) {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = app_name;
+        #[cfg(feature = "web")]
         console_error_panic_hook::set_once();
     }
 }
@@ -393,6 +399,10 @@ pub fn init_telemetry_with_buffer(
         let filter =
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
 
+        // Without `web` there is no console to write to; the ring buffer still records.
+        #[cfg(not(feature = "web"))]
+        let console_layer = tracing_subscriber::layer::Identity::new();
+        #[cfg(feature = "web")]
         let console_layer = tracing_subscriber::fmt::layer()
             .with_writer(tracing_web::MakeConsoleWriter)
             .without_time()
@@ -432,23 +442,36 @@ pub fn init_default() {
 /// Performance metric breakdown for a single subsystem telemetry channel.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TelemetryChannelMetric {
+    /// Name of the channel.
     pub name: String,
+    /// Operations recorded on it.
     pub count: usize,
+    /// Latency in milliseconds.
     pub latency_ms: f64,
+    /// Short state label; `Healthy` or `Optimal` draws green, anything else amber.
     pub status: String,
 }
 
 /// Shared structured performance telemetry snapshot consumed by UI dashboard modals and exporters.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TelemetryDashboardData {
+    /// Heading of the dashboard.
     pub title: String,
+    /// When the snapshot was taken, as a Unix timestamp.
     pub timestamp_utc: i64,
+    /// Seconds the process has been running.
     pub uptime_secs: u64,
+    /// Operations recorded across all channels.
     pub total_operations: usize,
+    /// Share of operations that succeeded, as a percentage.
     pub success_rate: f64,
+    /// Operations per second.
     pub throughput_ops_sec: f64,
+    /// Memory in use, in megabytes.
     pub memory_mb: f64,
+    /// Name of the storage backend in use; empty hides the line.
     pub active_backend: String,
+    /// Per-channel breakdown.
     pub channels: Vec<TelemetryChannelMetric>,
 }
 

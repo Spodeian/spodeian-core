@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Zero-overhead parallel iteration facade with transparent sequential fallback.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -21,7 +22,7 @@
 //! assert_eq!(sum, 30);
 //! ```
 
-#![cfg_attr(not(feature = "parallel"), no_std)]
+#![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(not(feature = "parallel"))]
 extern crate alloc;
@@ -59,7 +60,9 @@ where
 }
 
 /// Returns the active Rayon worker thread count on native targets, or `1` on WebAssembly / sequential builds.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[inline]
+#[must_use]
 pub fn current_num_threads() -> usize {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     {
@@ -73,12 +76,14 @@ pub fn current_num_threads() -> usize {
 
 /// Returns `true` when multi-threaded Rayon execution is compiled and active for this target.
 #[inline]
+#[must_use]
 pub const fn is_hardware_parallel() -> bool {
     cfg!(all(feature = "parallel", not(target_arch = "wasm32")))
 }
 
 /// Returns the recommended Rayon worker thread count, respecting `RAYON_NUM_THREADS`
 /// and `LOCAL_CI_SLOTS` on native parallel builds (and `1` on WASM / sequential builds).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 #[must_use]
 pub fn recommended_threads() -> usize {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
@@ -115,6 +120,7 @@ fn recommended_threads_from(
 
 /// Initializes the global Rayon thread pool using [`recommended_threads`] (if not already
 /// initialized) and returns [`current_num_threads`].
+#[must_use]
 pub fn init_pool_for_env() -> usize {
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     {
@@ -187,7 +193,9 @@ pub mod prelude {
 mod fallback {
     /// Trait for converting a collection into a parallel iterator (sequential on WASM).
     pub trait IntoParallelIterator {
+        /// Element yielded.
         type Item;
+        /// The sequential iterator standing in for a parallel one.
         type Iter: Iterator<Item = Self::Item>;
 
         /// Converts `self` into an iterator.
@@ -206,7 +214,9 @@ mod fallback {
 
     /// Trait for converting a reference to a collection into a parallel iterator (sequential on WASM).
     pub trait IntoParallelRefIterator<'data> {
+        /// Element yielded.
         type Item;
+        /// The sequential iterator standing in for a parallel one.
         type Iter: Iterator<Item = Self::Item>;
 
         /// Creates a borrowed iterator over `self`.
@@ -228,7 +238,9 @@ mod fallback {
 
     /// Trait for converting a mutable reference to a collection into a parallel iterator (sequential on WASM).
     pub trait IntoParallelRefMutIterator<'data> {
+        /// Element yielded.
         type Item;
+        /// The sequential iterator standing in for a parallel one.
         type Iter: Iterator<Item = Self::Item>;
 
         /// Creates a mutable borrowed iterator over `self`.

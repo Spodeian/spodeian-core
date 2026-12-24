@@ -1,8 +1,9 @@
 [package]
 name = "spodeian-parallel"
-version = "1.1.0"
+version = "1.2.0"
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Zero-overhead parallel iteration facade with transparent sequential fallback on WebAssembly and single-threaded targets"
 repository.workspace = true
@@ -13,7 +14,9 @@ workspace = true
 
 [features]
 default = ["parallel"]
-parallel = ["dep:rayon"]
+# Without it the crate is `no_std` (it still needs `alloc`).
+std = []
+parallel = ["std", "dep:rayon"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = { workspace = true, optional = true }

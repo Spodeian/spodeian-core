@@ -65,7 +65,7 @@ fn static_fixture_checks_builds_and_reports() {
         Env::Production,
     )
     .unwrap();
-    assert_eq!((report.env, report.api_mode), ("production", "off"));
+    assert_eq!((&*report.env, &*report.api_mode), ("production", "off"));
     assert!(report.findings.iter().all(|f| f.warning));
     assert_eq!(report.findings.len(), 1);
     let json: serde_json::Value = serde_json::from_slice(&fs::read(&report_path).unwrap()).unwrap();

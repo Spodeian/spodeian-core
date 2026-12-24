@@ -81,6 +81,7 @@ impl<V: Serialize + DeserializeOwned + Clone> AsyncTieredStore<V> {
 
     /// A store with no fallback tier: items past `capacity` are dropped.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn in_memory(capacity: usize) -> Self {
         Self::build(capacity, Fallback::None, BTreeSet::new())
     }
@@ -246,11 +247,16 @@ impl<V: Serialize + DeserializeOwned + Clone> AsyncTieredStore<V> {
     /// Retrieves the value for each key, in order. Keys missing from memory are read from
     /// the fallback tier together (one IndexedDB transaction) and promoted into memory.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.2"]
-    pub async fn get_many(&self, keys: &[String]) -> Result<Vec<Option<V>>, CacheError> {
+    pub async fn get_many<K: AsRef<str>>(&self, keys: &[K]) -> Result<Vec<Option<V>>, CacheError> {
         let mut found: Vec<Option<V>> = Vec::with_capacity(keys.len());
         let mut misses = Vec::new();
+        // One buffer for every lookup: the memory tier is keyed by `String`.
+        let mut probe = String::new();
         for (i, key) in keys.iter().enumerate() {
-            let hit = self.memory.borrow_mut().get(key).cloned();
+            let key = key.as_ref();
+            probe.clear();
+            probe.push_str(key);
+            let hit = self.memory.borrow_mut().get(&probe).cloned();
             if hit.is_some() {
                 self.metrics.borrow_mut().memory_hits += 1;
             } else if self.fallback_keys.borrow().contains(key) {
@@ -268,13 +274,13 @@ impl<V: Serialize + DeserializeOwned + Clone> AsyncTieredStore<V> {
             Fallback::Disk(_) => {
                 let mut out = Vec::with_capacity(misses.len());
                 for &i in &misses {
-                    out.push(self.read_fallback(&keys[i]).await?);
+                    out.push(self.read_fallback(keys[i].as_ref()).await?);
                 }
                 out
             }
             #[cfg(target_arch = "wasm32")]
             Fallback::IndexedDb(store) => {
-                let wanted: Vec<&str> = misses.iter().map(|&i| keys[i].as_str()).collect();
+                let wanted: Vec<&str> = misses.iter().map(|&i| keys[i].as_ref()).collect();
                 store
                     .get_many_bytes(&wanted)
                     .await?
@@ -286,7 +292,7 @@ impl<V: Serialize + DeserializeOwned + Clone> AsyncTieredStore<V> {
         for (i, value) in misses.into_iter().zip(loaded) {
             if let Some(value) = value {
                 self.metrics.borrow_mut().fallback_hits += 1;
-                self.cache_in_memory(keys[i].clone(), value.clone());
+                self.cache_in_memory(keys[i].as_ref().to_string(), value.clone());
                 found[i] = Some(value);
             }
         }
@@ -297,11 +303,11 @@ impl<V: Serialize + DeserializeOwned + Clone> AsyncTieredStore<V> {
     /// Removes every key from both tiers (one IndexedDB transaction). Returns how many
     /// existed.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.2"]
-    pub async fn remove_many(&self, keys: &[String]) -> Result<usize, CacheError> {
+    pub async fn remove_many<K: AsRef<str>>(&self, keys: &[K]) -> Result<usize, CacheError> {
         let durable: Vec<&str> = keys
             .iter()
-            .filter(|k| self.fallback_keys.borrow().contains(k.as_str()))
-            .map(String::as_str)
+            .map(AsRef::as_ref)
+            .filter(|k| self.fallback_keys.borrow().contains(*k))
             .collect();
         match &self.fallback {
             Fallback::None => {}
@@ -315,9 +321,13 @@ impl<V: Serialize + DeserializeOwned + Clone> AsyncTieredStore<V> {
             Fallback::IndexedDb(store) => store.delete_many(&durable).await?,
         }
         let mut removed = 0;
+        let mut probe = String::new();
         for key in keys {
+            let key = key.as_ref();
+            probe.clear();
+            probe.push_str(key);
             let in_fallback = self.fallback_keys.borrow_mut().remove(key);
-            let in_memory = self.memory.borrow_mut().remove(key).is_some();
+            let in_memory = self.memory.borrow_mut().remove(&probe).is_some();
             removed += usize::from(in_fallback || in_memory);
         }
         self.update_counts();

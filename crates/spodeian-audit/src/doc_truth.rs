@@ -9,11 +9,17 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DocTruthConfig {
+    /// Checks that nothing private is named.
     pub is_public_repo: bool,
+    /// Skips the template-residue check, as this repository is a template.
     pub is_template_repo: bool,
+    /// Strings a public repository must not contain.
     pub private_markers: Vec<String>,
+    /// Strings left over from a template that a real project must not contain.
     pub template_residue_markers: Vec<String>,
+    /// Checks the README against the workspace members.
     pub check_workspace_members: bool,
+    /// Checks that relative Markdown links resolve.
     pub check_relative_links: bool,
 }
 
@@ -242,7 +248,8 @@ fn check_relative_links(files: &BTreeMap<String, &str>, findings: &mut Vec<Audit
                 }
                 if let Some(resolved) = resolve_relative_path(path, clean) {
                     let dir_prefix = format!("{resolved}/");
-                    let exists = files.contains_key(&resolved)
+                    let exists = resolved.is_empty()
+                        || files.contains_key(&resolved)
                         || files.keys().any(|k| k.starts_with(&dir_prefix));
                     if !exists {
                         findings.push(AuditFinding {
@@ -285,8 +292,11 @@ fn extract_markdown_link_targets(line: &str) -> Vec<&str> {
 }
 
 fn resolve_relative_path(source_path: &str, target: &str) -> Option<String> {
+    // A leading `/` means the repository root.
     let mut parts: Vec<&str> = match source_path.rsplit_once('/') {
-        Some((parent, _)) if !parent.is_empty() => parent.split('/').collect(),
+        Some((parent, _)) if !parent.is_empty() && !target.starts_with('/') => {
+            parent.split('/').collect()
+        }
         _ => Vec::new(),
     };
     for seg in target.trim_end_matches('/').split('/') {
@@ -377,10 +387,13 @@ mod tests {
         );
         files.insert(
             "README.md".to_string(),
-            "# Workspace\n- [alpha](crates/alpha)\n- [missing](docs/nope.md)\n```\n[ignored](nope.md)\n```\n[ext](https://example.com)\n[anchor](#top)\n"
+            "# Workspace\n- [alpha](crates/alpha)\n- [missing](docs/nope.md)\n```\n[ignored](nope.md)\n```\n[ext](https://example.com)\n[anchor](#top)\n[root](./)\n"
                 .to_string(),
         );
-        files.insert("crates/alpha/README.md".to_string(), "# alpha".to_string());
+        files.insert(
+            "crates/alpha/README.md".to_string(),
+            "# alpha\n[up](../..) [top](/README.md)".to_string(),
+        );
 
         let findings = audit_doc_truth(&files, &DocTruthConfig::public_repo());
         assert!(
@@ -399,6 +412,11 @@ mod tests {
                 .iter()
                 .any(|f| f.message.contains("crates/alpha") || f.message.contains("ignored"))
         );
+        let broken = findings
+            .iter()
+            .filter(|f| f.rule_id == "DOC_BROKEN_RELATIVE_LINK")
+            .count();
+        assert_eq!(broken, 1, "{findings:?}");
     }
 
     #[test]

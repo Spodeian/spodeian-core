@@ -1,7 +1,8 @@
 # Spodeian Template & Ecosystem Integration Guide
 
 How the two application templates, `efficient-leptos-template` and `efficient-egui-template`,
-use the `spodeian-core` crates. The snippets match core v5.2.0.
+use the `spodeian-core` crates. The templates are still on core v5.2.0, and this guide describes
+them as they are on that release: its snippets and features do not apply to v6.0.0.
 
 ---
 
@@ -125,7 +126,7 @@ pub async fn native_runtime_summary() -> Option<String> {
 ## 6. Shared State, Storage and Logging
 
 - `spodeian_persist::UndoStack` is the bounded undo/redo history for any UI framework
-  (`spodeian_ui::UndoStack` re-exports it for egui apps).
+  (`spodeian_ui::UndoStack` re-exports it for egui apps with the `persist` feature).
 - The Leptos template stores state with `spodeian-cache` (`PreferentialStore`,
   `AsyncTieredStore`). The egui template uses `spodeian_persist::WebStateStore` in the browser.
 - `spodeian_telemetry::init_default()` logs to stdout on desktop, the browser console on the web,

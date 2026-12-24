@@ -8,6 +8,10 @@ sitemap, meta tags and checks are generated from it.
 The default features build for native, `wasm32-unknown-unknown`,
 Android and iOS.
 
+Without the default `std` feature the crate is `no_std` (with `alloc`): the manifest, validation,
+preference scripts, icons and content guard. The default `serde` feature adds `Serialize` /
+`Deserialize`. `rt` adds the async runtime facade outside wasm32.
+
 The `build` feature adds `build::pipeline`, for a project's `xtask`. It reads
 `[workspace.metadata.spodeian]` from the workspace `Cargo.toml`.
 `xtask build --test` compiles unoptimised for tests, `--skip-check` leaves out fmt and clippy,

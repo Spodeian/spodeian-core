@@ -442,7 +442,7 @@ fn scan_guard_text(
             location: location.to_string(),
             problem: format!("\"{}\"", f.pattern),
             warning: !strict_copy || f.severity == Severity::Warning,
-            allowed: f.allowed,
+            allowed: f.allowed.map(Into::into),
         });
     }
 }

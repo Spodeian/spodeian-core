@@ -14,18 +14,20 @@ reads "scripts tools shared .gitattributes" step "bump script" bash tools/test-b
 reads "tools shared .gitattributes" step "merge script" env MERGE_POLL=0.1 bash tools/test-merge.sh
 reads "tools shared .gitattributes" step "runner" bash tools/test-local-ci.sh
 step "shared copies" bash tools/shared.sh check
+# No private names, stale member table or broken relative links (plan P14k).
+step "doc truth" cargo run -q -p spodeian-audit -- --doc-truth public
 
 # Each feature on its own (plan §10.3), and the browser and Worker features on wasm32 (§10.4).
 # `cargo check` leaves dev-dependencies out, so no feature is switched on by a test.
 features() {
   local status=0 c f
-  for c in site leptos-ui tokens ui; do
+  for c in site leptos-ui tokens ui parallel export telemetry web-utils cache; do
     in_scope "spodeian-$c" || continue
     for f in "" $(sed -n '/^\[features\]/,/^\[[^f]/s/^\([a-z0-9_-]*\) = .*/\1/p' "crates/spodeian-$c/Cargo.toml"); do
       [ "$f" = default ] && continue
       cargo check -p "spodeian-$c" --no-default-features ${f:+--features "$f"} || status=1
       case $c:$f in
-        *:web | *:server | *:hydrate | *:csr | ui:accesskit | ui:site | site:accounts) CLIPPY_CONF_DIR="$(pwd -W 2>/dev/null || pwd)/tools/wasm-clippy" cargo clippy -p "spodeian-$c" --features "$f" \
+        *:web | *:server | *:hydrate | *:csr | ui:accesskit | ui:site | ui:persist | ui:telemetry | leptos-ui:telemetry | site:accounts) CLIPPY_CONF_DIR="$(pwd -W 2>/dev/null || pwd)/tools/wasm-clippy" cargo clippy -p "spodeian-$c" --features "$f" \
           --target wasm32-unknown-unknown -- -D warnings || status=1 ;;
       esac
     done
@@ -46,7 +48,7 @@ bare_features() {
 
 wasm_tests=(cargo test --target wasm32-unknown-unknown --lib --tests
   -p spodeian-cache -p spodeian-telemetry -p spodeian-web-utils -p spodeian-persist -p spodeian-ui
-  -p spodeian-site --features spodeian-site/web)
+  -p spodeian-site --features spodeian-site/web,spodeian-web-utils/web,spodeian-cache/web,spodeian-telemetry/web)
 if [ -n "${CHROMEDRIVER:-}" ]; then
   slow step "wasm browser tests" env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
     WASM_BINDGEN_TEST_TIMEOUT=120 "${wasm_tests[@]}"

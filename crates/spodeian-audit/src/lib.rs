@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 //! Static Spodeian ecosystem auditor verifying business-practice alignment, license-vs-income
 //! scope, mandatory legal/privacy routes, policy version alignment, AI-content disclosure,
 //! marketing health-claim lints, essential-only cookies, safe DOM/CSP headers,
@@ -17,39 +18,55 @@ use thiserror::Error;
 /// Target product & monetization scope governing what audit rules apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectScope {
+    /// An application.
     App,
+    /// A website.
     Website,
+    /// A commercial product: license scope rules apply.
     CommercialForProfit,
+    /// A non-profit project.
     NonProfit,
+    /// A personal project with no income: legal routes, policy documents and AI disclosure are not
+    /// required.
     ZeroIncomePersonal,
 }
 
 /// Severity of an [`AuditFinding`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FindingSeverity {
+    /// Fails the audit.
     Error,
+    /// Reported without failing the audit.
     Warning,
 }
 
 /// A single static audit finding tied to a rule code and virtual or filesystem path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditFinding {
+    /// Stable rule code, such as `AUDIT_WEAK_CSP`.
     pub rule_id: String,
+    /// Whether the finding fails the audit.
     pub severity: FindingSeverity,
+    /// File the finding is in, or a placeholder such as `<export>`.
     pub path: String,
+    /// What is wrong, for a person to read.
     pub message: String,
 }
 
 /// Aggregated audit outcome returned by [`audit_virtual_files`] or `audit_workspace` (native only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditReport {
+    /// Project scope the rules are applied for.
     pub scope: ProjectScope,
+    /// Number of files the audit was given.
     pub files_scanned: usize,
+    /// Everything the rules reported.
     pub findings: Vec<AuditFinding>,
 }
 
 impl AuditReport {
     /// Returns `true` when zero `Error`-severity findings occurred.
+    #[must_use]
     pub fn passed(&self) -> bool {
         !self
             .findings
@@ -61,8 +78,10 @@ impl AuditReport {
 /// Errors loading or parsing `spodeian-audit.toml` or walking workspace directories.
 #[derive(Debug, Error)]
 pub enum AuditError {
+    /// Reading a file or directory failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// `spodeian-audit.toml` is not a valid configuration.
     #[error("invalid spodeian-audit.toml configuration: {0}")]
     ConfigParse(#[from] toml::de::Error),
 }
@@ -71,9 +90,14 @@ pub enum AuditError {
 /// and optional expected version (also verified against `<NAME>_VERSION` constants in code).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyVersionCheck {
+    /// Name of the policy, also the prefix of its `<NAME>_VERSION` constant.
     pub name: String,
+    /// Route the app or site must link.
     pub route: String,
+    /// Path of the policy's markdown document.
     pub document_path: String,
+    /// Version the document must state; if unset, a `<NAME>_VERSION` constant in code must match
+    /// the version the document states.
     #[serde(default)]
     pub expected_version: Option<String>,
 }
@@ -82,21 +106,41 @@ pub struct PolicyVersionCheck {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuditConfig {
+    /// Project scope the rules are applied for.
     pub scope: ProjectScope,
+    /// Crate names or `prefix*` patterns allowed under any license in a commercial scope;
+    /// `workspace` waives the workspace license check.
     pub first_party_commercial_allow: Vec<String>,
+    /// Crates published as SDKs: they need a permissive license and must not depend on the
+    /// ecosystem's internal crates.
     pub public_sdk_crates: Vec<String>,
+    /// In a commercial scope, lets a crate itself declare an LGPL license.
     pub allow_dynamic_lgpl_on_desktop: bool,
+    /// Routes every project except a zero-income one must have.
     pub require_legal_routes: Vec<String>,
+    /// Checks that `Set-Cookie` headers in Rust code use `__Host-`, `HttpOnly` and `Secure`.
     pub essential_cookies_only: bool,
+    /// Reports known third-party trackers.
     pub ban_third_party_scripts: bool,
+    /// Reports `.set_inner_html(` calls, `inner_html=` not set from an upper-case constant, and
+    /// `'unsafe-inline'` or `'unsafe-eval'` in `_headers`.
     pub ban_runtime_inner_html: bool,
+    /// Requires the constant-time hardening feature where a cryptography dependency turns its
+    /// defaults off.
     pub require_constant_time_crypto: bool,
+    /// Requires a machine-readable AI-generated marker in export paths.
     pub require_ai_content_disclosure: bool,
+    /// Strings that count as such a marker, matched without regard to case.
     pub ai_disclosure_markers: Vec<String>,
+    /// Policies whose route, document and version are checked.
     pub require_policy_documents: Vec<PolicyVersionCheck>,
+    /// Reports unverified health and medical claims.
     pub lint_health_claims: bool,
+    /// Phrases that count as such a claim.
     pub banned_claim_phrases: Vec<String>,
+    /// Path prefixes the claim lint skips.
     pub claim_lint_ignore_paths: Vec<String>,
+    /// Reports a noncommercial workspace license in a commercial scope.
     pub check_workspace_license_consistency: bool,
 }
 
@@ -139,6 +183,7 @@ fn default_claim_lint_ignore_paths() -> Vec<String> {
 
 impl AuditConfig {
     /// Default hardened configuration matching a closed-source `CommercialForProfit` product.
+    #[must_use]
     pub fn commercial_default() -> Self {
         Self {
             scope: ProjectScope::CommercialForProfit,
@@ -168,6 +213,7 @@ impl AuditConfig {
 
     /// Hardened `CommercialForProfit` configuration enabling generative-AI export disclosure
     /// and marketing health-claim lints.
+    #[must_use]
     pub fn commercial_ai_default() -> Self {
         Self {
             require_ai_content_disclosure: true,
@@ -259,6 +305,7 @@ fn is_noncommercial_license_label(lic: &str) -> bool {
 }
 
 /// Extracts `MAJOR.MINOR[.PATCH]` from a policy document header line mentioning `version`.
+#[must_use]
 pub fn extract_policy_version(text: &str) -> Option<String> {
     for line in text.lines().take(60) {
         let lower = line.to_ascii_lowercase();
@@ -348,6 +395,7 @@ fn has_preceding_negation(line_lower: &str, match_byte_idx: usize) -> bool {
 /// Runs all enabled business-practice, license, AI disclosure, policy-alignment, health-claim,
 /// cookie/tracker, CSP/DOM, and secret checks over an in-memory map of
 /// `(relative_path -> utf8_content)`. Works on both native and `wasm32`.
+#[must_use]
 pub fn audit_virtual_files(files: &BTreeMap<String, String>, config: &AuditConfig) -> AuditReport {
     let mut findings = Vec::new();
     let sw_verifier = LicenseVerifier::software_and_weights_commercial_default();
@@ -810,10 +858,31 @@ fn audit_deploy_config(path: &str, content: &str, findings: &mut Vec<AuditFindin
 /// Recursively walks `root` on native platforms and runs [`audit_virtual_files`].
 #[cfg(not(target_arch = "wasm32"))]
 pub fn audit_workspace(root: &Path, config: &AuditConfig) -> Result<AuditReport, AuditError> {
+    Ok(audit_virtual_files(&read_workspace(root, false)?, config))
+}
+
+/// Runs [`audit_doc_truth`] over the files of the repository at `root`.
+///
+/// **Stability: Experimental**. **Contexts: native, build**.
+///
+/// # Errors
+///
+/// Returns [`AuditError::Io`] when a directory cannot be read.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn audit_doc_truth_workspace(
+    root: &Path,
+    config: &DocTruthConfig,
+) -> Result<Vec<AuditFinding>, AuditError> {
+    Ok(audit_doc_truth(&read_workspace(root, true)?, config))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_workspace(root: &Path, every_path: bool) -> Result<BTreeMap<String, String>, AuditError> {
     fn collect(
         base: &Path,
         dir: &Path,
-        out: &mut Vec<(String, std::path::PathBuf)>,
+        out: &mut Vec<(String, std::path::PathBuf, bool)>,
+        every_path: bool,
     ) -> Result<(), AuditError> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
@@ -827,35 +896,41 @@ pub fn audit_workspace(root: &Path, config: &AuditConfig) -> Result<AuditReport,
                 ) {
                     continue;
                 }
-                collect(base, &path, out)?;
-            } else if matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("toml" | "rs" | "html" | "js" | "ts" | "json" | "md")
-            ) || name_str == "_headers"
-            {
-                let rel = path
-                    .strip_prefix(base)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .to_string();
-                out.push((rel, path));
+                collect(base, &path, out, every_path)?;
+            } else {
+                let text = matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("toml" | "rs" | "html" | "js" | "ts" | "json" | "md")
+                ) || name_str == "_headers";
+                if text || every_path {
+                    let rel = path
+                        .strip_prefix(base)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .to_string();
+                    out.push((rel, path, text));
+                }
             }
         }
         Ok(())
     }
 
     let mut entries = Vec::new();
-    collect(root, root, &mut entries)?;
+    collect(root, root, &mut entries, every_path)?;
     let files: BTreeMap<String, String> =
-        spodeian_parallel::par_map_min(&entries, 16, |(rel, path)| {
-            std::fs::read_to_string(path)
-                .ok()
-                .map(|text| (rel.clone(), text))
+        spodeian_parallel::par_map_min(&entries, 16, |(rel, path, text)| {
+            if *text {
+                std::fs::read_to_string(path)
+                    .ok()
+                    .map(|text| (rel.clone(), text))
+            } else {
+                Some((rel.clone(), String::new()))
+            }
         })
         .into_iter()
         .flatten()
         .collect();
-    Ok(audit_virtual_files(&files, config))
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -1061,6 +1136,12 @@ mod tests {
 
         let report = audit_workspace(&root, &AuditConfig::commercial_default()).unwrap();
         assert!(report.passed(), "{:?}", report.findings);
+        std::fs::write(root.join("run.sh"), "").unwrap();
+        std::fs::write(root.join("README.md"), "[ok](run.sh) [gone](missing.md)\n").unwrap();
+        let findings = audit_doc_truth_workspace(&root, &DocTruthConfig::public_repo()).unwrap();
+        let broken: Vec<_> = findings.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(broken.len(), 1, "{broken:?}");
+        assert!(broken[0].contains("missing.md"), "{broken:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

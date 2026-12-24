@@ -28,3 +28,12 @@ if constraints.is_mobile {
     // Switch to single-column stacked layout
 }
 ```
+
+## Features
+
+- `persist`: `undo`, `UndoStack` and `site::storage_panel`.
+- `telemetry`: the log viewer and telemetry dashboard.
+- `dyslexia-font` (default): embeds Atkinson Hyperlegible for the `site` kit's dyslexia mode. The
+  font is © Braille Institute of America under the [SIL Open Font License
+  1.1](assets/AtkinsonHyperlegible-OFL.txt); ship that notice with an app that includes it.
+- `site`, `accesskit`, `surface`: the site kit adapter, AccessKit wiring and the in-page runner.

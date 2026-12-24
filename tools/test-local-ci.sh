@@ -248,6 +248,15 @@ git add -A && git commit -qm settings
 base=$(git rev-parse HEAD)
 judged() { [ "$(bash tools/coverage.sh judged "$base")" = "$1" ] || fail "$2"; }
 judged no "nothing changed has no figure to meet"
+mkdir -p "$tmp/t/llvm-cov-target" && bash tools/coverage.sh clean "$tmp/t" && [ ! -d "$tmp/t/llvm-cov-target" ] ||
+  fail "an untagged coverage folder is removed"
+mkdir -p "$tmp/t/llvm-cov-target" && touch "$tmp/t/llvm-cov-target/CACHEDIR.TAG" && bash tools/coverage.sh clean "$tmp/t" &&
+  [ -d "$tmp/t/llvm-cov-target" ] || fail "a tagged one is kept"
+printf '#[cfg(unix)]\n  #![allow(dead_code)]\n#[must_use]\n' >a/src/attr.rs && git add -N a/src/attr.rs
+judged no "a lone attribute is nothing to run"
+echo '#[inline] fn f() {}' >>a/src/attr.rs
+judged yes "but code after one is"
+git rm -qf a/src/attr.rs
 mkdir -p a/tests && echo 'fn t() {}' >a/tests/only.rs && git add -N a/tests/only.rs
 judged no "nor does a change to tests alone"
 echo 'fn s() {}' >c/src/s.rs && git add -N c/src/s.rs

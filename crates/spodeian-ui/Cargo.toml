@@ -1,26 +1,33 @@
 [package]
 name = "spodeian-ui"
-version = "1.5.0"
+version = "2.0.0"
 authors.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
+# The embedded Atkinson Hyperlegible font (assets/) is under OFL-1.1.
+license = "PolyForm-Noncommercial-1.0.0 AND OFL-1.1"
 description = "Universal egui shell components: responsive layout ScreenConstraints, display-Hz ReactiveFramePacer, WCAG AAA theme engine, and accessibility presets"
 repository.workspace = true
 readme = "README.md"
 
 [dependencies]
 egui = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-spodeian-tokens = { workspace = true }
-spodeian-telemetry = { workspace = true }
-spodeian-web-utils = { workspace = true }
-spodeian-persist = { workspace = true }
+serde_json = { workspace = true, features = ["std"], optional = true }
+spodeian-tokens = { workspace = true, features = ["std", "serde"] }
+spodeian-telemetry = { workspace = true, optional = true }
+spodeian-persist = { workspace = true, optional = true }
 web-time = { workspace = true }
 spodeian-site = { workspace = true, optional = true }
 egui-focus-recovery = { version = "0.38", optional = true }
 
 [features]
+default = ["dyslexia-font"]
+# Embeds Atkinson Hyperlegible (54 KB) for the site kit's dyslexia mode.
+dyslexia-font = []
+# `undo`, `UndoStack` and `site::storage_panel`, over `spodeian-persist`.
+persist = ["dep:spodeian-persist"]
+# The log viewer and telemetry dashboard, over `spodeian-telemetry`.
+telemetry = ["dep:spodeian-telemetry", "dep:serde_json"]
 # The site kit's egui adapter.
 site = ["dep:spodeian-site"]
 # `web::install_accesskit`.
@@ -38,7 +45,12 @@ workspace = true
 module_missing = "warn"
 struct_missing = "warn"
 
+[dev-dependencies]
+# So that `cargo test --workspace` covers the gated modules without `--all-features`.
+spodeian-ui = { path = ".", features = ["persist", "telemetry"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+spodeian-telemetry = { workspace = true, features = ["web"], optional = true }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow"], optional = true }
 egui-web-accesskit = { version = "0.38", optional = true }
 wasm-bindgen = { workspace = true, optional = true }

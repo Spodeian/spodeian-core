@@ -24,7 +24,18 @@ use std::{future::Future, pin::Pin};
 
 use http::{HeaderValue, StatusCode, header};
 
+use crate::SiteError;
 use crate::manifest::{ApiRoute, Auth, Method, SiteManifest, Trust};
+
+/// Records why a request failed for whoever runs the site. The visitor is told only that it did,
+/// so a store that logs nothing itself still leaves its cause here.
+#[allow(clippy::print_stderr)] // The fallback log itself; a subscriber may not be installed.
+fn log_failure(what: &str, why: &SiteError) {
+    #[cfg(target_arch = "wasm32")]
+    worker::console_error!("{what}: {why}");
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("{what}: {why}");
+}
 
 /// A request as handlers see it.
 pub type Request = http::Request<Vec<u8>>;
@@ -255,7 +266,7 @@ impl Router {
             Ok(None) => return Some(Err(missing())),
             Err(error) => {
                 // The store's own message may name internals; visitors get a fixed one.
-                let _ = error;
+                log_failure("published files", &error);
                 return Some(Err(Problem::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "Published files are unavailable. Try again shortly.",

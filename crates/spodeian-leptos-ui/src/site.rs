@@ -6,6 +6,11 @@
 //!
 //! **Contexts: build | browser**
 
+// `view!` always uses what a component returns, and `#[component]` drops the attribute.
+#![allow(clippy::must_use_candidate)]
+// `#[component]` generates props structs that cannot carry docs; the components are documented.
+#![allow(missing_docs)]
+
 use leptos::prelude::*;
 use leptos_meta::{Link, Meta, Script, Title};
 use spodeian_site::manifest::{Block, LinkGroup, Nav, NoticeKind, PageDef, SiteKind, SiteManifest};

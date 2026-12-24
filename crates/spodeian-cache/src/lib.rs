@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Preferential Multi-Tier Caching & Persistence Engine (`spodeian-cache`).
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -7,15 +8,19 @@
 //! - **IndexedDB (`idb`)**: Dedicated to structured, relational, transaction-safe records (user states, incremental OHLCV ticks, factor loadings, replay memories).
 //! - **LocalStorage**: Dedicated to fast, synchronous configuration toggles (< 16 KB).
 //! - **Native CAS**: Cryptographic Content-Addressed Storage (SHA-256) for native desktop and mobile.
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub mod async_tiered;
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub mod preferential_store;
 pub mod tiered_memory;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod web;
 
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub use async_tiered::AsyncTieredStore;
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web"))]
 pub use preferential_store::PreferentialStore;
 
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
@@ -29,20 +34,28 @@ use thiserror::Error;
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Error, Debug)]
 pub enum CacheError {
+    /// Reading or writing the filesystem failed.
     #[error("I/O failure: {0}")]
     Io(#[from] std::io::Error),
+    /// A value or its metadata could not be turned into or read from JSON.
     #[error("Serialization failure: {0}")]
     Serialization(#[from] serde_json::Error),
     #[error(
         "Cryptographic tamper detected for key '{key}': expected {expected}, computed {computed}"
     )]
+    /// Stored bytes no longer match their recorded hash.
     TamperDetected {
+        /// Key of the entry.
         key: String,
+        /// SHA-256 recorded when the entry was stored.
         expected: String,
+        /// SHA-256 of the bytes read back.
         computed: String,
     },
+    /// No entry has this key.
     #[error("Item not found: {0}")]
     NotFound(String),
+    /// A browser storage API failed.
     #[error("Browser storage failure: {0}")]
     BrowserStorage(String),
 }
@@ -63,7 +76,8 @@ pub enum StorageTier {
 
 impl StorageTier {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-    pub fn label(self) -> &'static str {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
         match self {
             Self::CacheApi => "Cache API (Immutable Binary Tier)",
             Self::IndexedDb => "IndexedDB (Structured Relational Tier)",
@@ -77,11 +91,17 @@ impl StorageTier {
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheMetadata {
+    /// Key of the entry.
     pub key: String,
+    /// SHA-256 of the stored bytes, in hex.
     pub sha256_hash: String,
+    /// Size of the stored bytes.
     pub byte_size: usize,
+    /// Where the entry is stored.
     pub tier: StorageTier,
+    /// MIME type the entry was stored with.
     pub content_type: String,
+    /// Whether the content never changes under this key.
     pub is_immutable: bool,
 }
 
@@ -97,7 +117,9 @@ impl PreferentialRouter {
     /// 2. Immutable assets (`.safetensors`, `.wasm`, `.parquet`) $\to$ `CacheApi` / `NativeCas`.
     /// 3. Structured relational models $\to$ `IndexedDb`.
     /// 4. Tiny config flags $< 16\text{ KB}$ $\to$ `LocalStorage`.
+    #[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn determine_tier(
         size_bytes: usize,
         content_type: &str,
@@ -143,6 +165,7 @@ impl ContentAddressedStorage {
 
     /// Computes the cryptographic SHA-256 hash of bytes.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn compute_sha256(data: &[u8]) -> String {
         let mut hasher = Sha256::new();
         hasher.update(data);
@@ -206,6 +229,7 @@ impl ContentAddressedStorage {
 
     /// Checks if a given content hash exists in the cache.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn contains(&self, hash: &str) -> bool {
         self.root_dir.join(hash).exists()
     }
@@ -257,6 +281,7 @@ impl ContentAddressedStorage {
 
     /// Returns the content hash `name` points at, if the reference exists.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn resolve_name(&self, name: &str) -> Option<String> {
         std::fs::read_to_string(self.ref_path(name))
             .ok()

@@ -14,6 +14,7 @@
 //!
 //! **Stability: Experimental** · **Contexts: build | worker | native**
 
+use crate::SiteError;
 use std::rc::Rc;
 
 use http::{StatusCode, header};
@@ -269,7 +270,6 @@ impl<P: PublishStore + 'static> Uploads<P> {
             .and_then(|v| v.to_str().ok());
         let image = check(request.body(), claimed, &self.limits)?;
         let folder = folder(&who.user);
-        let storage = |e: String| Problem::new(StatusCode::SERVICE_UNAVAILABLE, e);
         // shortcut: list-then-put, so parallel uploads can overshoot `max_files` by the number
         // in flight; upgrade to a D1 counter if the quota must be exact.
         let held = self.files.list(&folder).await.map_err(storage)?;
@@ -330,11 +330,14 @@ impl<P: PublishStore + 'static> UserData for Rc<Uploads<P>> {
         "uploads"
     }
 
-    fn export<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+    fn export<'a>(
+        &'a self,
+        user: &'a str,
+    ) -> LocalFuture<'a, Result<serde_json::Value, SiteError>> {
         Box::pin(async move { Ok(serde_json::json!(self.files.list(&folder(user)).await?)) })
     }
 
-    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             for key in self.files.list(&folder(user)).await? {
                 self.files.delete(&key).await?;
@@ -342,6 +345,15 @@ impl<P: PublishStore + 'static> UserData for Rc<Uploads<P>> {
             Ok(())
         })
     }
+}
+
+/// The store's own message is logged, never shown to the visitor.
+fn storage(why: SiteError) -> Problem {
+    super::log_failure("uploads", &why);
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Uploads are not available right now.",
+    )
 }
 
 #[cfg(test)]
@@ -654,5 +666,12 @@ mod tests {
         block(uploads.erase("id-alice")).unwrap();
         assert_eq!(send(&router, "GET", &first, "", "x", vec![]).0, 404);
         assert_eq!(files.keys().len(), 1, "only bob's remains");
+    }
+
+    #[test]
+    fn a_failing_store_is_not_described_to_the_visitor() {
+        let problem = storage(SiteError::backend("table users is locked"));
+        assert_eq!(problem.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!problem.detail.contains("users"), "{}", problem.detail);
     }
 }

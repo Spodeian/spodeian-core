@@ -5,6 +5,114 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-24
+
+Breaking changes, so cache, telemetry, tokens, ui and web-utils go to 2.0.0, export to 3.0.0, and
+persist, site and leptos-ui to the next 0.x minor. Parallel gains a feature (1.2.0); audit and
+provenance only add to their APIs.
+
+### Added (docs)
+
+- `docs/MIGRATING.md`: how to move a hydrated Leptos site onto the kit.
+
+### Breaking
+
+- `spodeian-ui`'s license field is now `PolyForm-Noncommercial-1.0.0 AND OFL-1.1`, for the
+  embedded font. A dependent's `cargo deny` fails until its `deny.toml` has the exception
+  `{ crate = "spodeian-ui", allow = ["OFL-1.1"] }`.
+- `spodeian-site`'s server traits and methods (stores, `Mailer`, `Outbox`, `Turnstile`, replay
+  store, data holders, `Accounts::new`) return `SiteError` where they returned `String`. Implement
+  them with `SiteError::backend(cause)`.
+- A failing profile, moderation or upload store no longer shows its own error message to the
+  visitor; they see a fixed sentence, and the message is logged by the store.
+- Parameter order: `spodeian_site::web::apply_for_site(site, prefs)` and
+  `spodeian_ui::render_telemetry_dashboard_modal(ctx, data, open)`.
+- `spodeian-persist` has one `SaveOutcome`: `WebStateStore::take_outcome` now reports
+  `Failed(StorageError)`, with a full quota as `StorageError::QuotaExceeded`, so its message text
+  differs. It is no longer
+  `Clone` or `PartialEq`.
+- `LazyFile::set_content` returns `ExportError`, and the fallback parser given to
+  `deserialize_with_fallback` returns `StorageError`.
+- Pure functions across the workspace are `#[must_use]`, so ignoring a result now warns.
+- `ThemeMode`, `ColorblindMode`, `MotionPreference` and `SpectrogramColormap` are now written in
+  kebab-case (`"high-contrast-dark"`). The old PascalCase names are still read, so saved state
+  loads, but a build on 5.x cannot read what 6.0 saves.
+- `spodeian_site::build::{Report, Finding}` hold `Cow<'static, str>` where they held `&'static str`,
+  implement `Deserialize`, and are `#[non_exhaustive]`.
+- `spodeian-web-utils`' `pwa` placeholder scan (`PLACEHOLDER_ATTR`, `PlaceholderMatch`,
+  `find_placeholders`, `check_placeholders`) is gone: use `spodeian_site::guard`, which also reports
+  an unterminated attribute. Its `check_placeholders` takes `(name, html)` pairs and only returns
+  what it found, so a caller must read its own files and fail a production build itself.
+- `CliAccessibility::new(plain, json, no_color_flag)` is now
+  `CliAccessibility { plain, json, no_color: no_color_flag }.resolve()`.
+- `spodeian_leptos_ui::generate_json_ld_webapp` takes a `WebApp` with named fields.
+- `export_to_csv`, `export_to_tsv` and `AsyncTieredStore`'s `get_many` and `remove_many` accept any
+  string-like slices. A call that passes a literal empty slice may now need its type written.
+- Browser code is behind a `web` feature in `spodeian-web-utils`, `spodeian-cache` and
+  `spodeian-telemetry`. Turn it on if a wasm32 crate calls their browser functions or wants console
+  logging and panic reports. `spodeian-persist` and `spodeian-ui` turn on what they use, as do
+  `spodeian-leptos-ui`'s `hydrate` and `csr`.
+- On wasm32 without `web` these are gone: `PreferentialStore`, `AsyncTieredStore` and the
+  `spodeian_cache::web` module; `spodeian-web-utils`' download, clipboard and Tauri functions,
+  `RuntimeTarget::detect`, `is_wasm_browser`, `has_webgpu_support` and `hardware_concurrency`.
+  `init_telemetry` still runs, but writes no console output or panic report, including in a Worker.
+- `spodeian-web-utils`' `pwa` module and `spodeian-export`'s `Directory` and `LazyFile` need the new
+  `build` feature.
+- `spodeian-leptos-ui` no longer depends on `spodeian-persist` or `spodeian-web-utils`, which it did
+  not use.
+- `spodeian-ui`'s `undo`, `UndoStack` and `site::storage_panel` need the new `persist` feature; its
+  `log_viewer` and `telemetry_modal` need `telemetry`. The crate no longer depends on
+  `spodeian-web-utils` or `serde`, and turns on `spodeian-telemetry/web` only with `telemetry`.
+  The dashboard's copy button now uses egui's clipboard, so it also works in native apps.
+- `spodeian-leptos-ui`'s `TelemetrySummary` and `telemetry_kpi_cards` need the new `telemetry`
+  feature.
+- `spodeian-site` pulls `tokio` only with the new `rt` feature (which `native` turns on). Without it,
+  only `rt::now` and `rt::Instant` exist outside wasm32.
+- `spodeian-site` is `no_std` (with `alloc`) without its new default `std` feature. If you turn
+  default features off and use `rt`, ask for `std` or `rt`; serde impls are behind the new default
+  `serde` feature.
+- `spodeian-tokens`' serde impls are behind a default-on `serde` feature. Ask for it if you turn
+  default features off.
+
+### Changed
+
+- Functions across the workspace that can be `const` now are.
+- Every public item is documented, and each crate denies `missing_docs`.
+- `cargo spodeian-audit --doc-truth <public|private|template>` runs the documentation checks,
+  also available as `audit_doc_truth_workspace`.
+- Every crate now states its minimum Rust version (`rust-version = "1.98.1"`).
+- Shared dependencies (`serde`, `serde_json`, `thiserror`, `tracing`, `sha2`) no longer turn their
+  default features on for the whole workspace; each crate asks for what it needs. `tracing`'s
+  `attributes` feature is no longer switched on for you; ask for it if you use `#[instrument]`.
+- `spodeian-parallel` has a `std` feature, implied by `parallel`. The crate is `no_std` without it.
+
+### Fixed
+
+- `tools/merge.sh` blocks on any latest review verdict other than `pass`. Before, a `fail`
+  comment was ignored.
+- A published-file store that fails is now logged.
+- The coverage gate no longer asks for tests of a changed attribute line, and removes a coverage build
+  folder that cargo cannot clean instead of counting its stale results.
+- `spodeian-export` builds with `safetensors` or `jsonl` on its own; `safetensors` did not compile
+  at all.
+- `tools/merge.sh` reads and comments on pull requests through GitHub's REST API, so it runs where
+  GraphQL is blocked (cloud agent sessions). It reads every page of comments and reviews.
+
+### Added
+
+- `spodeian-ui`'s `dyslexia-font` feature, on by default, embeds Atkinson Hyperlegible (54 KB,
+  SIL OFL 1.1): with the `site` kit, dyslexia mode now changes the proportional font too.
+- Newly issued sign-in links and session tokens in `spodeian_site::server` are held in a wrapper
+  that is zeroed on drop and redacts `Debug`; the in-memory session lookup compares in constant
+  time.
+- `RattDictionary`'s getters and `LedgerRecord::is_tombstoned` are `const fn`.
+- `spodeian-tokens` has `normalize_shortcut_hint` and `detect_shortcut_conflicts`; the egui and
+  Leptos kits now share them.
+- `CliAccessibility` implements `Default`.
+- `estimate_storage_quota` and `request_storage_persistence` also answer in a Web Worker.
+- `trigger_text_download_or_log`, `trigger_binary_download_or_log` and `copy_to_clipboard_or_log`
+  in `spodeian-web-utils`. The old names stay.
+
 ## [5.2.0] - 2026-12-23
 
 New API in most crates. `spodeian-parallel` is 1.1.0, `spodeian-tokens` and `spodeian-telemetry` 1.3.0,

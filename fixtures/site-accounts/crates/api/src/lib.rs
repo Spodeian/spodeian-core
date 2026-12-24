@@ -4,6 +4,7 @@
 use shared::SITE;
 use std::rc::Rc;
 
+use spodeian_site::SiteError;
 use spodeian_site::server::{
     D1Accounts, D1Moderation, D1Profiles, KvOutbox, Limits, Moderation, Outbox, Passkeys,
     PreviewMailer, Profiles, R2Published, Router, Turnstile, Uploads, mode, serve,
@@ -14,7 +15,7 @@ use worker::{Context, Env, HttpRequest, HttpResponse, event};
 struct TestTurnstile;
 
 impl Turnstile for TestTurnstile {
-    async fn verify(&self, token: &str, _ip: Option<&str>) -> Result<bool, String> {
+    async fn verify(&self, token: &str, _ip: Option<&str>) -> Result<bool, SiteError> {
         Ok(token == "ok")
     }
 }
@@ -26,7 +27,7 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
         let mails = KvOutbox(env.kv("OUTBOX")?)
             .list()
             .await
-            .map_err(worker::Error::RustError)?;
+            .map_err(|why| worker::Error::RustError(why.to_string()))?;
         let text = mails.first().map_or("", |mail| mail.text.as_str());
         return worker::Response::ok(text)?.try_into();
     }
@@ -45,7 +46,7 @@ async fn fetch(request: HttpRequest, env: Env, _ctx: Context) -> worker::Result<
         D1Accounts(env.d1("DB")?),
         Some(TestTurnstile),
     )
-    .map_err(worker::Error::RustError)?
+    .map_err(|why| worker::Error::RustError(why.to_string()))?
     .email_links(
         "hello@club.test",
         "/sign-in",

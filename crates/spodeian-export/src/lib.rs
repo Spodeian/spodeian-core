@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Universal serialization, columnar table parsing, and multi-format export engine.
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -13,6 +14,7 @@
 
 #[cfg(all(feature = "audio-wav", feature = "json"))]
 pub mod audio_meta;
+#[cfg(feature = "build")]
 pub mod dir_walk;
 #[cfg(feature = "jsonl")]
 pub mod jsonl;
@@ -29,6 +31,7 @@ pub use audio_meta::{
     encode_id3v24_tag, encode_vorbis_comment_block, extract_wav_metadata,
     parse_c2pa_jumbf_manifest,
 };
+#[cfg(feature = "build")]
 pub use dir_walk::{Directory, LazyFile};
 #[cfg(feature = "jsonl")]
 pub use jsonl::{export_to_jsonl, import_from_jsonl_bounded};
@@ -44,9 +47,14 @@ pub use zip_archive::{pack_zip_entries, unpack_zip_bounded};
 /// Strict decompression and entry-count bounds preventing archive/zlib bombs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArchiveUnpackLimits {
+    /// Largest allowed ratio of unpacked to packed size, checked for each entry over 1 KiB
+    /// unpacked.
     pub max_compression_ratio: f64,
+    /// Largest allowed unpacked size of the whole archive.
     pub max_total_bytes: u64,
+    /// Largest allowed unpacked size of one entry.
     pub max_entry_bytes: u64,
+    /// Largest allowed number of entries.
     pub max_entries: usize,
 }
 
@@ -61,6 +69,7 @@ impl Default for ArchiveUnpackLimits {
     }
 }
 
+#[cfg(any(feature = "json", feature = "bson"))]
 use serde::{Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
@@ -68,48 +77,68 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum ExportError {
-    #[cfg(feature = "json")]
+    /// JSON could not be written or read.
+    #[cfg(any(feature = "json", feature = "jsonl"))]
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// BSON could not be written.
     #[cfg(feature = "bson")]
     #[error("BSON serialization error: {0}")]
     BsonSer(#[from] bson::ser::Error),
 
+    /// BSON could not be read.
     #[cfg(feature = "bson")]
     #[error("BSON deserialization error: {0}")]
     BsonDe(#[from] bson::de::Error),
 
+    /// SafeTensors data could not be written or read.
     #[cfg(feature = "safetensors")]
     #[error("SafeTensors error: {0}")]
     SafeTensors(String),
 
+    /// CSV or TSV input was not valid.
     #[error("CSV parse error: {0}")]
     Csv(String),
 
+    /// Audio data or settings were not valid.
     #[error("Audio format error: {0}")]
     Audio(String),
 
+    /// Reading or writing failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// Unpacking would pass a size, ratio or entry-count limit.
     #[error("Decompression limit exceeded: {0}")]
     DecompressionLimitExceeded(String),
 
+    /// The archive is malformed or unsupported, or too large for ZIP.
     #[error("Invalid archive structure: {0}")]
     InvalidArchive(String),
 
+    /// An entry's path would escape the destination.
     #[error("Unsafe archive entry path: {0}")]
     UnsafeArchivePath(String),
 
+    /// File content was already set, or set as the other kind (text or binary).
+    #[error("cannot set file content: {0}")]
+    ContentAlreadySet(&'static str),
+
+    /// The bytes are not a valid PNG.
     #[error("Invalid PNG structure: {0}")]
     InvalidPng(String),
 
+    /// The image is larger than allowed.
     #[error("Image dimensions {width}x{height} exceed limit {max_width}x{max_height}")]
     ImageDimensionsExceeded {
+        /// Width of the image, in pixels.
         width: u32,
+        /// Height of the image, in pixels.
         height: u32,
+        /// Largest width allowed.
         max_width: u32,
+        /// Largest height allowed.
         max_height: u32,
     },
 }
@@ -130,6 +159,7 @@ pub enum ExportError {
 /// assert_eq!(escape_csv_field("quote: \"hi\""), "\"quote: \"\"hi\"\"\"");
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[must_use]
 pub fn escape_csv_field(field: &str) -> String {
     if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
         let escaped = field.replace('"', "\"\"");
@@ -150,6 +180,7 @@ pub fn escape_csv_field(field: &str) -> String {
 /// assert_eq!(fields, vec!["AAPL", "150.25", "New York, USA"]);
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[must_use]
 pub fn parse_csv_line(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut current = String::new();
@@ -184,6 +215,7 @@ pub fn parse_csv_line(line: &str) -> Vec<String> {
 
 /// Zero-copy optimized CSV line parsing returning borrowed slices whenever unquoted.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[must_use]
 pub fn parse_csv_line_borrowed<'a>(line: &'a str) -> Vec<std::borrow::Cow<'a, str>> {
     if !line.contains('"') {
         return line
@@ -225,14 +257,26 @@ pub fn parse_csv_line_borrowed<'a>(line: &'a str) -> Vec<std::borrow::Cow<'a, st
 
 /// Serializes headers and tabular string rows into standard RFC 4180 CSV text.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-pub fn export_to_csv(headers: &[&str], rows: &[Vec<String>]) -> String {
+pub fn export_to_csv<H, R, S>(headers: &[H], rows: &[R]) -> String
+where
+    H: AsRef<str>,
+    R: AsRef<[S]>,
+    S: AsRef<str>,
+{
     let mut out = String::new();
-    let header_line: Vec<String> = headers.iter().map(|&h| escape_csv_field(h)).collect();
+    let header_line: Vec<String> = headers
+        .iter()
+        .map(|h| escape_csv_field(h.as_ref()))
+        .collect();
     out.push_str(&header_line.join(","));
     out.push('\n');
 
     for row in rows {
-        let line: Vec<String> = row.iter().map(|f| escape_csv_field(f)).collect();
+        let line: Vec<String> = row
+            .as_ref()
+            .iter()
+            .map(|f| escape_csv_field(f.as_ref()))
+            .collect();
         out.push_str(&line.join(","));
         out.push('\n');
     }
@@ -255,16 +299,28 @@ pub fn parse_csv_table(csv_content: &str) -> Result<(Vec<String>, Vec<Vec<String
     Ok((headers, rows))
 }
 
+fn push_tsv_line<S: AsRef<str>>(out: &mut String, fields: &[S]) {
+    for (i, field) in fields.iter().enumerate() {
+        if i > 0 {
+            out.push('\t');
+        }
+        out.push_str(field.as_ref());
+    }
+    out.push('\n');
+}
+
 /// Serializes headers and tabular rows into Tab-Separated Values (TSV).
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-pub fn export_to_tsv(headers: &[&str], rows: &[Vec<String>]) -> String {
+pub fn export_to_tsv<H, R, S>(headers: &[H], rows: &[R]) -> String
+where
+    H: AsRef<str>,
+    R: AsRef<[S]>,
+    S: AsRef<str>,
+{
     let mut out = String::new();
-    out.push_str(&headers.join("\t"));
-    out.push('\n');
-
+    push_tsv_line(&mut out, headers);
     for row in rows {
-        out.push_str(&row.join("\t"));
-        out.push('\n');
+        push_tsv_line(&mut out, row.as_ref());
     }
     out
 }
@@ -282,6 +338,7 @@ pub fn export_to_json<T: Serialize>(data: &T) -> Result<String, ExportError> {
 
 /// Escapes HTML/XML special characters (`&`, `<`, `>`, `"`, `'`) for safe embedding in SVG and HTML reports.
 #[doc = "**Stability: Stable** — HTML/SVG text escaping utility"]
+#[must_use]
 pub fn escape_html(input: &str) -> String {
     let mut escaped = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -379,7 +436,7 @@ pub fn export_tensors_to_safetensors(
         views.insert(name.to_string(), view);
     }
 
-    safetensors::serialize(&views, &None).map_err(|e| ExportError::SafeTensors(format!("{e}")))
+    safetensors::serialize(&views, None).map_err(|e| ExportError::SafeTensors(format!("{e}")))
 }
 
 #[cfg(feature = "safetensors")]

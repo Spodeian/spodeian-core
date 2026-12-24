@@ -18,6 +18,7 @@ impl<T: Clone> Default for UndoStack<T> {
 
 impl<T: Clone> UndoStack<T> {
     /// Creates an empty undo/redo stack keeping up to `max_history` undo states (at least 1).
+    #[must_use]
     pub fn new(max_history: usize) -> Self {
         Self {
             max_history: max_history.max(1),
@@ -53,22 +54,26 @@ impl<T: Clone> UndoStack<T> {
     }
 
     /// Returns `true` if at least one state is available to undo.
+    #[must_use]
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
 
     /// Returns `true` if at least one state is available to redo.
-    pub fn can_redo(&self) -> bool {
+    #[must_use]
+    pub const fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
     }
 
     /// Number of stored undo steps.
+    #[must_use]
     pub fn undo_len(&self) -> usize {
         self.undo_stack.len()
     }
 
     /// Number of stored redo steps.
-    pub fn redo_len(&self) -> usize {
+    #[must_use]
+    pub const fn redo_len(&self) -> usize {
         self.redo_stack.len()
     }
 

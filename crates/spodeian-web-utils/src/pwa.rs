@@ -10,86 +10,9 @@ use std::path::{Path, PathBuf};
 /// Placeholder replaced in `_headers` with `'sha256-...'` hashes of inline `<script>` tags.
 pub const CSP_PLACEHOLDER: &str = "__INLINE_SCRIPT_HASHES__";
 
-/// HTML attribute marking unresolved draft placeholder sections caught during static site builds.
-pub const PLACEHOLDER_ATTR: &str = "data-spodeian-placeholder";
-
-/// Recorded occurrence of an unresolved `data-spodeian-placeholder` section inside a rendered page.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlaceholderMatch {
-    /// Path to the HTML file containing the placeholder.
-    pub file: PathBuf,
-    /// Human-readable label from the `data-spodeian-placeholder` attribute value.
-    pub label: String,
-}
-
-/// Extracts all `data-spodeian-placeholder="..."` attribute values from `html`.
-pub fn find_placeholders(html: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut rest = html;
-    while let Some(pos) = rest.find(PLACEHOLDER_ATTR) {
-        let after_attr = &rest[pos + PLACEHOLDER_ATTR.len()..];
-        let trimmed = after_attr.trim_start();
-        let Some(after_eq) = trimmed.strip_prefix('=') else {
-            rest = after_attr;
-            continue;
-        };
-        let after_eq = after_eq.trim_start();
-        let quote = match after_eq.as_bytes().first().copied() {
-            Some(b'"') => '"',
-            Some(b'\'') => '\'',
-            _ => {
-                found.push("Unresolved placeholder".to_string());
-                rest = after_eq;
-                continue;
-            }
-        };
-        let inner = &after_eq[1..];
-        let Some(end) = inner.find(quote) else {
-            break;
-        };
-        let label = inner[..end].trim();
-        found.push(if label.is_empty() {
-            "Unresolved placeholder".to_string()
-        } else {
-            label.to_string()
-        });
-        rest = &inner[end + 1..];
-    }
-    found
-}
-
-/// Scans rendered `pages` for [`PLACEHOLDER_ATTR`]. Returns `Ok(matches)` in preview/dev mode
-/// (`strict == false`), or `Err` listing every match in production (`strict == true`).
-pub fn check_placeholders(
-    pages: &[PathBuf],
-    strict: bool,
-) -> Result<Vec<PlaceholderMatch>, String> {
-    let mut matches = Vec::new();
-    for page in pages {
-        let html = std::fs::read_to_string(page)
-            .map_err(|e| format!("failed to read {}: {e}", page.display()))?;
-        for label in find_placeholders(&html) {
-            matches.push(PlaceholderMatch {
-                file: page.clone(),
-                label,
-            });
-        }
-    }
-    if strict && !matches.is_empty() {
-        let details = matches
-            .iter()
-            .map(|m| format!("{}: {}", m.file.display(), m.label))
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(format!(
-            "unresolved draft placeholders in production build: {details}"
-        ));
-    }
-    Ok(matches)
-}
-
 /// Extracts Base64-encoded SHA-256 digests of every non-empty inline `<script>` body in `html`
 /// (skipping external scripts that carry a `src=` attribute).
+#[must_use]
 pub fn inline_script_hashes(html: &str) -> Vec<String> {
     let mut hashes = Vec::new();
     let mut rest = html;
@@ -115,6 +38,7 @@ pub fn inline_script_hashes(html: &str) -> Vec<String> {
 
 /// Maps a static output file under `site_root` to its normalized URL path for service-worker
 /// precaching, or `None` if the file should not be precached (`sw.js`, `_headers`, `.ts`, `.txt`).
+#[must_use]
 pub fn precache_url(site_root: &Path, file: &Path) -> Option<String> {
     let relative = file.strip_prefix(site_root).ok()?;
     let path = relative
@@ -221,6 +145,7 @@ pub fn populate_service_worker(site_root: &Path) -> std::io::Result<Option<Strin
 }
 
 /// Returns every `.html` file under `dir`, sorted deterministically.
+#[must_use]
 pub fn html_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -240,6 +165,7 @@ pub fn html_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Removes the per-render nonce added by SSR frameworks (`leptos_axum`) from `html` and normalizes
 /// any nonce-based `crossorigin` attributes on modulepreload links to `"anonymous"`.
+#[must_use]
 pub fn remove_nonce(html: &str) -> String {
     const MARKER: &str = " nonce=\"";
     let Some(start) = html.find(MARKER) else {
@@ -309,6 +235,7 @@ pub fn finalise_static_site(
 }
 
 /// Generates a deterministic XML sitemap (`sitemap.xml`) from `(path, priority)` route tuples.
+#[must_use]
 pub fn generate_sitemap_xml(base_url: &str, routes: &[(&str, &str)]) -> String {
     let base = base_url.trim_end_matches('/');
     let mut xml = String::from(
@@ -330,12 +257,14 @@ pub fn generate_sitemap_xml(base_url: &str, routes: &[(&str, &str)]) -> String {
 }
 
 /// Generates a `robots.txt` directive advertising `base_url/sitemap.xml`.
+#[must_use]
 pub fn generate_robots_txt(base_url: &str) -> String {
     let base = base_url.trim_end_matches('/');
     format!("User-agent: *\nAllow: /\nSitemap: {base}/sitemap.xml\n")
 }
 
 /// Generates `robots.txt`, disallowing all crawling when `noindex` is `true`.
+#[must_use]
 pub fn generate_robots_txt_with_noindex(base_url: &str, noindex: bool) -> String {
     if noindex {
         "User-agent: *\nDisallow: /\n".to_string()
@@ -345,6 +274,7 @@ pub fn generate_robots_txt_with_noindex(base_url: &str, noindex: bool) -> String
 }
 
 /// Idempotently inserts `X-Robots-Tag: noindex, nofollow` under the top-level `/*` `_headers` rule.
+#[must_use]
 pub fn apply_noindex_header(headers: &str) -> String {
     if headers.contains("X-Robots-Tag:") {
         return headers.to_string();
@@ -529,27 +459,5 @@ mod tests {
         let updated = apply_noindex_header(headers);
         assert!(updated.contains("/*\n  X-Robots-Tag: noindex, nofollow\n  X-Frame-Options:"));
         assert_eq!(apply_noindex_header(&updated), updated);
-    }
-
-    #[test]
-    fn placeholder_check_warns_in_dev_and_fails_in_production() {
-        let dir = tempfile::tempdir().unwrap();
-        let page = dir.path().join("index.html");
-        std::fs::write(
-            &page,
-            r#"<section data-spodeian-placeholder="Client testimonials pending"><p>TBD</p></section>"#,
-        )
-        .unwrap();
-
-        let dev_matches = check_placeholders(std::slice::from_ref(&page), false).unwrap();
-        assert_eq!(dev_matches.len(), 1);
-        assert_eq!(dev_matches[0].label, "Client testimonials pending");
-
-        let prod_err = check_placeholders(&[page], true).unwrap_err();
-        assert!(prod_err.contains("Client testimonials pending"));
-
-        let clean = dir.path().join("clean.html");
-        std::fs::write(&clean, "<section><p>Ready</p></section>").unwrap();
-        assert!(check_placeholders(&[clean], true).unwrap().is_empty());
     }
 }

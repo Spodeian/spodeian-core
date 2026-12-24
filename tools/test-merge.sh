@@ -17,20 +17,35 @@ git config --global init.defaultBranch dev
 mkdir "$tmp/bin" "$tmp/stub"
 cat >"$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
-case "$1 $2" in
-  "pr view")
-    case $5 in
-      headRefOid) git rev-parse "origin/$(cat "$MERGE_STUB/headRefName")" ;;
-      comments) cat "$MERGE_STUB/comments" ;;
-      *) cat "$MERGE_STUB/$5" ;;
+answer() { cat "$MERGE_STUB/$1"; }
+list() { # file: the item count, then the items of the page asked for
+  local page=${path##*page=} items
+  items=$(sed -n "$((page * 100 - 99)),$((page * 100))p" "$MERGE_STUB/$1" 2>/dev/null)
+  [ -n "$items" ] && printf '%s\n' "$(printf '%s\n' "$items" | wc -l | tr -d ' ')" "$items" || echo 0
+}
+[ "$1" = api ] || exit 1 # GraphQL, as in a cloud session
+path=$2
+case $path in
+  "repos/{owner}/{repo}/pulls/1")
+    case $4 in
+      .state) answer state ;;
+      .draft) answer isDraft ;;
+      .base.ref) answer baseRefName ;;
+      .head.ref) answer headRefName ;;
+      .head.sha) git rev-parse "origin/$(answer headRefName)" ;;
+      .title) answer title ;;
+      .body*) answer body ;;
+      *full_name*) answer isCrossRepository ;;
+      *) exit 1 ;;
     esac ;;
-  "pr comment")
-    echo "$5" >>"$MERGE_STUB/posted"
+  "repos/{owner}/{repo}/pulls/1/reviews?"*) list reviews ;;
+  "repos/{owner}/{repo}/issues/1/comments?"*) list comments ;;
+  "repos/{owner}/{repo}/issues/1/comments")
+    echo "${4#body=}" >>"$MERGE_STUB/posted"
     [ ! -f "$MERGE_STUB/retarget" ] || echo main >"$MERGE_STUB/baseRefName" ;;
-  "pr merge") git push -q origin "$6:refs/heads/$(cat "$MERGE_STUB/baseRefName")" && echo "$6" >>"$MERGE_STUB/merged" ;;
-  "api repos/{owner}/{repo}/merges")
+  "repos/{owner}/{repo}/merges")
     git push -q origin "${6#head=}:refs/heads/${4#base=}" && echo "${6#head=}" >>"$MERGE_STUB/merged" ;;
-  api*) exit 1 ;;
+  *) exit 1 ;;
 esac
 STUB
 chmod +x "$tmp/bin/gh"
@@ -48,7 +63,7 @@ git switch -q -c feature
 echo change >change && git add -A && git commit -qm "chore: change" && git push -q origin feature
 
 set_pr() { # title, review answer
-  echo OPEN >"$MERGE_STUB/state"
+  echo open >"$MERGE_STUB/state"
   echo false >"$MERGE_STUB/isDraft"
   echo dev >"$MERGE_STUB/baseRefName"
   echo feature >"$MERGE_STUB/headRefName"
@@ -58,7 +73,7 @@ set_pr() { # title, review answer
   awk -v review="$2" '/^## / { if (name) print text; name = $0; text = "x"; if (name == "## Review needed") text = review }
     /-->$/ { print; print text; name = ""; next } { print }' \
     "$here/shared/.github/pull_request_template.md" >"$MERGE_STUB/body"
-  : >"$MERGE_STUB/reviewDecision"
+  : >"$MERGE_STUB/reviews"
   : >"$MERGE_STUB/comments"
   rm -f "$MERGE_STUB/merged"
 }
@@ -101,7 +116,7 @@ changed() { # command run during the checks, reason, description
   grep -q "PASS change the PR" "$tmp/out" || fail "$3: it happens during the checks"
 }
 changed 'echo main >"$MERGE_STUB/baseRefName"' "no longer targets dev" "a base edited during the checks"
-changed 'echo CLOSED >"$MERGE_STUB/state"' "is not open" "a PR closed during the checks"
+changed 'echo closed >"$MERGE_STUB/state"' "is not open" "a PR closed during the checks"
 changed 'echo true >"$MERGE_STUB/isDraft"' "is a draft" "a PR made a draft during the checks"
 changed 'git push -q -f origin HEAD~1:refs/heads/feature' "other commits" "a push during the checks"
 git reset -q --hard HEAD~1 && git push -q -f origin feature
@@ -111,6 +126,19 @@ echo "NONE Reviewed $(git rev-parse HEAD): pass" >"$MERGE_STUB/comments"
 refused "no review yet" "a review by an outsider"
 echo "OWNER Reviewed $(git rev-parse HEAD): changes needed" >"$MERGE_STUB/comments"
 refused "asks for changes" "a failed review"
+printf 'OWNER Reviewed %s: pass\nOWNER Reviewed %s: fail\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD)" >"$MERGE_STUB/comments"
+refused "asks for changes" "any verdict but pass, after a pass"
+{ for _ in $(seq 100); do echo "OWNER Reviewed $(git rev-parse HEAD): pass"; done
+  echo "OWNER Reviewed $(git rev-parse HEAD): changes needed"; } >"$MERGE_STUB/comments"
+refused "asks for changes" "a failed review on the second page of comments"
+echo "OWNER Reviewed $(git rev-parse HEAD): pass" >"$MERGE_STUB/comments"
+printf 'MEMBER ann CHANGES_REQUESTED\nMEMBER ann COMMENTED\nMEMBER ann PENDING\n' >"$MERGE_STUB/reviews"
+refused "requested changes" "a request for changes, then a comment and a pending review"
+# An approval, or an outsider's request, gets as far as the next gate.
+printf 'MEMBER ann CHANGES_REQUESTED\nMEMBER ann APPROVED\nNONE bob CHANGES_REQUESTED\n' >"$MERGE_STUB/reviews"
+echo "OWNER Reviewed $(git rev-parse HEAD): changes needed" >"$MERGE_STUB/comments"
+refused "asks for changes" "an approval lifts a request, and an outsider's does not block"
+rm "$MERGE_STUB/reviews"
 echo "OWNER Reviewed $(git rev-parse HEAD): pass" >"$MERGE_STUB/comments"
 reviewed=$(git rev-parse HEAD)
 echo more >>change && git commit -qam "chore: more" && git push -q origin feature

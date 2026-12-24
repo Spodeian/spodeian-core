@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Shared Web & Leptos UI primitives, accessibility helpers, and view models.
 //!
 //! Designed to be consumed directly by Leptos frontends (`efficient-leptos-template`,
@@ -13,6 +14,7 @@ compile_error!(
 pub mod site;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "telemetry")]
 use spodeian_telemetry::{TelemetryMetrics, metrics_snapshot};
 use spodeian_tokens::ThemeMode;
 
@@ -27,12 +29,14 @@ const FOCUSABLE_SELECTOR: &str = "a[href], button:not([disabled]), input:not([di
 
 /// Normalizes an arbitrary theme string into one of [`ThemeMode`]'s canonical identifiers
 /// (`"dark"`, `"light"`, `"high-contrast-dark"`, or `"high-contrast-light"`).
+#[must_use]
 pub fn normalize_theme(raw: &str) -> &'static str {
     let lower = raw.trim().to_ascii_lowercase();
     ThemeMode::from_str(&lower).as_str()
 }
 
 /// Cycles to the next [`ThemeMode`] identifier in display order.
+#[must_use]
 pub fn toggle_theme_value(current: &str) -> &'static str {
     let normalized = normalize_theme(current);
     ThemeMode::from_str(normalized).next().as_str()
@@ -40,6 +44,7 @@ pub fn toggle_theme_value(current: &str) -> &'static str {
 
 /// Generates an inline pre-paint `<script>` snippet that restores both `<html data-theme="...">`
 /// and `<html data-dyslexia="true">` from `localStorage` before first paint to prevent FOUT/FOUC.
+#[must_use]
 pub fn prepaint_theme_and_dyslexia_script(theme_key: &str, dyslexia_key: &str) -> String {
     let escaped_theme_key = theme_key.replace('\\', "\\\\").replace('\'', "\\'");
     let escaped_dyslexia_key = dyslexia_key.replace('\\', "\\\\").replace('\'', "\\'");
@@ -77,6 +82,7 @@ pub fn apply_document_theme(theme: &str) {
 
 /// Reads the initial normalized theme identifier from `localStorage[storage_key]` or returns
 /// `"dark"`.
+#[must_use]
 pub fn get_initial_theme_with_key(storage_key: &str) -> String {
     #[cfg(target_arch = "wasm32")]
     {
@@ -95,12 +101,14 @@ pub fn get_initial_theme_with_key(storage_key: &str) -> String {
 }
 
 /// Reads the initial normalized theme identifier using [`THEME_STORAGE_KEY`].
+#[must_use]
 pub fn get_initial_theme() -> String {
     get_initial_theme_with_key(THEME_STORAGE_KEY)
 }
 
 /// Applies the dyslexia-friendly typography attribute (`data-dyslexia="true"`) to `<html>`
 /// and saves `"true"`/`"false"` in `localStorage[storage_key]` on `wasm32`.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn apply_document_dyslexia_with_key(enabled: bool, storage_key: &str) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -132,6 +140,8 @@ pub fn apply_document_dyslexia(enabled: bool) {
 
 /// Reads the stored dyslexia typography toggle from `localStorage[storage_key]` or defaults to
 /// `false`.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
+#[must_use]
 pub fn get_initial_dyslexia_with_key(storage_key: &str) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -150,6 +160,7 @@ pub fn get_initial_dyslexia_with_key(storage_key: &str) -> bool {
 }
 
 /// Reads the stored dyslexia typography toggle using [`DYSLEXIA_STORAGE_KEY`].
+#[must_use]
 pub fn get_initial_dyslexia() -> bool {
     get_initial_dyslexia_with_key(DYSLEXIA_STORAGE_KEY)
 }
@@ -157,12 +168,15 @@ pub fn get_initial_dyslexia() -> bool {
 /// Target endpoint chosen by [`should_wrap_modal_tab`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabWrapTarget {
+    /// Move focus to the first control.
     First,
+    /// Move focus to the last control.
     Last,
 }
 
 /// Determines whether pressing `Tab` (or `Shift+Tab`) at a modal focus boundary should wrap.
-pub fn should_wrap_modal_tab(
+#[must_use]
+pub const fn should_wrap_modal_tab(
     shift_key: bool,
     is_first_focused: bool,
     is_last_focused: bool,
@@ -179,6 +193,7 @@ pub fn should_wrap_modal_tab(
 /// Traps keyboard `Tab` focus between `first` and `last` focusable endpoints inside a modal
 /// dialog. Callers should call `prevent_default()` when this returns `true`.
 #[cfg(target_arch = "wasm32")]
+#[must_use]
 pub fn trap_tab_between_endpoints(
     shift_key: bool,
     first: Option<&web_sys::HtmlElement>,
@@ -217,6 +232,8 @@ pub fn trap_tab_between_endpoints(
 ///
 /// Returns `true` when focus wrapped between the first and last focusable descendants (so the
 /// caller can `prevent_default()` on the event). Returns `false` outside `wasm32`.
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
+#[must_use]
 pub fn trap_tab_within_element(modal_id: &str, shift_key: bool) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
@@ -252,20 +269,27 @@ pub fn trap_tab_within_element(modal_id: &str, shift_key: bool) -> bool {
 /// Presentation view-model for a dashboard KPI metric card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KpiCardSpec {
+    /// Name of the metric.
     pub label: String,
+    /// Value, already formatted.
     pub value: String,
+    /// Line under the value.
     pub subtext: String,
+    /// CSS colour of the card's accent.
     pub accent_color: String,
 }
 
 /// Structured shortcut entry displayed in Help and Shortcuts modals.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutEntry {
+    /// Key or key combination, as shown.
     pub keys: String,
+    /// What it does.
     pub description: String,
 }
 
 /// Standard web application keyboard shortcuts adhering to WCAG 2.1 navigation patterns.
+#[must_use]
 pub fn default_web_shortcuts() -> Vec<ShortcutEntry> {
     vec![
         ShortcutEntry {
@@ -286,8 +310,11 @@ pub fn default_web_shortcuts() -> Vec<ShortcutEntry> {
 /// Recoverable error-boundary view model rendered when a reactive subtree fails.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBoundaryRecovery {
+    /// Heading of the error view.
     pub title: String,
+    /// What happened, in one or two sentences.
     pub summary: String,
+    /// The error messages, blank ones left out.
     pub details: Vec<String>,
 }
 
@@ -332,12 +359,16 @@ impl ErrorBoundaryRecovery {
 /// Formatted single row in a telemetry summary view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelemetrySummaryRow {
+    /// Name of the metric.
     pub label: String,
+    /// Value, already formatted.
     pub value: String,
+    /// Context for the value.
     pub note: String,
 }
 
 /// Formats millisecond uptime into compact human-readable form (`42s`, `3m 12s`, `2h 5m`).
+#[must_use]
 pub fn format_uptime_millis(millis: u64) -> String {
     let secs = millis / 1000;
     match secs {
@@ -348,12 +379,15 @@ pub fn format_uptime_millis(millis: u64) -> String {
 }
 
 /// Formats elapsed seconds between an event timestamp and the newest snapshot timestamp.
+#[must_use]
 pub fn format_relative_age_millis(entry_millis: u64, newest_millis: u64) -> String {
     format!("{}s ago", newest_millis.saturating_sub(entry_millis) / 1000)
 }
 
+#[cfg(feature = "telemetry")]
 /// Builds the canonical 4 KPI cards (`Uptime`, `Events`, `Warnings`, `Errors`) from
 /// [`TelemetryMetrics`].
+#[must_use]
 pub fn telemetry_kpi_cards(metrics: &TelemetryMetrics) -> Vec<KpiCardSpec> {
     vec![
         KpiCardSpec {
@@ -387,27 +421,40 @@ pub fn telemetry_kpi_cards(metrics: &TelemetryMetrics) -> Vec<KpiCardSpec> {
     ]
 }
 
+#[cfg(feature = "telemetry")]
 /// Captures KPI cards and tabular summary rows from [`TelemetryMetrics`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelemetrySummary {
+    /// Seconds since telemetry was initialised; 0 if it never was.
     pub uptime_secs: u64,
+    /// Uptime formatted for display.
     pub uptime_label: String,
+    /// Events logged this session.
     pub total_events: u64,
+    /// Warnings logged this session.
     pub warnings: u64,
+    /// Errors logged this session.
     pub errors: u64,
+    /// Entries now in the log buffer.
     pub buffered_entries: usize,
+    /// Most entries the buffer holds.
     pub buffer_capacity: usize,
+    /// The metric cards.
     pub cards: Vec<KpiCardSpec>,
+    /// The same metrics as table rows.
     pub rows: Vec<TelemetrySummaryRow>,
 }
 
+#[cfg(feature = "telemetry")]
 impl TelemetrySummary {
     /// Captures a fresh summary directly from `spodeian_telemetry::metrics_snapshot()`.
+    #[must_use]
     pub fn capture() -> Self {
         Self::from_metrics(&metrics_snapshot())
     }
 
     /// Converts a [`TelemetryMetrics`] snapshot into formatted KPI cards and summary rows.
+    #[must_use]
     pub fn from_metrics(metrics: &TelemetryMetrics) -> Self {
         let uptime_secs = metrics.uptime_millis / 1000;
         let uptime_label = format_uptime_millis(metrics.uptime_millis);
@@ -434,101 +481,43 @@ impl TelemetrySummary {
     }
 }
 
+pub use spodeian_tokens::normalize_shortcut_hint;
+
+/// What [`generate_json_ld_webapp`] says about an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebApp<'a> {
+    /// Display name.
+    pub name: &'a str,
+    /// Canonical address.
+    pub url: &'a str,
+    /// One-sentence summary.
+    pub description: &'a str,
+    /// Released version.
+    pub version: &'a str,
+}
+
 /// Generates a deterministic Schema.org `WebApplication` JSON-LD payload for static edge SSR
 /// `<head>` injection (`<script type="application/ld+json">...`).
-pub fn generate_json_ld_webapp(name: &str, url: &str, description: &str, version: &str) -> String {
+#[must_use]
+pub fn generate_json_ld_webapp(app: &WebApp<'_>) -> String {
     let payload = serde_json::json!({
         "@context": "https://schema.org",
         "@type": "WebApplication",
-        "name": name,
-        "url": url,
-        "description": description,
-        "softwareVersion": version,
+        "name": app.name,
+        "url": app.url,
+        "description": app.description,
+        "softwareVersion": app.version,
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Web, Linux, macOS, Windows"
     });
     serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
 }
 
-/// Normalizes a keyboard shortcut hint (such as `"ctrl + k"`) into canonical display order
-/// (`"Ctrl+Shift+Alt+Meta+<Key>"`).
-pub fn normalize_shortcut_hint(hint: &str) -> String {
-    let trimmed = hint.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-
-    let mut has_ctrl = false;
-    let mut has_shift = false;
-    let mut has_alt = false;
-    let mut has_meta = false;
-    let mut key_part: Option<String> = None;
-
-    for raw_part in trimmed.split('+') {
-        let token = raw_part.trim();
-        if token.is_empty() {
-            continue;
-        }
-        match token.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => has_ctrl = true,
-            "shift" => has_shift = true,
-            "alt" | "option" => has_alt = true,
-            "meta" | "cmd" | "command" | "super" | "win" => has_meta = true,
-            "esc" | "escape" => key_part = Some("Esc".to_string()),
-            "enter" | "return" => key_part = Some("Enter".to_string()),
-            "space" | "spacebar" => key_part = Some("Space".to_string()),
-            "del" | "delete" => key_part = Some("Delete".to_string()),
-            other => {
-                if other.len() == 1 {
-                    key_part = Some(other.to_ascii_uppercase());
-                } else if let Some(rest) = other.strip_prefix('f')
-                    && !rest.is_empty()
-                    && rest.chars().all(|c| c.is_ascii_digit())
-                {
-                    key_part = Some(format!("F{rest}"));
-                } else {
-                    key_part = Some(token.to_string());
-                }
-            }
-        }
-    }
-
-    let mut parts = Vec::with_capacity(5);
-    if has_ctrl {
-        parts.push("Ctrl".to_string());
-    }
-    if has_shift {
-        parts.push("Shift".to_string());
-    }
-    if has_alt {
-        parts.push("Alt".to_string());
-    }
-    if has_meta {
-        parts.push("Meta".to_string());
-    }
-    if let Some(key) = key_part {
-        parts.push(key);
-    }
-
-    parts.join("+")
-}
-
 /// Detects duplicate normalized keyboard shortcut bindings across `(command_id, shortcut_hint)`
 /// pairs without requiring `egui`.
+#[must_use]
 pub fn detect_shortcut_conflicts(shortcuts: &[(&str, &str)]) -> Vec<(String, Vec<String>)> {
-    let mut grouped: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
-    for &(id, hint) in shortcuts {
-        let normalized = normalize_shortcut_hint(hint);
-        if normalized.is_empty() {
-            continue;
-        }
-        grouped.entry(normalized).or_default().push(id.to_string());
-    }
-    grouped
-        .into_iter()
-        .filter(|(_, ids)| ids.len() > 1)
-        .collect()
+    spodeian_tokens::detect_shortcut_conflicts(shortcuts.iter().copied())
 }
 
 #[cfg(test)]
@@ -566,6 +555,7 @@ mod tests {
         assert!(!trap_tab_within_element("nonexistent-modal", false));
     }
 
+    #[cfg(feature = "telemetry")]
     #[test]
     fn telemetry_summary_formats_kpis_and_uptime() {
         assert_eq!(format_uptime_millis(999), "0s");
@@ -613,12 +603,12 @@ mod tests {
 
     #[test]
     fn json_ld_and_shortcut_conflict_helpers_work() {
-        let json_ld = generate_json_ld_webapp(
-            "Edge App",
-            "https://edge.spodeian.trade",
-            "Static SSR + WASM template",
-            "0.1.0",
-        );
+        let json_ld = generate_json_ld_webapp(&WebApp {
+            name: "Edge App",
+            url: "https://edge.spodeian.trade",
+            description: "Static SSR + WASM template",
+            version: "0.1.0",
+        });
         assert!(json_ld.contains("\"@type\":\"WebApplication\""));
         assert!(json_ld.contains("\"name\":\"Edge App\""));
 
@@ -634,5 +624,13 @@ mod tests {
                 vec!["nav.palette".to_string(), "nav.quick_find".to_string()]
             )]
         );
+    }
+
+    #[test]
+    fn dyslexia_preference_is_off_without_a_browser() {
+        apply_document_dyslexia(true);
+        apply_document_dyslexia_with_key(true, "k");
+        assert!(!get_initial_dyslexia());
+        assert!(!get_initial_dyslexia_with_key("k"));
     }
 }

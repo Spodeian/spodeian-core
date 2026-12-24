@@ -3,6 +3,7 @@
 //! **Stability: Experimental**
 //!
 //! **Contexts: browser**
+// no-cover-file: wasm32 only; the wasm browser tests run it
 
 /// Browser preference storage, system detection and document application.
 ///
@@ -101,6 +102,7 @@ pub mod prefs {
     /// Saves `prefs` to `localStorage` under `{id}.prefs` and optionally to the `sk-prefs` cookie.
     ///
     /// **Stability: Experimental** · **Contexts: browser**
+    #[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
     pub fn save_web(id: &str, prefs: &Preferences, cookie_domain: Option<&str>) {
         #[cfg(target_arch = "wasm32")]
         {
@@ -130,6 +132,7 @@ pub mod prefs {
     /// Applies `prefs` to `document.documentElement` (`data-*` and `--font-scale`) and dispatches `sk-prefs`.
     ///
     /// **Stability: Experimental** · **Contexts: browser**
+    #[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
     pub fn apply_to_document(prefs: &Preferences, default_theme: ThemeMode) {
         #[cfg(target_arch = "wasm32")]
         {
@@ -178,7 +181,7 @@ pub mod prefs {
     /// Convenience wrapper around [`apply_to_document`] using `site.default_theme`.
     ///
     /// **Stability: Experimental** · **Contexts: browser**
-    pub fn apply_for_site(prefs: &Preferences, site: &SiteManifest) {
+    pub fn apply_for_site(site: &SiteManifest, prefs: &Preferences) {
         apply_to_document(prefs, site.default_theme);
     }
 }

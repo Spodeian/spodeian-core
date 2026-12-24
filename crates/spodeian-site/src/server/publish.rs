@@ -7,6 +7,7 @@
 //!
 //! **Stability: Experimental** · **Contexts: build | worker | native**
 
+use crate::SiteError;
 use std::{cell::RefCell, collections::BTreeMap};
 
 use super::LocalFuture;
@@ -29,29 +30,29 @@ pub struct Published {
 /// **Stability: Experimental** · **Contexts: build | worker | native**
 pub trait PublishStore {
     /// The file at `key`.
-    fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, String>>;
+    fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, SiteError>>;
     /// Writes (or replaces) the file at `key`.
-    fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), String>>;
+    fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Removes the file at `key`; nothing if there is none.
-    fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>>;
+    fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Every key that starts with `prefix`, in order.
-    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>>;
+    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, SiteError>>;
 }
 
 impl<T: PublishStore> PublishStore for std::rc::Rc<T> {
-    fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, String>> {
+    fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, SiteError>> {
         (**self).get(key)
     }
 
-    fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), String>> {
+    fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), SiteError>> {
         (**self).put(key, file)
     }
 
-    fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         (**self).delete(key)
     }
 
-    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>> {
+    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, SiteError>> {
         (**self).list(prefix)
     }
 }
@@ -76,28 +77,28 @@ impl MemoryPublished {
 }
 
 impl PublishStore for MemoryPublished {
-    fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, String>> {
+    fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, SiteError>> {
         Box::pin(async move { Ok(self.0.borrow().get(key).cloned()) })
     }
 
-    fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), String>> {
+    fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             self.0.borrow_mut().insert(key.to_string(), file);
             Ok(())
         })
     }
 
-    fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             if self.1.replace(false) {
-                return Err("store unavailable".to_string());
+                return Err(SiteError::backend("store unavailable"));
             }
             self.0.borrow_mut().remove(key);
             Ok(())
         })
     }
 
-    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>> {
+    fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, SiteError>> {
         Box::pin(async move {
             Ok(self
                 .0
@@ -192,6 +193,7 @@ pub use r2::R2Published;
 #[cfg(target_arch = "wasm32")]
 mod r2 {
     use super::{LocalFuture, PublishStore, Published};
+    use crate::SiteError;
     use worker::{Bucket, HttpMetadata};
 
     /// Published files in an R2 bucket. A key `/u/alice` is the object `u/alice`.
@@ -203,13 +205,16 @@ mod r2 {
         key.trim_start_matches('/')
     }
 
-    fn text(error: worker::Error) -> String {
+    fn text(error: worker::Error) -> SiteError {
         worker::console_error!("publish: {error}");
-        error.to_string()
+        SiteError::backend(error)
     }
 
     impl PublishStore for R2Published {
-        fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, String>> {
+        fn get<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> LocalFuture<'a, Result<Option<Published>, SiteError>> {
             Box::pin(async move {
                 let Some(found) = self.0.get(object(key)).execute().await.map_err(text)? else {
                     return Ok(None);
@@ -226,7 +231,11 @@ mod r2 {
             })
         }
 
-        fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), String>> {
+        fn put<'a>(
+            &'a self,
+            key: &'a str,
+            file: Published,
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 let metadata = HttpMetadata {
                     content_type: Some(file.content_type),
@@ -242,11 +251,11 @@ mod r2 {
             })
         }
 
-        fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move { self.0.delete(object(key)).await.map_err(text) })
         }
 
-        fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>> {
+        fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, SiteError>> {
             Box::pin(async move {
                 let mut keys = Vec::new();
                 let mut cursor: Option<String> = None;

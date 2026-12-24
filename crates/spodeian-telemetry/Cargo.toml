@@ -1,8 +1,9 @@
 [package]
 name = "spodeian-telemetry"
-version = "1.3.0"
+version = "2.0.0"
 authors.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Universal, zero-overhead tracing and panic telemetry initializer across native and WASM runtimes"
 repository.workspace = true
@@ -11,13 +12,15 @@ readme = "README.md"
 [features]
 default = []
 server = []
+# Browser console output and panic reporting (wasm32 only).
+web = ["dep:tracing-web", "dep:console_error_panic_hook"]
 release_max_level_info = ["tracing/release_max_level_info"]
 release_max_level_warn = ["tracing/release_max_level_warn"]
 
 [dependencies]
-tracing = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
+tracing = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tracing-subscriber = { workspace = true }
@@ -30,8 +33,8 @@ tracing-oslog = "0.3"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 tracing-subscriber = { workspace = true }
-tracing-web = { workspace = true }
-console_error_panic_hook = { workspace = true }
+tracing-web = { workspace = true, optional = true }
+console_error_panic_hook = { workspace = true, optional = true }
 js-sys = { workspace = true }
 
 [lints]

@@ -114,7 +114,7 @@ fn apply_for_site_falls_back_to_site_default_when_unchosen() {
         .expect("root");
     let prefs = Preferences::default();
 
-    apply_for_site(&prefs, &site);
+    apply_for_site(&site, &prefs);
 
     let applied = root.get_attribute("data-theme").expect("data-theme");
     // In headless browsers without high-contrast media, site default supplies high-contrast.

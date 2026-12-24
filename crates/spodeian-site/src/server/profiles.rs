@@ -10,6 +10,7 @@
 //!
 //! **Stability: Experimental** · **Contexts: build | worker | native**
 
+use crate::SiteError;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -60,41 +61,41 @@ pub struct Profile {
 /// **Stability: Experimental** · **Contexts: build | worker | native**
 pub trait ProfileStore {
     /// The profile of account `user`.
-    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>>;
+    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, SiteError>>;
     /// Saves it, replacing any earlier one. A store that keeps accounts too must refuse it
     /// once the account is gone, as D1's foreign key does.
     fn put<'a>(
         &'a self,
         user: &'a str,
         profile: &'a Profile,
-    ) -> LocalFuture<'a, Result<(), String>>;
+    ) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Removes it; nothing if there is none.
-    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>>;
+    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>>;
     /// The profile with this handle, and its account id.
     fn by_handle<'a>(
         &'a self,
         handle: &'a str,
-    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>>;
+    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, SiteError>>;
     /// Whether staff took down the profile with this handle. It outlives the account.
-    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>>;
+    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, SiteError>>;
     /// Marks the profile as taken down (or restores it), and records or clears the handle's
     /// takedown. Nothing if there is no profile.
     fn set_removed<'a>(
         &'a self,
         user: &'a str,
         removed: bool,
-    ) -> LocalFuture<'a, Result<(), String>>;
+    ) -> LocalFuture<'a, Result<(), SiteError>>;
     /// Up to `limit` profiles that are not removed, with an account id after `after`, in id
     /// order.
     fn list<'a>(
         &'a self,
         after: Option<&'a str>,
         limit: usize,
-    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>>;
+    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, SiteError>>;
 }
 
 impl<T: ProfileStore> ProfileStore for Rc<T> {
-    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
+    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, SiteError>> {
         (**self).get(user)
     }
 
@@ -102,22 +103,22 @@ impl<T: ProfileStore> ProfileStore for Rc<T> {
         &'a self,
         user: &'a str,
         profile: &'a Profile,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         (**self).put(user, profile)
     }
 
-    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         (**self).delete(user)
     }
 
     fn by_handle<'a>(
         &'a self,
         handle: &'a str,
-    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
+    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, SiteError>> {
         (**self).by_handle(handle)
     }
 
-    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
+    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, SiteError>> {
         (**self).taken_down(handle)
     }
 
@@ -125,7 +126,7 @@ impl<T: ProfileStore> ProfileStore for Rc<T> {
         &'a self,
         user: &'a str,
         removed: bool,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         (**self).set_removed(user, removed)
     }
 
@@ -133,7 +134,7 @@ impl<T: ProfileStore> ProfileStore for Rc<T> {
         &'a self,
         after: Option<&'a str>,
         limit: usize,
-    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>> {
+    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, SiteError>> {
         (**self).list(after, limit)
     }
 }
@@ -154,7 +155,7 @@ impl MemoryProfiles {
 }
 
 impl ProfileStore for MemoryProfiles {
-    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
+    fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, SiteError>> {
         Box::pin(async move { Ok(self.0.borrow().get(user).map(|p| self.read(p))) })
     }
 
@@ -162,7 +163,7 @@ impl ProfileStore for MemoryProfiles {
         &'a self,
         user: &'a str,
         profile: &'a Profile,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             let mut all = self.0.borrow_mut();
             let removed = all.get(user).is_some_and(|p| p.removed);
@@ -177,7 +178,7 @@ impl ProfileStore for MemoryProfiles {
         })
     }
 
-    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             self.0.borrow_mut().remove(user);
             Ok(())
@@ -187,7 +188,7 @@ impl ProfileStore for MemoryProfiles {
     fn by_handle<'a>(
         &'a self,
         handle: &'a str,
-    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
+    ) -> LocalFuture<'a, Result<Option<(String, Profile)>, SiteError>> {
         Box::pin(async move {
             Ok(self
                 .0
@@ -198,7 +199,7 @@ impl ProfileStore for MemoryProfiles {
         })
     }
 
-    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
+    fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, SiteError>> {
         Box::pin(async move { Ok(self.1.borrow().contains(handle)) })
     }
 
@@ -206,7 +207,7 @@ impl ProfileStore for MemoryProfiles {
         &'a self,
         user: &'a str,
         removed: bool,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             if let Some(profile) = self.0.borrow_mut().get_mut(user) {
                 profile.removed = removed;
@@ -224,7 +225,7 @@ impl ProfileStore for MemoryProfiles {
         &'a self,
         after: Option<&'a str>,
         limit: usize,
-    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>> {
+    ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, SiteError>> {
         Box::pin(async move {
             let mut all: Vec<_> = self
                 .0
@@ -247,8 +248,13 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn storage(error: String) -> Problem {
-    Problem::new(StatusCode::SERVICE_UNAVAILABLE, error)
+/// The store's own message is logged, never shown to the visitor.
+fn storage(why: SiteError) -> Problem {
+    super::log_failure("profiles", &why);
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Profiles are not available right now.",
+    )
 }
 
 #[derive(Deserialize)]
@@ -313,7 +319,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     ///
     /// # Errors
     /// When the store refuses.
-    pub async fn publish(&self, profile: &Profile) -> Result<(), String> {
+    pub async fn publish(&self, profile: &Profile) -> Result<(), SiteError> {
         let handle = &profile.handle;
         let description = if profile.bio.is_empty() {
             format!("{handle} on {}", self.site_name)
@@ -331,7 +337,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
                 noscript: &profile.bio,
             },
         );
-        let data = serde_json::to_vec(profile).map_err(|e| e.to_string())?;
+        let data = serde_json::to_vec(profile).map_err(SiteError::backend)?;
         // The data first: a page that exists always has its data.
         self.published
             .put(
@@ -357,7 +363,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     ///
     /// # Errors
     /// When the store refuses.
-    pub async fn unpublish(&self, handle: &str) -> Result<(), String> {
+    pub async fn unpublish(&self, handle: &str) -> Result<(), SiteError> {
         self.published.delete(&Self::page_key(handle)).await?;
         self.published.delete(&Self::data_key(handle)).await
     }
@@ -374,7 +380,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     }
 
     /// The profile that should be public at `handle` now, with its account id.
-    async fn live(&self, handle: &str) -> Result<Option<(String, Profile)>, String> {
+    async fn live(&self, handle: &str) -> Result<Option<(String, Profile)>, SiteError> {
         let found = self.store.by_handle(handle).await?;
         Ok(found.filter(|(_, profile)| !profile.removed))
     }
@@ -386,7 +392,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     /// writing. So of several requests that overlap, the last to write sees the last change,
     /// and a file never outlives its account or replaces the files of a handle's new owner.
     /// It goes round again only when the row really changed, so it ends.
-    async fn settle(&self, handle: &str) -> Result<Option<(String, Profile)>, String> {
+    async fn settle(&self, handle: &str) -> Result<Option<(String, Profile)>, SiteError> {
         let mut live = self.live(handle).await?;
         loop {
             let written = match &live {
@@ -403,7 +409,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     }
 
     /// Whether a profile with this handle exists.
-    pub(super) async fn exists(&self, handle: &str) -> Result<bool, String> {
+    pub(super) async fn exists(&self, handle: &str) -> Result<bool, SiteError> {
         Ok(self.store.by_handle(handle).await?.is_some())
     }
 
@@ -412,7 +418,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     ///
     /// # Errors
     /// When the store refuses.
-    pub async fn take_down(&self, handle: &str) -> Result<bool, String> {
+    pub async fn take_down(&self, handle: &str) -> Result<bool, SiteError> {
         let Some((user, _)) = self.store.by_handle(handle).await? else {
             return Ok(false);
         };
@@ -431,7 +437,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     ///
     /// # Errors
     /// When the store refuses.
-    pub async fn republish_all(&self) -> Result<usize, String> {
+    pub async fn republish_all(&self) -> Result<usize, SiteError> {
         let mut count = 0;
         let mut seen = HashSet::new();
         let mut after: Option<String> = None;
@@ -537,19 +543,22 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> UserData for Rc<Profi
         "profile"
     }
 
-    fn export<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<serde_json::Value, String>> {
+    fn export<'a>(
+        &'a self,
+        user: &'a str,
+    ) -> LocalFuture<'a, Result<serde_json::Value, SiteError>> {
         Box::pin(async move {
             let Some(profile) = self.store.get(user).await? else {
                 return Ok(serde_json::Value::Null);
             };
-            let mut value = serde_json::to_value(&profile).map_err(|e| e.to_string())?;
+            let mut value = serde_json::to_value(&profile).map_err(SiteError::backend)?;
             // The public file leaves this out; the member is told.
             value["taken_down"] = profile.removed.into();
             Ok(value)
         })
     }
 
-    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+    fn erase<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             // The files first, while the row still says whose they are: a retry can finish.
             let Some(profile) = self.store.get(user).await? else {
@@ -578,7 +587,7 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> UserData for Rc<Profi
         &'a self,
         user: &'a str,
         handle: &'a str,
-    ) -> LocalFuture<'a, Result<(), String>> {
+    ) -> LocalFuture<'a, Result<(), SiteError>> {
         Box::pin(async move {
             // D1 removed the row with the account, so only the handle still finds the files.
             let deleted = self.store.delete(user).await;
@@ -597,6 +606,7 @@ mod d1 {
     use worker::{D1Database, wasm_bindgen::JsValue};
 
     use super::{LocalFuture, Profile, ProfileStore};
+    use crate::SiteError;
 
     /// Profile rows in D1, with the table of [`super::super::ACCOUNTS_SCHEMA`].
     ///
@@ -626,13 +636,13 @@ mod d1 {
     const COLUMNS: &str = "user_id, handle, bio, updated_at, \
         (removed <> 0 OR handle IN (SELECT handle FROM takedowns)) AS removed";
 
-    fn text(error: worker::Error) -> String {
+    fn text(error: worker::Error) -> SiteError {
         worker::console_error!("profiles: {error}");
-        error.to_string()
+        SiteError::backend(error)
     }
 
     impl ProfileStore for D1Profiles {
-        fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
+        fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, SiteError>> {
             Box::pin(async move {
                 let rows: Vec<Row> = self
                     .0
@@ -651,7 +661,7 @@ mod d1 {
             &'a self,
             user: &'a str,
             profile: &'a Profile,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 self.0
                     .prepare(
@@ -676,7 +686,7 @@ mod d1 {
         fn by_handle<'a>(
             &'a self,
             handle: &'a str,
-        ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
+        ) -> LocalFuture<'a, Result<Option<(String, Profile)>, SiteError>> {
             #[derive(Deserialize)]
             struct Found {
                 user_id: String,
@@ -700,7 +710,7 @@ mod d1 {
             })
         }
 
-        fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
+        fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, SiteError>> {
             #[derive(Deserialize)]
             struct Count {
                 n: u64,
@@ -723,7 +733,7 @@ mod d1 {
             &'a self,
             user: &'a str,
             removed: bool,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 // The takedown first: if the flag then fails, the handle is still barred.
                 let tombstone = if removed {
@@ -753,7 +763,7 @@ mod d1 {
             &'a self,
             after: Option<&'a str>,
             limit: usize,
-        ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>> {
+        ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, SiteError>> {
             #[derive(Deserialize)]
             struct Listed {
                 user_id: String,
@@ -781,7 +791,7 @@ mod d1 {
             })
         }
 
-        fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(async move {
                 self.0
                     .prepare("DELETE FROM profiles WHERE user_id = ?1")
@@ -1089,11 +1099,11 @@ mod tests {
         async fn call<T>(
             &self,
             name: String,
-            work: impl Future<Output = Result<T, String>>,
-        ) -> Result<T, String> {
+            work: impl Future<Output = Result<T, SiteError>>,
+        ) -> Result<T, SiteError> {
             if self.failing.borrow().is_some_and(|f| f == name) {
                 self.failing.replace(None);
-                return Err("store unavailable".into());
+                return Err(SiteError::backend("store unavailable"));
             }
             let done = work.await;
             let next = {
@@ -1109,7 +1119,7 @@ mod tests {
     }
 
     impl ProfileStore for Racy {
-        fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, String>> {
+        fn get<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<Option<Profile>, SiteError>> {
             self.rows.get(user)
         }
 
@@ -1117,22 +1127,22 @@ mod tests {
             &'a self,
             user: &'a str,
             profile: &'a Profile,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(self.call(format!("save {user}"), self.rows.put(user, profile)))
         }
 
-        fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        fn delete<'a>(&'a self, user: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(self.call(format!("erase {user}"), self.rows.delete(user)))
         }
 
         fn by_handle<'a>(
             &'a self,
             handle: &'a str,
-        ) -> LocalFuture<'a, Result<Option<(String, Profile)>, String>> {
+        ) -> LocalFuture<'a, Result<Option<(String, Profile)>, SiteError>> {
             Box::pin(self.call(format!("row {handle}"), self.rows.by_handle(handle)))
         }
 
-        fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, String>> {
+        fn taken_down<'a>(&'a self, handle: &'a str) -> LocalFuture<'a, Result<bool, SiteError>> {
             self.rows.taken_down(handle)
         }
 
@@ -1140,7 +1150,7 @@ mod tests {
             &'a self,
             user: &'a str,
             removed: bool,
-        ) -> LocalFuture<'a, Result<(), String>> {
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             self.rows.set_removed(user, removed)
         }
 
@@ -1148,25 +1158,32 @@ mod tests {
             &'a self,
             after: Option<&'a str>,
             limit: usize,
-        ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, String>> {
+        ) -> LocalFuture<'a, Result<Vec<(String, Profile)>, SiteError>> {
             Box::pin(self.call("list".into(), self.rows.list(after, limit)))
         }
     }
 
     impl PublishStore for Racy {
-        fn get<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<Option<Published>, String>> {
+        fn get<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> LocalFuture<'a, Result<Option<Published>, SiteError>> {
             self.files.get(key)
         }
 
-        fn put<'a>(&'a self, key: &'a str, file: Published) -> LocalFuture<'a, Result<(), String>> {
+        fn put<'a>(
+            &'a self,
+            key: &'a str,
+            file: Published,
+        ) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(self.call(format!("put {key}"), self.files.put(key, file)))
         }
 
-        fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), String>> {
+        fn delete<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), SiteError>> {
             Box::pin(self.call(format!("delete {key}"), self.files.delete(key)))
         }
 
-        fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, String>> {
+        fn list<'a>(&'a self, prefix: &'a str) -> LocalFuture<'a, Result<Vec<String>, SiteError>> {
             self.files.list(prefix)
         }
     }
@@ -1466,5 +1483,12 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.to_string().contains("unknown field"), "{err}");
+    }
+
+    #[test]
+    fn a_failing_store_is_not_described_to_the_visitor() {
+        let problem = storage(SiteError::backend("table users is locked"));
+        assert_eq!(problem.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!problem.detail.contains("users"), "{}", problem.detail);
     }
 }

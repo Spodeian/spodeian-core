@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 //! # Spodeian Provenance
 //!
 //! Whole-token & compound SPDX license verification, unified v2 `LedgerRecord` +
@@ -21,30 +22,53 @@ use thiserror::Error;
 /// Errors raised while validating provenance records or license tokens.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ProvenanceError {
+    /// A required field is empty.
     #[error("missing required field `{0}` on record `{1}`")]
     MissingField(&'static str, String),
+    /// The license is not allowed or not recognised.
     #[error("disallowed or unrecognized license `{license}` on record `{id}`")]
-    DisallowedLicense { id: String, license: String },
+    DisallowedLicense {
+        /// Id of the record.
+        id: String,
+        /// License it named.
+        license: String,
+    },
+    /// Two records share an id.
     #[error("duplicate record id `{0}`")]
     DuplicateId(String),
+    /// Two records share a SHA-256.
     #[error("duplicate sha256 digest `{0}`")]
     DuplicateSha256(String),
+    /// A contributor grant has no rights warranty.
     #[error("contributor grant `{0}` missing explicit rights_warranty")]
     MissingRightsWarranty(String),
+    /// A ledger line is not valid JSON for an entry.
     #[error("failed to parse ledger line {line}: {message}")]
-    ParseError { line: usize, message: String },
+    ParseError {
+        /// Line number, from 1.
+        line: usize,
+        /// What the parser reported.
+        message: String,
+    },
 }
 
 /// Origin category for a curated or synthetic asset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceOrigin {
+    /// From Freesound.
     Freesound,
+    /// Generated.
     Synthetic,
+    /// Granted by a contributor.
     ContributorGrant,
+    /// From a public-domain archive.
     PublicDomainArchive,
+    /// From another, externally verified source.
     ExternalVerified,
+    /// From Hugging Face.
     HuggingFace,
+    /// From a role-playing game system reference document.
     RpgSrd,
 }
 
@@ -52,21 +76,32 @@ pub enum SourceOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetKind {
+    /// An audio asset.
     Audio,
+    /// An image.
     Image,
+    /// Model weights.
     ModelWeights,
+    /// A character card.
     CharacterCard,
+    /// A scene pack.
     ScenePack,
+    /// A dataset.
     Dataset,
+    /// A font.
     Font,
+    /// A Rust crate.
     Crate,
+    /// A WebAssembly plugin.
     PluginWasm,
 }
 
 /// Submitter attribution credit with explicit opt-in flag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubmitterCredit {
+    /// Name to credit.
     pub name: String,
+    /// Whether the submitter asked to be credited.
     #[serde(default)]
     pub credit_opt_in: bool,
 }
@@ -87,9 +122,13 @@ pub enum SubmissionIntent {
 /// Cryptographic and timestamped evidence of a host's machine-readable licence response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LicenseEvidence {
+    /// Host that answered.
     pub host: String,
+    /// SHA-256 of its response.
     pub api_response_sha256: String,
+    /// When it was fetched, as a Unix timestamp.
     pub retrieved_at_unix: u64,
+    /// Address of the license it named.
     #[serde(default)]
     pub license_url: Option<String>,
 }
@@ -97,12 +136,17 @@ pub struct LicenseEvidence {
 /// Machine-readable TDM / generative-AI opt-out signals observed for a source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RightsReservations {
+    /// `robots.txt` disallows it.
     #[serde(default)]
     pub robots_txt_disallowed: bool,
+    /// A text-and-data-mining reservation is declared.
     #[serde(default)]
     pub tdm_reservation: bool,
+    /// The host's terms reserve AI use.
     #[serde(default)]
     pub host_terms_reserve_ai: bool,
+    /// The source's generative-AI preference; any non-blank value other than
+    /// `no-additional-preferences` reserves.
     #[serde(default)]
     pub gen_ai_preference: Option<String>,
 }
@@ -126,19 +170,28 @@ impl RightsReservations {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TombstoneReason {
+    /// The creator withdrew it.
     CreatorWithdrawal,
+    /// A rights holder asked for removal.
     RightsTakedown,
+    /// Removed for privacy.
     PrivacyErasure,
+    /// Its license was withdrawn.
     LicenseRevoked,
+    /// Rejected on quality.
     QualityRejected,
 }
 
 /// Append-only withdrawal or takedown marker referencing a ledger record `id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerTombstone {
+    /// Id of the record it withdraws.
     pub target_id: String,
+    /// Why it was withdrawn.
     pub reason: TombstoneReason,
+    /// When, as a Unix timestamp.
     pub recorded_at_unix: u64,
+    /// Free-text note.
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -147,30 +200,50 @@ pub struct LedgerTombstone {
 /// evidence, rights reservations, and tombstone fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LedgerRecord {
+    /// Unique id.
     pub id: String,
+    /// Title of the asset.
     pub title: String,
+    /// Creator or rights holder.
     pub author: String,
+    /// Where it came from, by category.
     pub origin: SourceOrigin,
+    /// SPDX license identifier.
     pub license_spdx: String,
+    /// Where it came from.
     pub source_url: Option<String>,
+    /// SHA-256 of the asset, in hex.
     pub sha256: String,
+    /// Length in seconds.
     pub duration_secs: f64,
+    /// Sample rate in hertz.
     pub sample_rate_hz: u32,
+    /// Surface or category label, such as `tin_roof`; becomes the RATT category.
     pub surface: Option<String>,
+    /// Whether the provider warranted the rights.
     pub rights_warranty: bool,
+    /// When it was added, as a Unix timestamp.
     pub ingested_at_unix: u64,
+    /// Who uploaded it where it is hosted.
     #[serde(default)]
     pub host_uploader: Option<String>,
+    /// Who submitted it.
     #[serde(default)]
     pub submitter: Option<SubmitterCredit>,
+    /// What the submitter allows.
     #[serde(default)]
     pub intent: SubmissionIntent,
+    /// Version of the agreement they accepted.
     #[serde(default)]
     pub agreement_version: Option<String>,
+    /// Proof of the license the host reported.
     #[serde(default)]
     pub license_evidence: Option<LicenseEvidence>,
+    /// Opt-out signals seen at the source.
     #[serde(default)]
     pub rights_reservations: RightsReservations,
+    /// Inline withdrawal marker; separate tombstone entries do not set it (filter with
+    /// `active_records`).
     #[serde(default)]
     pub tombstone: Option<LedgerTombstone>,
 }
@@ -178,12 +251,14 @@ pub struct LedgerRecord {
 impl LedgerRecord {
     /// Returns `true` if this record carries an inline tombstone.
     #[inline]
-    pub fn is_tombstoned(&self) -> bool {
+    #[must_use]
+    pub const fn is_tombstoned(&self) -> bool {
         self.tombstone.is_some()
     }
 
     /// Returns the primary creator / rights holder display name (`author`).
     #[inline]
+    #[must_use]
     pub fn creator(&self) -> &str {
         &self.author
     }
@@ -193,7 +268,9 @@ impl LedgerRecord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "entry_type", rename_all = "snake_case")]
 pub enum LedgerEntry {
+    /// An asset.
     Record(Box<LedgerRecord>),
+    /// A withdrawal of an asset.
     Tombstone(LedgerTombstone),
 }
 
@@ -224,6 +301,7 @@ pub fn parse_ledger_jsonl(src: &str) -> Result<Vec<LedgerEntry>, ProvenanceError
 }
 
 /// Returns all non-tombstoned records from an append-only ledger stream.
+#[must_use]
 pub fn active_records(entries: &[LedgerEntry]) -> Vec<&LedgerRecord> {
     let tombstoned_ids: HashSet<&str> = entries
         .iter()
@@ -251,19 +329,27 @@ pub fn active_records(entries: &[LedgerEntry]) -> Vec<&LedgerRecord> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HostVerdict {
+    /// Its content may be used.
     Allow,
+    /// Usable only with a commercial agreement in place.
     Conditional,
+    /// Held back.
     Quarantine,
+    /// Not usable.
     Reject,
 }
 
 /// Policy rule for a single external source host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostPolicyEntry {
+    /// Host the rule is for.
     pub host: String,
+    /// What applies to it.
     pub verdict: HostVerdict,
+    /// Whether a commercial agreement with the host is in place; matters for `Conditional`.
     #[serde(default)]
     pub commercial_agreement_active: bool,
+    /// Free-text notes.
     #[serde(default)]
     pub notes: Option<String>,
 }
@@ -271,17 +357,20 @@ pub struct HostPolicyEntry {
 /// Table of host-level policies evaluated fail-closed (unlisted hosts return [`HostVerdict::Reject`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostPolicyTable {
+    /// One rule per host.
     #[serde(default)]
     pub entries: Vec<HostPolicyEntry>,
 }
 
 impl HostPolicyTable {
     /// Creates an empty host policy table (rejects all unlisted hosts).
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Normalizes a hostname or URL to a lowercase bare host without scheme, port, or `www.`.
+    #[must_use]
     pub fn normalize_host(raw: &str) -> String {
         let mut s = raw.trim().to_ascii_lowercase();
         if let Some((_, rest)) = s.split_once("://") {
@@ -321,12 +410,14 @@ impl HostPolicyTable {
     }
 
     /// Returns the policy verdict for `host` (or [`HostVerdict::Reject`] if unlisted).
+    #[must_use]
     pub fn verdict_for(&self, host: &str) -> HostVerdict {
         self.find_entry(host)
             .map_or(HostVerdict::Reject, |e| e.verdict)
     }
 
     /// Returns `true` iff `host` is allowed for commercial model training.
+    #[must_use]
     pub fn allows_commercial_training(&self, host: &str) -> bool {
         match self.find_entry(host) {
             Some(entry) => match entry.verdict {
@@ -342,12 +433,25 @@ impl HostPolicyTable {
 /// Reason a [`LedgerRecord`] is not eligible for commercial model training.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EligibilityDenial {
+    /// The record carries an inline tombstone.
     Tombstoned,
+    /// The submitter did not grant training.
     NonTrainingIntent(SubmissionIntent),
+    /// A contributor grant has no rights warranty.
     MissingRightsWarranty,
+    /// The license is not allowed.
     DisallowedLicense(String),
+    /// The source reserves its rights.
     RightsReserved,
-    HostNotEligible { host: String, verdict: HostVerdict },
+    /// The host's policy does not allow it.
+    HostNotEligible {
+        /// The host.
+        host: String,
+        /// Its verdict.
+        verdict: HostVerdict,
+    },
+    /// A link suggestion has no license evidence, or a host policy applies and the record names no
+    /// host.
     MissingHostEvidence,
 }
 
@@ -410,6 +514,7 @@ pub fn commercial_training_eligible(
 
 /// Boolean helper around [`commercial_training_eligible`].
 #[inline]
+#[must_use]
 pub fn is_commercial_training_eligible(
     record: &LedgerRecord,
     verifier: &LicenseVerifier,
@@ -421,15 +526,25 @@ pub fn is_commercial_training_eligible(
 /// Multi-modal provenance record for crates, open model weights, fonts, SRDs, cards, and media.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetProvenanceRecord {
+    /// Unique id.
     pub id: String,
+    /// Title of the asset.
     pub title: String,
+    /// Creator or rights holder.
     pub author: String,
+    /// What sort of asset it is.
     pub kind: AssetKind,
+    /// Where it came from, by category.
     pub origin: SourceOrigin,
+    /// SPDX license identifier.
     pub license_spdx: String,
+    /// Where it came from.
     pub source_url: Option<String>,
+    /// SHA-256 of the asset, in hex.
     pub sha256: String,
+    /// Adult-content flag; nothing in this crate reads it.
     pub allows_adult: bool,
+    /// Whether the provider warranted the rights.
     pub rights_warranty: bool,
 }
 
@@ -477,6 +592,7 @@ impl LicenseVerifier {
 
     /// Commercial-safe allowlist for open-source code, model weights, fonts, and tabletop SRDs
     /// (adds permissive OSI/SPDX + `OFL-1.1` + `ORC`, while rejecting copyleft `GPL`/`AGPL` and `NC`/`ND`).
+    #[must_use]
     pub fn software_and_weights_commercial_default() -> Self {
         let mut base = Self::commercial_safe_default();
         for lic in [
@@ -510,6 +626,7 @@ impl LicenseVerifier {
 
     /// Normalizes a license label into uppercase hyphen-separated canonical form,
     /// mapping standard Creative Commons URLs and canonical titles to SPDX IDs.
+    #[must_use]
     pub fn normalize(raw: &str) -> String {
         let trimmed = raw.trim();
         let lower = trimmed.to_ascii_lowercase();
@@ -635,6 +752,7 @@ impl LicenseVerifier {
     }
 
     /// Checks whether `license` (single ID or compound SPDX `OR` / `AND` / `/` expression) is permitted.
+    #[must_use]
     pub fn is_allowed(&self, license: &str) -> bool {
         let expr = Self::normalize_preserving_ops(license);
         let stripped = Self::strip_outer_parens(&expr);
@@ -657,6 +775,7 @@ impl LicenseVerifier {
     }
 
     /// Returns `true` if the license requires human attribution (e.g. `CC-BY-*`, `MIT`, `APACHE-2.0`).
+    #[must_use]
     pub fn requires_attribution(&self, license: &str) -> bool {
         let expr = Self::normalize_preserving_ops(license);
         let stripped = Self::strip_outer_parens(&expr);

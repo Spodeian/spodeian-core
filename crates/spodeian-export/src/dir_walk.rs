@@ -46,7 +46,8 @@ pub struct LazyFile {
 
 impl LazyFile {
     /// Creates a new [`LazyFile`] with deferred text detection and content loading.
-    pub fn new(name: String) -> Self {
+    #[must_use]
+    pub const fn new(name: String) -> Self {
         Self {
             name,
             is_text: OnceLock::new(),
@@ -123,14 +124,16 @@ impl LazyFile {
     }
 
     /// Manually initializes the file content and locks `is_text`.
-    pub fn set_content(&self, content: Option<String>) -> Result<(), &'static str> {
+    pub fn set_content(&self, content: Option<String>) -> Result<(), crate::ExportError> {
         let is_some = content.is_some();
         if *self.is_text.get_or_init(|| is_some) != is_some {
-            return Err("is_text already set differently");
+            return Err(crate::ExportError::ContentAlreadySet(
+                "is_text already set differently",
+            ));
         }
         self.content
             .set(content)
-            .map_err(|_| "Content already set")?;
+            .map_err(|_| crate::ExportError::ContentAlreadySet("content already set"))?;
         Ok(())
     }
 
@@ -183,7 +186,8 @@ pub struct Directory {
 
 impl Directory {
     /// Creates an empty [`Directory`] with the given `name`.
-    pub fn new(name: String) -> Self {
+    #[must_use]
+    pub const fn new(name: String) -> Self {
         Self {
             name,
             files: Vec::new(),
@@ -291,7 +295,8 @@ impl Directory {
     }
 
     /// Returns `true` when both `directories` and `files` are empty.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.directories.is_empty() && self.files.is_empty()
     }
 
@@ -377,6 +382,13 @@ mod tests {
 
         let file = LazyFile::new("test.txt".to_string());
         file.set_content(Some("Hello World".to_string())).unwrap();
+        // Content is set once, and its kind (text or binary) with it.
+        for again in [Some(String::new()), None] {
+            assert!(matches!(
+                file.set_content(again),
+                Err(crate::ExportError::ContentAlreadySet(_))
+            ));
+        }
         let json = serde_json::to_string(&file).unwrap();
         assert_eq!(json, "\"Hello World\"");
     }

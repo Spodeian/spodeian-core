@@ -272,11 +272,63 @@ fn telemetry_dashboard_modal_and_kpi_card_render_cleanly() {
     let ctx = egui::Context::default();
     let mut open = true;
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        spodeian_ui::render_telemetry_dashboard_modal(ui.ctx(), &mut open, &data);
+        spodeian_ui::render_telemetry_dashboard_modal(ui.ctx(), &data, &mut open);
         egui::CentralPanel::default().show(ui, |ui| {
             spodeian_ui::render_kpi_card(ui, "Latency", "0.42 ms", "p95");
         });
     });
     output.textures_delta.clear();
     assert!(open);
+
+    // Clicking the copy button asks egui to put the snapshot on the clipboard.
+    ctx.enable_accesskit();
+    let mut run = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            spodeian_ui::render_telemetry_dashboard_modal(ui.ctx(), &data, &mut open);
+        });
+        output.textures_delta.clear();
+        output.platform_output
+    };
+    run(Vec::new());
+    let button = run(Vec::new())
+        .accesskit_update
+        .expect("accesskit is on")
+        .nodes
+        .into_iter()
+        .find(|(_, node)| node.label() == Some("Copy Telemetry Snapshot"))
+        .and_then(|(_, node)| node.bounds())
+        .expect("the copy button");
+    let pos = egui::pos2(
+        ((button.x0 + button.x1) / 2.0) as f32,
+        ((button.y0 + button.y1) / 2.0) as f32,
+    );
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    run(vec![egui::Event::PointerMoved(pos), click(true)]);
+    let copied = run(vec![click(false)]).commands;
+    assert!(
+        copied.iter().any(|command| matches!(
+            command,
+            egui::OutputCommand::CopyText(text) if text.contains("Wave 1 Diagnostics")
+        )),
+        "{copied:?}"
+    );
+}
+
+#[test]
+fn a_metric_card_marked_as_a_warning_still_draws() {
+    let ctx = Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let card = spodeian_ui::PerformanceMetricCard::new("Latency", "12").warning(true);
+        assert!(card.show(ui).rect.is_positive());
+    });
+    output.textures_delta.clear();
 }

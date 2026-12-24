@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Ecosystem Design Tokens, WCAG 2.1 Accessibility & Typography (`spodeian-tokens`).
 //!
 //! **Stability: Stable** — semver-guaranteed since v1.0
@@ -10,6 +11,10 @@
 extern crate alloc;
 
 use alloc::{format, string::String};
+mod shortcut;
+pub use shortcut::{detect_shortcut_conflicts, normalize_shortcut_hint};
+
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 // `core` has no float maths, so without `std` it comes from `libm`.
@@ -40,31 +45,40 @@ fn sin(x: f64) -> f64 {
 /// assert_eq!(mode.next(), ThemeMode::Light);
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum ThemeMode {
+    /// Dark theme.
     #[default]
-    #[serde(alias = "dark")]
+    #[cfg_attr(feature = "serde", serde(alias = "Dark"))]
     Dark,
-    #[serde(alias = "light")]
+    /// Light theme.
+    #[cfg_attr(feature = "serde", serde(alias = "Light"))]
     Light,
-    #[serde(alias = "high-contrast-dark")]
+    /// High-contrast dark theme.
+    #[cfg_attr(feature = "serde", serde(alias = "HighContrastDark"))]
     HighContrastDark,
-    #[serde(alias = "high-contrast-light")]
+    /// High-contrast light theme.
+    #[cfg_attr(feature = "serde", serde(alias = "HighContrastLight"))]
     HighContrastLight,
 }
 
 impl ThemeMode {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn is_high_contrast(self) -> bool {
         matches!(self, Self::HighContrastDark | Self::HighContrastLight)
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn is_dark(self) -> bool {
         matches!(self, Self::Dark | Self::HighContrastDark)
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn next(self) -> Self {
         match self {
             Self::Dark => Self::Light,
@@ -75,11 +89,13 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn toggle(self) -> Self {
         self.next()
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Dark => "dark",
@@ -91,6 +107,7 @@ impl ThemeMode {
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
     #[allow(clippy::should_implement_trait)]
+    #[must_use]
     pub fn from_str(s: &str) -> Self {
         match s {
             "light" => Self::Light,
@@ -101,6 +118,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn display_label(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
@@ -111,6 +129,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Dark => "Dark",
@@ -121,6 +140,7 @@ impl ThemeMode {
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn icon(self) -> &'static str {
         match self {
             Self::Dark => "🌙",
@@ -141,26 +161,34 @@ impl core::str::FromStr for ThemeMode {
 
 /// Standard 8-bit RGBA color representation with WCAG luminance calculations.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ColorRgba {
+    /// Red channel.
     pub r: u8,
+    /// Green channel.
     pub g: u8,
+    /// Blue channel.
     pub b: u8,
+    /// Alpha channel; 255 is opaque.
     pub a: u8,
 }
 
 impl ColorRgba {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
 
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
 
     /// Returns the colour channels as an `[r, g, b, a]` byte array for `egui::Color32` conversion.
+    #[must_use]
     pub const fn to_rgba_array(self) -> [u8; 4] {
         [self.r, self.g, self.b, self.a]
     }
@@ -168,6 +196,7 @@ impl ColorRgba {
     /// Computes the relative luminance according to WCAG 2.1 specifications:
     /// $L = 0.2126 R + 0.7152 G + 0.0722 B$
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn relative_luminance(self) -> f64 {
         fn channel_l(c: u8) -> f64 {
             let s = (c as f64) / 255.0;
@@ -184,6 +213,7 @@ impl ColorRgba {
     /// Computes the WCAG contrast ratio between two colors:
     /// $\text{Ratio} = \frac{L_1 + 0.05}{L_2 + 0.05}$
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn contrast_ratio(c1: Self, c2: Self) -> f64 {
         let l1 = c1.relative_luminance();
         let l2 = c2.relative_luminance();
@@ -194,12 +224,14 @@ impl ColorRgba {
 
     /// Checks if contrast ratio meets WCAG 2.1 AA level for standard text ($\ge 4.5:1$).
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn is_wcag_aa(c1: Self, c2: Self) -> bool {
         Self::contrast_ratio(c1, c2) >= 4.5
     }
 
     /// Checks if contrast ratio meets WCAG 2.1 AAA level for high contrast ($\ge 7.0:1$).
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn is_wcag_aaa(c1: Self, c2: Self) -> bool {
         Self::contrast_ratio(c1, c2) >= 7.0
     }
@@ -207,34 +239,53 @@ impl ColorRgba {
 
 /// Plain `[u8; 4]` RGBA channels for every [`ThemePalette`] role, allowing egui UI layers to
 /// build `egui::Visuals` without coupling `spodeian-tokens` to `egui`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct EguiPaletteRgba {
+    /// Page background.
     pub background: [u8; 4],
+    /// Cards and panels.
     pub surface: [u8; 4],
+    /// Borders and dividers.
     pub border: [u8; 4],
+    /// Main text.
     pub text_primary: [u8; 4],
+    /// Muted text.
     pub text_secondary: [u8; 4],
+    /// Links, focus and primary actions.
     pub accent: [u8; 4],
+    /// Errors.
     pub error: [u8; 4],
+    /// Success states.
     pub success: [u8; 4],
 }
 
 /// Palette tokens for a UI theme.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ThemePalette {
+    /// Page background.
     pub background: ColorRgba,
+    /// Cards and panels.
     pub surface: ColorRgba,
+    /// Borders and dividers.
     pub border: ColorRgba,
+    /// Main text.
     pub text_primary: ColorRgba,
+    /// Muted text.
     pub text_secondary: ColorRgba,
+    /// Links, focus and primary actions.
     pub accent: ColorRgba,
+    /// Errors.
     pub error: ColorRgba,
+    /// Success states.
     pub success: ColorRgba,
 }
 
 impl ThemePalette {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn for_mode(mode: ThemeMode) -> Self {
         match mode {
             ThemeMode::Dark => Self {
@@ -283,6 +334,7 @@ impl ThemePalette {
     }
 
     /// Converts every role to plain `[u8; 4]` RGBA arrays for `egui::Visuals`.
+    #[must_use]
     pub const fn to_egui_rgba(&self) -> EguiPaletteRgba {
         EguiPaletteRgba {
             background: self.background.to_rgba_array(),
@@ -297,6 +349,7 @@ impl ThemePalette {
     }
 
     /// Returns a copy of this palette with its `accent` colour replaced (for brand accents).
+    #[must_use]
     pub const fn with_accent(&self, accent: ColorRgba) -> Self {
         Self { accent, ..*self }
     }
@@ -315,6 +368,7 @@ impl ColorRgba {
     /// assert_eq!(ColorRgba::rgba(0, 0, 0, 128).to_css(), "rgba(0, 0, 0, 0.502)");
     /// ```
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn to_css(self) -> String {
         if self.a == 255 {
             format!("rgb({}, {}, {})", self.r, self.g, self.b)
@@ -328,7 +382,7 @@ impl ColorRgba {
 
 impl ThemePalette {
     /// Palette roles paired with the CSS custom property suffix each one is emitted as.
-    fn css_roles(&self) -> [(&'static str, ColorRgba); 8] {
+    const fn css_roles(&self) -> [(&'static str, ColorRgba); 8] {
         [
             ("background", self.background),
             ("surface", self.surface),
@@ -347,6 +401,7 @@ impl ThemePalette {
     /// `border` is a decorative divider colour and does not meet the 3:1 non-text contrast
     /// ratio in every palette; do not use it as the only outline of an interactive control.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn css_custom_properties(&self, prefix: &str) -> String {
         self.css_roles()
             .iter()
@@ -369,6 +424,7 @@ impl ThemePalette {
 /// assert!(css.contains("--color-text-primary:"));
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+#[must_use]
 pub fn theme_stylesheet(prefix: &str) -> String {
     let modes = [
         ThemeMode::Dark,
@@ -409,12 +465,16 @@ pub fn theme_stylesheet(prefix: &str) -> String {
 /// assert_eq!(MotionPreference::Reduced.css_custom_properties("ui-"), "--ui-motion-scale: 0;\n");
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum MotionPreference {
+    /// Full animation.
     #[default]
-    #[serde(alias = "full")]
+    #[cfg_attr(feature = "serde", serde(alias = "Full"))]
     Full,
-    #[serde(alias = "reduced")]
+    /// Reduced animation.
+    #[cfg_attr(feature = "serde", serde(alias = "Reduced"))]
     Reduced,
 }
 
@@ -422,6 +482,7 @@ impl MotionPreference {
     /// Emits `--{prefix}motion-scale`: 1 for full motion, 0 for reduced. Multiply animation
     /// and transition durations by it.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn css_custom_properties(self, prefix: &str) -> String {
         let scale = match self {
             Self::Full => 1,
@@ -433,6 +494,7 @@ impl MotionPreference {
     /// A media query that reduces motion whenever the operating system asks for it,
     /// regardless of any stored preference.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn system_preference_css(prefix: &str) -> String {
         format!(
             "@media (prefers-reduced-motion: reduce) {{\n  :root {{ --{prefix}motion-scale: 0; }}\n}}\n"
@@ -452,15 +514,18 @@ impl MotionPreference {
 /// assert_eq!(FontScale::new(f32::NAN).value(), 1.0);
 /// ```
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(from = "RawFontScale")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "RawFontScale"))]
 pub struct FontScale(f32);
 
 /// [`FontScale`] before clamping. A newtype like it, because RON writes one as `(1.25)`, not `1.25`.
+#[cfg(feature = "serde")]
 #[derive(Deserialize)]
 #[serde(rename = "FontScale")]
 struct RawFontScale(f32);
 
+#[cfg(feature = "serde")]
 impl From<RawFontScale> for FontScale {
     fn from(raw: RawFontScale) -> Self {
         Self::new(raw.0)
@@ -475,6 +540,7 @@ impl FontScale {
 
     /// Creates a scale, clamping out-of-range values and treating non-finite values as 1.0.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub const fn new(multiplier: f32) -> Self {
         if multiplier.is_finite() {
             Self(multiplier.clamp(Self::MIN, Self::MAX))
@@ -485,12 +551,14 @@ impl FontScale {
 
     /// The clamped multiplier.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub const fn value(self) -> f32 {
         self.0
     }
 
     /// Emits `--{prefix}font-scale`.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn css_custom_properties(self, prefix: &str) -> String {
         format!("--{prefix}font-scale: {};\n", self.0)
     }
@@ -510,16 +578,22 @@ impl Default for FontScale {
 
 /// Viewport and touch screen constraints for responsive layouts.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ScreenBreakpoints {
+    /// Narrower than 768.
     pub is_mobile: bool,
+    /// Narrower than 650 and at least as tall as wide.
     pub is_mobile_portrait: bool,
+    /// From 768 up to 1024 wide.
     pub is_tablet: bool,
+    /// 1024 wide or more.
     pub is_desktop: bool,
 }
 
 impl ScreenBreakpoints {
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn compute(width: f64, height: f64) -> Self {
         Self {
             is_mobile: width < 768.0,
@@ -532,38 +606,45 @@ impl ScreenBreakpoints {
 
 /// Colorblind vision profile modes for financial charts and visual indicators.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum ColorblindMode {
     /// Default green-up / red-down standard trichromatic palette.
     #[default]
-    #[serde(alias = "none")]
+    #[cfg_attr(feature = "serde", serde(alias = "None"))]
     None,
     /// Blue-up / Orange-down optimized for Deuteranopia (green-weak).
-    #[serde(alias = "deuteranopia")]
+    #[cfg_attr(feature = "serde", serde(alias = "Deuteranopia"))]
     Deuteranopia,
     /// Blue-up / Vermillion-down calibrated for Protanopia (red-weak).
-    #[serde(alias = "protanopia")]
+    #[cfg_attr(feature = "serde", serde(alias = "Protanopia"))]
     Protanopia,
     /// Cyan-up / Magenta-down calibrated for Tritanopia (blue-yellow).
-    #[serde(alias = "tritanopia")]
+    #[cfg_attr(feature = "serde", serde(alias = "Tritanopia"))]
     Tritanopia,
     /// High-contrast monochromatic scale for Achromatopsia or direct printing.
-    #[serde(alias = "monochrome")]
+    #[cfg_attr(feature = "serde", serde(alias = "Monochrome"))]
     Monochrome,
 }
 
 /// Colorblind-aware candlestick palette for financial market visualizations.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CandlestickColors {
+    /// A rise.
     pub up: ColorRgba,
+    /// A fall.
     pub down: ColorRgba,
+    /// No change.
     pub neutral: ColorRgba,
 }
 
 impl CandlestickColors {
     /// Returns candlestick colors calibrated for the specified vision profile.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn for_mode(mode: ColorblindMode) -> Self {
         match mode {
             ColorblindMode::None => Self {
@@ -597,26 +678,29 @@ impl CandlestickColors {
 
 /// Perceptually uniform and colorblind-safe spectrogram colormaps.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum SpectrogramColormap {
     /// Procedural rain cyan/blue/indigo scale.
     #[default]
-    #[serde(alias = "rain-standard")]
+    #[cfg_attr(feature = "serde", serde(alias = "RainStandard"))]
     RainStandard,
     /// Perceptually uniform Viridis colormap (yellow-green-purple).
-    #[serde(alias = "viridis")]
+    #[cfg_attr(feature = "serde", serde(alias = "Viridis"))]
     Viridis,
     /// Cividis colormap (scientifically optimized for red-green colorblindness).
-    #[serde(alias = "cividis")]
+    #[cfg_attr(feature = "serde", serde(alias = "Cividis"))]
     Cividis,
     /// High-contrast monochrome gradient (pure black to pure white).
-    #[serde(alias = "high-contrast-monochrome")]
+    #[cfg_attr(feature = "serde", serde(alias = "HighContrastMonochrome"))]
     HighContrastMonochrome,
 }
 
 impl SpectrogramColormap {
     /// Evaluates the colormap at normalized intensity $t \in [0.0, 1.0]$.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn sample(self, t: f64) -> ColorRgba {
         let t = t.clamp(0.0, 1.0);
         match self {
@@ -650,7 +734,8 @@ impl SpectrogramColormap {
 
 /// Global user accessibility preferences across all Spodeian applications.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct AccessibilityPreferences {
     /// Whether high-contrast mode is forced.
     pub high_contrast: bool,
@@ -682,6 +767,7 @@ impl Default for AccessibilityPreferences {
 impl AccessibilityPreferences {
     /// The motion preference these settings imply.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub const fn motion(&self) -> MotionPreference {
         if self.reduced_motion {
             MotionPreference::Reduced
@@ -692,12 +778,14 @@ impl AccessibilityPreferences {
 
     /// The font scale these settings imply, clamped to the permitted range.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub const fn font_scale(&self) -> FontScale {
         FontScale::new(self.font_scale_multiplier)
     }
 
     /// Emits the motion and font-scale custom properties for these settings.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.1"]
+    #[must_use]
     pub fn css_custom_properties(&self, prefix: &str) -> String {
         let mut css = self.motion().css_custom_properties(prefix);
         css.push_str(&self.font_scale().css_custom_properties(prefix));
@@ -707,7 +795,7 @@ impl AccessibilityPreferences {
 
 /// Command-line accessibility and output formatting helper.
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CliAccessibility {
     /// Suppress ANSI colors and unicode borders for screen readers and logging.
     pub plain: bool,
@@ -718,20 +806,27 @@ pub struct CliAccessibility {
 }
 
 impl CliAccessibility {
-    /// Detects accessibility settings from CLI flags and system environment variables (`NO_COLOR`).
-    #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    /// Applies what the command-line flags imply: `plain`, `json` and the `NO_COLOR`
+    /// environment variable all turn color off.
+    ///
+    /// ```
+    /// use spodeian_tokens::CliAccessibility;
+    ///
+    /// let cli = CliAccessibility { json: true, ..Default::default() }.resolve();
+    /// assert!(!cli.use_color());
+    /// ```
+    #[doc = "**Stability: Stable** — semver-guaranteed since v6.0"]
     #[cfg(feature = "std")]
-    pub fn new(plain: bool, json: bool, no_color_flag: bool) -> Self {
+    #[must_use]
+    pub fn resolve(mut self) -> Self {
         let env_no_color = std::env::var_os("NO_COLOR").is_some();
-        Self {
-            plain,
-            json,
-            no_color: plain || json || no_color_flag || env_no_color,
-        }
+        self.no_color |= self.plain || self.json || env_no_color;
+        self
     }
 
     /// Returns true if output should include ANSI color codes.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub const fn use_color(&self) -> bool {
         !self.no_color
     }
@@ -746,7 +841,25 @@ mod p14c_tests {
     const _: CandlestickColors = CandlestickColors::for_mode(ColorblindMode::Deuteranopia);
     const _: f32 = FontScale::new(99.0).value();
 
+    #[cfg(feature = "serde")]
+    #[test]
+    fn token_enums_write_kebab_case_and_read_the_old_names() {
+        for (mode, new, old) in [
+            (ThemeMode::Dark, "\"dark\"", "\"Dark\""),
+            (
+                ThemeMode::HighContrastLight,
+                "\"high-contrast-light\"",
+                "\"HighContrastLight\"",
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).expect("ser"), new);
+            assert_eq!(serde_json::from_str::<ThemeMode>(new).expect("new"), mode);
+            assert_eq!(serde_json::from_str::<ThemeMode>(old).expect("old"), mode);
+        }
+    }
+
     // eframe apps keep their state as RON, which tells a newtype from a bare number.
+    #[cfg(feature = "serde")]
     #[test]
     fn font_scale_survives_ron() {
         let saved = ron::to_string(&FontScale::new(1.25)).expect("ser");
@@ -761,6 +874,7 @@ mod p14c_tests {
         );
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn font_scale_clamps_on_deserialize_and_from() {
         assert_eq!(
@@ -778,6 +892,7 @@ mod p14c_tests {
         assert_eq!(FontScale::from(f32::NAN).value(), 1.0);
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn token_enums_accept_kebab_aliases_and_emit_pascal() {
         assert_eq!(
@@ -786,7 +901,7 @@ mod p14c_tests {
         );
         assert_eq!(
             serde_json::to_string(&ThemeMode::HighContrastDark).expect("ser"),
-            "\"HighContrastDark\""
+            "\"high-contrast-dark\""
         );
         assert_eq!(
             serde_json::from_str::<MotionPreference>("\"reduced\"").expect("motion"),

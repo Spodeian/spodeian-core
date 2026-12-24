@@ -19,21 +19,27 @@ use egui::Ui;
 #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenConstraints {
+    /// Narrower than 800 points.
     pub is_mobile: bool,
+    /// Narrower than 650 points.
     pub is_mobile_portrait: bool,
+    /// Shorter than 530 points, or narrower than 350.
     pub is_tight_height: bool,
+    /// Narrower than 330 points, or shorter than 490.
     pub is_ultra_tight: bool,
 }
 
 impl ScreenConstraints {
     /// Computes constraints from available Ui dimensions.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn compute(ui: &Ui) -> Self {
         Self::from_dimensions(ui.available_width(), ui.available_height())
     }
 
     /// Computes constraints from explicit width and height.
     #[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+    #[must_use]
     pub fn from_dimensions(avail_w: f32, avail_h: f32) -> Self {
         Self {
             is_mobile: avail_w < 800.0,

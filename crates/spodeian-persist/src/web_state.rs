@@ -11,23 +11,14 @@
 //! Immediate-mode UIs (egui) poll [`WebStateStore::take_loaded`] and
 //! [`WebStateStore::take_outcome`] each frame; the `on_change` callback passed to
 //! [`WebStateStore::open`] can request a repaint so those results are picked up promptly.
+// no-cover-file: wasm32 only; the wasm browser tests run it
 
+use crate::StorageError;
+pub use crate::app_store::SaveOutcome;
 use spodeian_cache::CacheError;
 use spodeian_cache::web::IndexedDbStore;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-/// What a finished save did.
-#[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum SaveOutcome {
-    /// The state is durable in IndexedDB.
-    Saved,
-    /// The write failed; the message says why. It contains `QuotaExceeded` when the
-    /// browser's storage quota is full.
-    Failed(String),
-}
 
 /// Where to look for state saved by earlier versions, and clear it once migrated.
 #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
@@ -112,15 +103,13 @@ impl WebStateStore {
             Err(e) => {
                 inner.opening.set(false);
                 *inner.loaded.borrow_mut() = Some(None);
-                return self.report(SaveOutcome::Failed(format!("Could not open storage: {e}")));
+                return self.report(SaveOutcome::Failed(StorageError::Cache(e)));
             }
         };
         let saved = match db.get_bytes(&inner.key).await {
             Ok(bytes) => bytes.and_then(|b| String::from_utf8(b).ok()),
             Err(e) => {
-                self.report(SaveOutcome::Failed(format!(
-                    "Could not load saved data: {e}"
-                )));
+                self.report(SaveOutcome::Failed(StorageError::Cache(e)));
                 None
             }
         };
@@ -142,12 +131,14 @@ impl WebStateStore {
     /// On `Some(None)`, save whatever state the app started with (for example one read
     /// from [`LegacyLocations`]) to move it into IndexedDB.
     #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
+    #[must_use]
     pub fn take_loaded(&self) -> Option<Option<String>> {
         self.inner.loaded.borrow_mut().take()
     }
 
     /// The result of the most recent finished save, once.
     #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
+    #[must_use]
     pub fn take_outcome(&self) -> Option<SaveOutcome> {
         self.inner.outcome.borrow_mut().take()
     }
@@ -165,6 +156,7 @@ impl WebStateStore {
 
     /// Whether the load has finished and no save is queued or running.
     #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
+    #[must_use]
     pub fn is_idle(&self) -> bool {
         !self.inner.opening.get()
             && !self.inner.saving.get()
@@ -189,7 +181,7 @@ impl WebStateStore {
             // Still opening: the load starts the saves when it finishes. Opening failed:
             // nothing can be written, so say so instead of queueing forever.
             if !self.inner.opening.get() && self.inner.pending.borrow_mut().take().is_some() {
-                self.report(SaveOutcome::Failed("Storage is unavailable".into()));
+                self.report(SaveOutcome::Failed(StorageError::AllTiersFailed));
             }
             return;
         };
@@ -212,9 +204,7 @@ impl WebStateStore {
                         }
                         this.report(SaveOutcome::Saved);
                     }
-                    Err(e) => this.report(SaveOutcome::Failed(format!(
-                        "Changes could not be saved: {e}"
-                    ))),
+                    Err(e) => this.report(SaveOutcome::Failed(write_error(e))),
                 }
             }
             inner.saving.set(false);
@@ -256,4 +246,14 @@ pub async fn read_saved_state(db_name: &str, key: &str) -> Result<Option<String>
     let bytes = db.get_bytes(key).await?;
     db.close();
     Ok(bytes.and_then(|b| String::from_utf8(b).ok()))
+}
+
+/// The browser names a full quota only in the message, so it is told apart here once.
+fn write_error(error: CacheError) -> StorageError {
+    let message = error.to_string();
+    if message.contains("QuotaExceeded") {
+        StorageError::QuotaExceeded(message)
+    } else {
+        StorageError::Cache(error)
+    }
 }

@@ -7,6 +7,7 @@
 //! **Contexts: build | browser | worker | native**
 
 pub use crate::manifest::{Allow, GuardRules};
+use alloc::{string::String, string::ToString, vec::Vec};
 
 /// Attribute that draft markers put on their wrapper element.
 ///

@@ -1,7 +1,7 @@
 //! High-level typed application state store ([`AppStore`]).
 //!
 //! Native targets store state as an atomic [`VersionedSnapshot`] JSON file under
-//! [`resolve_app_data_dir`] (with `.bak` backup recovery and one-time legacy-key
+//! `resolve_app_data_dir` (with `.bak` backup recovery and one-time legacy-key
 //! migration). Browser (`wasm32`) targets store the [`VersionedSnapshot`] in IndexedDB
 //! under `{id}.state` and migrate/clean up `localStorage` legacy keys once.
 
@@ -64,7 +64,8 @@ pub enum SaveOutcome {
 
 impl SaveOutcome {
     /// Returns `true` when the snapshot was durably written.
-    pub fn is_saved(&self) -> bool {
+    #[must_use]
+    pub const fn is_saved(&self) -> bool {
         matches!(self, Self::Saved)
     }
 }
@@ -108,6 +109,7 @@ impl OpenOptions {
     ///
     /// The database is deleted once it holds nothing else. If the record cannot be read,
     /// opening fails and it is left alone; open without this option to start fresh.
+    #[must_use]
     pub fn with_legacy_database(mut self, db_name: &str, key: &str) -> Self {
         // Carried in `legacy_keys`: a new public field would be a breaking change.
         self.legacy_keys
@@ -129,7 +131,8 @@ impl OpenOptions {
     }
 
     /// Overrides the debounce interval used by [`AppStore::save_if_due`].
-    pub fn with_debounce(mut self, debounce: Duration) -> Self {
+    #[must_use]
+    pub const fn with_debounce(mut self, debounce: Duration) -> Self {
         self.debounce = debounce;
         self
     }
@@ -330,12 +333,13 @@ impl<T: StoreState> AppStore<T> {
     }
 
     /// Returns the store's application identifier.
+    #[must_use]
     pub fn id(&self) -> &str {
         &self.id
     }
 
     /// Updates the debounce interval used by [`Self::save_if_due`].
-    pub fn set_debounce(&mut self, debounce: Duration) {
+    pub const fn set_debounce(&mut self, debounce: Duration) {
         self.debounce = debounce;
     }
 
@@ -406,6 +410,7 @@ impl<T: StoreState> AppStore<T> {
 
     /// Path of the primary state file on native targets.
     #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
     pub fn primary_path(&self) -> &Path {
         &self.primary_path
     }

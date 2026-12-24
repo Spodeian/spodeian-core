@@ -1,3 +1,4 @@
+#![deny(missing_docs)]
 //! Unified multi-tiered state persistence, atomic snapshot files with backup recovery,
 //! versioned schema migration, and browser PWA storage diagnostics.
 //!
@@ -23,7 +24,7 @@ use wasm_bindgen::JsCast;
 pub mod app_store;
 #[cfg(not(target_arch = "wasm32"))]
 pub use app_store::resolve_app_data_dir;
-pub use app_store::{AppStore, OpenOptions, StoreState};
+pub use app_store::{AppStore, OpenOptions, SaveOutcome, StoreState};
 pub mod store_handle;
 pub use store_handle::StoreHandle;
 
@@ -35,7 +36,7 @@ pub use undo::UndoStack;
 pub mod web_state;
 #[cfg(target_arch = "wasm32")]
 #[doc = "**Stability: Stable** — semver-guaranteed since v0.1.2"]
-pub use web_state::{LegacyLocations, SaveOutcome, WebStateStore};
+pub use web_state::{LegacyLocations, WebStateStore};
 
 pub mod dag;
 pub mod profile;
@@ -54,24 +55,31 @@ pub use spodeian_web_utils::{
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum StorageError {
+    /// The content to read was empty or blank.
     #[error("Storage content is empty")]
     EmptyContent,
 
+    /// State could not be serialized or read back.
     #[error("Failed to deserialize state: {0}")]
     DeserializationFailed(String),
 
+    /// Every storage backend refused.
     #[error("All browser storage tiers failed")]
     AllTiersFailed,
 
+    /// The store is full.
     #[error("Web storage quota exceeded or access restricted: {0}")]
     QuotaExceeded(String),
 
+    /// The browser offers no `localStorage`.
     #[error("Browser window localStorage is unavailable in this context")]
     LocalStorageUnavailable,
 
+    /// Reading or writing the filesystem failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    /// The cache layer failed.
     #[error("Cache error: {0}")]
     Cache(#[from] spodeian_cache::CacheError),
 }
@@ -79,12 +87,18 @@ pub enum StorageError {
 /// Active or target storage tier used to persist application state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StorageBackend {
+    /// The browser's `localStorage`.
     #[default]
     LocalStorage,
+    /// The browser's IndexedDB.
     IndexedDb,
+    /// The browser's Cache API.
     CacheApi,
+    /// The native content-addressed store.
     NativeCas,
+    /// A file on disk.
     DiskFile,
+    /// Memory only: nothing survives a restart.
     MemoryOnly,
 }
 
@@ -116,6 +130,7 @@ impl StorageBackend {
     }
 
     /// Combines [`StorageBackend::icon`] and [`StorageBackend::label`].
+    #[must_use]
     pub fn label_with_icon(self) -> String {
         format!("{} {}", self.icon(), self.label())
     }
@@ -125,19 +140,33 @@ impl StorageBackend {
 pub const MEMORY_WORKING_SET_LIMIT: usize = 100;
 
 /// Snapshot of runtime persistence capabilities, active tier, and PWA install status.
+///
+/// `query_storage_diagnostics` fills `is_persisted` (always `Some(true)` natively),
+/// `pwa_install_available`, `is_pwa_installed` and `backend`; the caller fills the rest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StorageDiagnostics {
+    /// Whether the browser has promised not to evict the data, when known.
     pub is_persisted: Option<bool>,
+    /// Whether the browser offers to install the app.
     pub pwa_install_available: bool,
+    /// Whether the app runs as installed.
     pub is_pwa_installed: bool,
+    /// Backend in use.
     pub backend: StorageBackend,
+    /// Whether a save found the store full.
     pub quota_exceeded: bool,
+    /// Whether IndexedDB is in use.
     pub idb_active: bool,
+    /// Bytes in use.
     pub usage_bytes: u64,
+    /// Bytes the browser allows.
     pub quota_bytes: u64,
+    /// Entries held in memory.
     pub memory_items_count: usize,
+    /// Most entries held in memory.
     pub memory_capacity_limit: usize,
+    /// Whether a fallback backend is being used.
     pub fallback_tier_active: bool,
 }
 
@@ -180,6 +209,7 @@ fn invoke_window_fn(name: &str, args: &[wasm_bindgen::JsValue]) -> bool {
 
 /// Queries current storage persistence and PWA status from the runtime environment.
 #[allow(unused_mut)]
+#[must_use]
 pub fn query_storage_diagnostics() -> StorageDiagnostics {
     let mut diag = StorageDiagnostics::default();
 
@@ -217,6 +247,7 @@ pub fn query_storage_diagnostics() -> StorageDiagnostics {
 }
 
 /// Requests durable browser storage permission via window hook (no-op on native).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn request_persistent_storage() {
     #[cfg(target_arch = "wasm32")]
     if invoke_window_fn("__requestPersistentStorage", &[]) {
@@ -225,6 +256,7 @@ pub fn request_persistent_storage() {
 }
 
 /// Triggers the browser PWA installation prompt via window hook (no-op on native).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn trigger_pwa_install() {
     #[cfg(target_arch = "wasm32")]
     if invoke_window_fn("__triggerPWAInstall", &[]) {
@@ -233,6 +265,7 @@ pub fn trigger_pwa_install() {
 }
 
 /// Controls the browser Screen Wake Lock hook on `wasm32` (no-op on native).
+#[allow(clippy::missing_const_for_fn)] // Not const in every cfg.
 pub fn set_screen_wake_lock(active: bool) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -247,14 +280,17 @@ pub fn set_screen_wake_lock(active: bool) {
 /// Schema-versioned persistence envelope wrapping serialized application state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VersionedSnapshot<T> {
+    /// Version of the payload's shape.
     pub schema_version: u32,
+    /// When it was saved, in seconds since the Unix epoch.
     pub timestamp: f64,
+    /// The saved state.
     pub payload: T,
 }
 
 impl<T> VersionedSnapshot<T> {
     /// Wraps `payload` with an explicit schema version and UNIX timestamp.
-    pub fn new(schema_version: u32, timestamp: f64, payload: T) -> Self {
+    pub const fn new(schema_version: u32, timestamp: f64, payload: T) -> Self {
         Self {
             schema_version,
             timestamp,
@@ -300,7 +336,7 @@ impl StateMigrator {
     pub fn deserialize_with_fallback<T, F>(content: &str, fallback: F) -> Result<T, StorageError>
     where
         T: DeserializeOwned,
-        F: FnOnce(&str) -> Result<T, String>,
+        F: FnOnce(&str) -> Result<T, StorageError>,
     {
         let trimmed = content.trim();
         if trimmed.is_empty() {

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Zero-Copy Binary Attribution & Causal Influence Dictionary ("RATT").
 //!
-//! Supports reading both RATT v1 (RainAI legacy 36-byte index records) and RATT v2
+//! Supports reading both RATT v1 (legacy 36-byte index records) and RATT v2
 //! (54-byte index records with creator/host-uploader/submitter roles, intent, source URL,
 //! and precomputed TracIn training-data influence entries).
 //!
@@ -38,7 +38,7 @@ const FLAG_SUBMITTER_OPT_IN: u8 = 0x01;
 const FLAG_INTENT_SHIFT: u8 = 1;
 const FLAG_INTENT_MASK: u8 = 0b11 << FLAG_INTENT_SHIFT;
 
-fn encode_intent(intent: SubmissionIntent) -> u8 {
+const fn encode_intent(intent: SubmissionIntent) -> u8 {
     match intent {
         SubmissionIntent::Grant => 0,
         SubmissionIntent::ShowOnly => 1,
@@ -46,7 +46,7 @@ fn encode_intent(intent: SubmissionIntent) -> u8 {
     }
 }
 
-fn decode_intent(flags: u8) -> SubmissionIntent {
+const fn decode_intent(flags: u8) -> SubmissionIntent {
     match (flags & FLAG_INTENT_MASK) >> FLAG_INTENT_SHIFT {
         1 => SubmissionIntent::ShowOnly,
         2 => SubmissionIntent::LinkSuggestion,
@@ -57,19 +57,29 @@ fn decode_intent(flags: u8) -> SubmissionIntent {
 /// Plain input record used to compile RATT v2 binary dictionaries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RattRecordInput {
+    /// SHA-256 of the asset, in hex.
     pub sha256_hex: String,
+    /// Who made the asset.
     pub creator: String,
+    /// License of the asset.
     pub license: String,
+    /// Caller-defined license tier.
     pub license_tier: u8,
+    /// Category label; from a ledger, the record's `surface`.
     pub category: String,
+    /// Who uploaded it where it is hosted.
     #[serde(default)]
     pub host_uploader: Option<String>,
+    /// Who submitted it.
     #[serde(default)]
     pub submitter: Option<String>,
+    /// Whether the submitter asked to be credited.
     #[serde(default)]
     pub submitter_credit_opt_in: bool,
+    /// Where it came from.
     #[serde(default)]
     pub source_url: Option<String>,
+    /// What the submitter allows.
     #[serde(default)]
     pub intent: SubmissionIntent,
 }
@@ -77,33 +87,51 @@ pub struct RattRecordInput {
 /// Plain TracIn influence record associated with an asset by SHA-256 hex digest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RattInfluenceInput {
+    /// SHA-256 of the asset, in hex.
     pub sha256_hex: String,
+    /// Output the influence was measured on.
     pub probe_label: String,
+    /// TracIn influence score.
     pub score: f32,
+    /// Checkpoints the score was summed over.
     pub checkpoint_count: u16,
 }
 
 /// Zero-allocation borrowed reference to a RATT v1 or v2 attribution entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RattEntryRef<'a> {
+    /// First 16 bytes of the asset's SHA-256.
     pub sha_prefix: &'a [u8; 16],
+    /// Caller-defined license tier.
     pub license_tier: u8,
+    /// What the submitter allows.
     pub intent: SubmissionIntent,
+    /// Whether the submitter asked to be credited.
     pub submitter_credit_opt_in: bool,
+    /// Who made the asset.
     pub creator: &'a str,
+    /// License of the asset.
     pub license: &'a str,
+    /// Category label; from a ledger, the record's `surface`.
     pub category: &'a str,
+    /// Who uploaded it where it is hosted.
     pub host_uploader: Option<&'a str>,
+    /// Who submitted it; present only if they opted into credit.
     pub submitter: Option<&'a str>,
+    /// Where it came from.
     pub source_url: Option<&'a str>,
 }
 
 /// Zero-allocation borrowed reference to a RATT v2 TracIn influence entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RattInfluenceRef<'a> {
+    /// Index of the asset's entry.
     pub entry_index: u32,
+    /// Output the influence was measured on.
     pub probe_label: &'a str,
+    /// TracIn influence score.
     pub score: f32,
+    /// Checkpoints the score was summed over.
     pub checkpoint_count: u16,
 }
 
@@ -120,11 +148,12 @@ pub struct RattDictionary<'a> {
     string_table_offset: usize,
 }
 
-/// Alias matching RainAI's existing `BinaryAttributionDictionary` name.
+/// The same reader under its earlier name.
 pub type BinaryAttributionDictionary<'a> = RattDictionary<'a>;
 
 impl<'a> RattDictionary<'a> {
     /// Mounts and validates a RATT v1 or v2 binary slice without heap allocations.
+    #[must_use]
     pub fn new(data: &'a [u8]) -> Option<Self> {
         if data.len() < HEADER_V1_SIZE || &data[0..4] != DICTIONARY_MAGIC {
             return None;
@@ -181,29 +210,34 @@ impl<'a> RattDictionary<'a> {
 
     /// Returns the RATT format version (`1` or `2`).
     #[inline]
-    pub fn version(&self) -> u16 {
+    #[must_use]
+    pub const fn version(&self) -> u16 {
         self.version
     }
 
     /// Number of asset records in the dictionary.
     #[inline]
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.num_entries
     }
 
     /// Whether the dictionary contains zero asset records.
     #[inline]
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.num_entries == 0
     }
 
     /// Number of TracIn influence entries in the dictionary (`0` for v1).
     #[inline]
-    pub fn influence_len(&self) -> usize {
+    #[must_use]
+    pub const fn influence_len(&self) -> usize {
         self.num_influences
     }
 
     /// Retrieves an asset entry by 0-based index.
+    #[must_use]
     pub fn get(&self, index: usize) -> Option<RattEntryRef<'a>> {
         if index >= self.num_entries {
             return None;
@@ -257,6 +291,7 @@ impl<'a> RattDictionary<'a> {
     }
 
     /// Retrieves a TracIn influence entry by 0-based index.
+    #[must_use]
     pub fn influence_get(&self, index: usize) -> Option<RattInfluenceRef<'a>> {
         if index >= self.num_influences {
             return None;
@@ -316,6 +351,7 @@ impl<'a> RattDictionary<'a> {
     }
 
     /// Performs an O(log N) binary search for an asset matching a 16-byte SHA-256 prefix.
+    #[must_use]
     pub fn lookup_by_prefix(&self, target_prefix: &[u8; 16]) -> Option<RattEntryRef<'a>> {
         let mut low = 0usize;
         let mut high = self.num_entries;
@@ -333,13 +369,15 @@ impl<'a> RattDictionary<'a> {
     }
 
     /// Looks up a record by full or 32+-char hexadecimal SHA-256 prefix.
+    #[must_use]
     pub fn lookup_by_hex(&self, hex_str: &str) -> Option<RattEntryRef<'a>> {
         let prefix = parse_hex_prefix_16(hex_str)?;
         self.lookup_by_prefix(&prefix)
     }
 
     /// Returns an iterator yielding all entries in index order.
-    pub fn iter(&self) -> RattIter<'a> {
+    #[must_use]
+    pub const fn iter(&self) -> RattIter<'a> {
         RattIter {
             dict: *self,
             current: 0,
@@ -420,6 +458,7 @@ impl StringInterner {
 ///
 /// Influence rows whose `sha256_hex` does not match any record in `records` (for example,
 /// tombstoned items excluded before compilation) are automatically omitted.
+#[must_use]
 pub fn compile_ratt_v2(
     mut records: Vec<RattRecordInput>,
     influences: Vec<RattInfluenceInput>,

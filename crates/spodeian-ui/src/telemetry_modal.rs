@@ -2,14 +2,13 @@
 
 use egui::{Color32, Context, RichText, ScrollArea, Ui};
 use spodeian_telemetry::TelemetryDashboardData;
-use spodeian_web_utils::copy_to_clipboard;
 
 /// Renders the shared performance telemetry dashboard modal window with KPI summary cards,
 /// per-channel throughput/latency table, and JSON snapshot clipboard export.
 pub fn render_telemetry_dashboard_modal(
     ctx: &Context,
-    open: &mut bool,
     data: &TelemetryDashboardData,
+    open: &mut bool,
 ) {
     if !*open {
         return;
@@ -126,7 +125,7 @@ pub fn render_telemetry_dashboard_modal(
                 if ui.button("Copy Telemetry Snapshot").clicked()
                     && let Ok(json) = serde_json::to_string_pretty(data)
                 {
-                    copy_to_clipboard(&json);
+                    ui.ctx().copy_text(json);
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

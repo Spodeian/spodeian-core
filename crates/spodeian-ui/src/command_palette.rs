@@ -5,9 +5,13 @@ use egui::{Context, Key, RichText, ScrollArea, TextEdit};
 /// Single executable entry displayed inside [`CommandPaletteWidget`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandEntry {
+    /// Identifier returned when the command is chosen.
     pub id: String,
+    /// Text shown in the list.
     pub label: String,
+    /// Keyboard shortcut shown beside it; may be empty.
     pub shortcut_hint: String,
+    /// Group the command belongs to; the search matches it too.
     pub category: String,
 }
 
@@ -40,7 +44,8 @@ pub struct CommandPaletteWidget {
 
 impl CommandPaletteWidget {
     /// Creates a new command palette pre-populated with `commands`.
-    pub fn new(commands: Vec<CommandEntry>) -> Self {
+    #[must_use]
+    pub const fn new(commands: Vec<CommandEntry>) -> Self {
         Self {
             open: false,
             query: String::new(),
@@ -51,7 +56,7 @@ impl CommandPaletteWidget {
     }
 
     /// Opens the palette and focuses the search input on the next frame.
-    pub fn open(&mut self) {
+    pub const fn open(&mut self) {
         self.open = true;
         self.selected_index = 0;
         self.focus_search_on_open = true;
@@ -66,7 +71,8 @@ impl CommandPaletteWidget {
     }
 
     /// Returns whether the palette modal is currently visible.
-    pub fn is_open(&self) -> bool {
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
         self.open
     }
 
@@ -86,6 +92,7 @@ impl CommandPaletteWidget {
     }
 
     /// Returns the current search query string.
+    #[must_use]
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -97,11 +104,13 @@ impl CommandPaletteWidget {
     }
 
     /// Returns the currently highlighted index within the filtered result list.
-    pub fn selected_index(&self) -> usize {
+    #[must_use]
+    pub const fn selected_index(&self) -> usize {
         self.selected_index
     }
 
     /// Returns indices into the command list matching the current query (case-insensitive).
+    #[must_use]
     pub fn filtered_indices(&self) -> Vec<usize> {
         let needle = self.query.trim().to_lowercase();
         if needle.is_empty() {
@@ -233,89 +242,17 @@ impl CommandPaletteWidget {
     }
 }
 
-/// Normalizes a keyboard shortcut hint (such as `"ctrl + shift + k"`) into a canonical form
-/// (`"Ctrl+Shift+K"`) with modifiers ordered `Ctrl`, `Shift`, `Alt`, `Meta`.
-pub fn normalize_shortcut_hint(hint: &str) -> String {
-    let trimmed = hint.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
+pub use spodeian_tokens::normalize_shortcut_hint;
 
-    let mut has_ctrl = false;
-    let mut has_shift = false;
-    let mut has_alt = false;
-    let mut has_meta = false;
-    let mut key_part: Option<String> = None;
-
-    for raw_part in trimmed.split('+') {
-        let token = raw_part.trim();
-        if token.is_empty() {
-            continue;
-        }
-        match token.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => has_ctrl = true,
-            "shift" => has_shift = true,
-            "alt" | "option" => has_alt = true,
-            "meta" | "cmd" | "command" | "super" | "win" => has_meta = true,
-            "esc" | "escape" => key_part = Some("Esc".to_string()),
-            "enter" | "return" => key_part = Some("Enter".to_string()),
-            "space" | "spacebar" => key_part = Some("Space".to_string()),
-            "del" | "delete" => key_part = Some("Delete".to_string()),
-            other => {
-                if other.len() == 1 {
-                    key_part = Some(other.to_ascii_uppercase());
-                } else if let Some(rest) = other.strip_prefix('f')
-                    && !rest.is_empty()
-                    && rest.chars().all(|c| c.is_ascii_digit())
-                {
-                    key_part = Some(format!("F{rest}"));
-                } else {
-                    key_part = Some(token.to_string());
-                }
-            }
-        }
-    }
-
-    let mut parts = Vec::with_capacity(5);
-    if has_ctrl {
-        parts.push("Ctrl".to_string());
-    }
-    if has_shift {
-        parts.push("Shift".to_string());
-    }
-    if has_alt {
-        parts.push("Alt".to_string());
-    }
-    if has_meta {
-        parts.push("Meta".to_string());
-    }
-    if let Some(key) = key_part {
-        parts.push(key);
-    }
-
-    parts.join("+")
-}
-
-/// Finds duplicate normalized shortcut hints across `entries`, returning sorted `(shortcut, command_ids)` pairs.
+/// Detects shortcuts bound to more than one of `entries`.
+#[doc = "**Stability: Stable** — semver-guaranteed since v1.0"]
+#[must_use]
 pub fn detect_shortcut_conflicts(entries: &[CommandEntry]) -> Vec<(String, Vec<String>)> {
-    let mut by_shortcut: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
-
-    for entry in entries {
-        let normalized = normalize_shortcut_hint(&entry.shortcut_hint);
-        if normalized.is_empty() {
-            continue;
-        }
-        by_shortcut
-            .entry(normalized)
-            .or_default()
-            .push(entry.id.clone());
-    }
-
-    by_shortcut
-        .into_iter()
-        .filter(|(_, ids)| ids.len() > 1)
-        .collect()
+    spodeian_tokens::detect_shortcut_conflicts(
+        entries
+            .iter()
+            .map(|e| (e.id.as_str(), e.shortcut_hint.as_str())),
+    )
 }
 
 #[cfg(test)]
@@ -344,5 +281,10 @@ mod tests {
                 vec!["cmd.palette".to_string(), "cmd.search".to_string()]
             )]
         );
+    }
+
+    #[test]
+    fn a_new_palette_highlights_the_first_command() {
+        assert_eq!(CommandPaletteWidget::new(Vec::new()).selected_index(), 0);
     }
 }

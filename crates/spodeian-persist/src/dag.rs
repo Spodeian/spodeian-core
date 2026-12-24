@@ -13,12 +13,16 @@ use std::fmt::Write as _;
 /// Integrity/DAG error returned by [`DagCommitStore`].
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum DagError {
+    /// No commit has this id.
     #[error("commit `{0}` not found")]
     MissingCommit(String),
+    /// The commit fails its checksum or hash.
     #[error("commit `{0}` failed CRC32/SHA-256 verification")]
     CorruptedCommit(String),
+    /// Neither the commit nor any ancestor can be rebuilt.
     #[error("no intact ancestor keyframe exists for `{0}`")]
     NoIntactAncestor(String),
+    /// State could not be turned into or read from JSON.
     #[error("serialization error: {0}")]
     Serialization(String),
 }
@@ -26,28 +30,41 @@ pub enum DagError {
 /// Payload carried by a DAG node: full state snapshot (`Keyframe`) or incremental delta (`Delta`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CommitBody<S, D> {
+    /// The full state.
     Keyframe(S),
+    /// The change from the parent commit.
     Delta(D),
 }
 
 /// Immutable verified node in a branching conversation/workspace DAG.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateCommit<S, D> {
+    /// Id of this commit.
     pub commit_id: String,
+    /// Id of the parent; `None` for a root commit.
     pub parent_id: Option<String>,
+    /// Position in its chain, 0 at the root.
     pub seq: u64,
+    /// Full state or change.
     pub body: CommitBody<S, D>,
+    /// CRC-32 of the body.
     pub crc32: u32,
+    /// SHA-256 of the body, in hex.
     pub sha256: String,
 }
 
 /// Outcome of checking out `requested_id` through [`DagCommitStore::checkout_or_heal`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HealOutcome<S> {
+    /// The requested state, intact.
     Exact(S),
+    /// The commit could not be rebuilt, so an ancestor's state was returned.
     HealedFromAncestor {
+        /// The recovered state.
         state: S,
+        /// Commit that was asked for.
         requested_id: String,
+        /// Commit the state comes from.
         recovered_id: String,
     },
 }
@@ -55,6 +72,7 @@ pub enum HealOutcome<S> {
 /// Branching ACID Keyframe + Delta DAG store with deterministic ancestor self-healing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DagCommitStore<S, D> {
+    /// A full state is stored every this many commits.
     pub keyframe_interval: u64,
     nodes: HashMap<String, StateCommit<S, D>>,
     branches: HashMap<String, String>,
@@ -76,6 +94,7 @@ where
     D: Serialize + DeserializeOwned + Clone,
 {
     /// Creates an empty DAG store emitting a full Keyframe every `keyframe_interval.max(1)` commits.
+    #[must_use]
     pub fn new(keyframe_interval: u64) -> Self {
         Self {
             keyframe_interval: keyframe_interval.max(1),
