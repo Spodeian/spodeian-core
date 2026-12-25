@@ -1667,25 +1667,28 @@ mod tests {
 
     #[test]
     fn the_republish_route_takes_a_cursor_or_does_everything() {
+        use serde_json::{Value, json};
+
         let (profiles, _) = raced();
+        // Compared as JSON: the key order depends on what else the workspace builds.
         let call = |body: &str| {
             let request = Request::new(body.as_bytes().to_vec());
             match block(profiles.republish(request)) {
                 Ok(response) => (
                     response.status().as_u16(),
-                    String::from_utf8(response.into_body()).expect("utf8"),
+                    serde_json::from_slice(response.body()).expect("json"),
                 ),
-                Err(problem) => (problem.status.as_u16(), String::new()),
+                Err(problem) => (problem.status.as_u16(), Value::Null),
             }
         };
-        assert_eq!(call(""), (200, r#"{"republished":2}"#.into()));
+        assert_eq!(call(""), (200, json!({ "republished": 2 })));
         assert_eq!(
             call(r#"{"after":null}"#),
-            (200, r#"{"next":"rows:id-bob","republished":2}"#.into())
+            (200, json!({ "republished": 2, "next": "rows:id-bob" }))
         );
         assert_eq!(
             call(r#"{"after":"rows:id-bob"}"#),
-            (200, r#"{"next":null,"republished":0}"#.into())
+            (200, json!({ "republished": 0, "next": null }))
         );
         for refused in [r#"{"after":"nonsense"}"#, r#"{"later":1}"#, "x"] {
             assert_eq!(call(refused).0, 400, "{refused}");
