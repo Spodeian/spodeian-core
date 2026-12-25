@@ -849,6 +849,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_batch_is_posted_with_its_headers_and_read_with_its_status() {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let target = format!("http://{}/", listener.local_addr().expect("address"));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut part = [0; 1024];
+            while !request.ends_with(b"{\"after\":null}") {
+                let read = stream.read(&mut part).expect("read");
+                assert!(read > 0, "the request ended early");
+                request.extend_from_slice(&part[..read]);
+            }
+            stream
+                .write_all(
+                    b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 4\r\n\
+                      Connection: close\r\n\r\nwait",
+                )
+                .expect("answer");
+            String::from_utf8(request).expect("utf8")
+        });
+        let answer = post("header = \"X-Staff: yes\"\n", &target, "{\"after\":null}");
+        assert_eq!(answer.expect("answered"), (429, "wait".to_string()));
+        let request = server.join().expect("server");
+        assert!(request.starts_with("POST / "), "{request}");
+        assert!(request.contains("X-Staff: yes"), "{request}");
+        // Nothing listens there any more.
+        assert!(post("", &target, "{}").is_err());
+    }
+
+    #[test]
     fn batches_follow_the_cursor_and_wait_out_the_rate_limit() {
         let mut answers = [
             (200, r#"{"republished":100,"next":"rows:a"}"#),
