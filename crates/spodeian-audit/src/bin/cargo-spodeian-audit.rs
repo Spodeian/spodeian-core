@@ -113,8 +113,10 @@ fn main() -> ExitCode {
         };
     }
 
+    // A named file must load; only the implicit one may be missing.
+    let named = config_path.is_some();
     let cfg_path = config_path.unwrap_or_else(|| root.join("spodeian-audit.toml"));
-    let config = if cfg_path.exists() {
+    let config = if named || cfg_path.exists() {
         match std::fs::read_to_string(&cfg_path)
             .map_err(spodeian_audit::AuditError::from)
             .and_then(|s| AuditConfig::from_toml_str(&s))
