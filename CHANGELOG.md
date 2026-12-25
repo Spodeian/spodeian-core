@@ -12,6 +12,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ### Fixed
 
+- `cargo spodeian-audit`: a `--config` file that does not exist is now an error. It used to audit
+  with the built-in rules without saying so.
 - `spodeian-site`: a site with many members can republish. The `profiles-republish` route does one
   batch per request when given a body, and `xtask republish` posts them until none is left, waiting
   a minute and trying again (three times per batch) after the route's rate limit, a server error or
