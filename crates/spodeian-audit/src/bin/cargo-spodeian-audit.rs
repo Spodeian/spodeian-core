@@ -1,7 +1,8 @@
 //! `cargo spodeian-audit`: runs the `spodeian-audit` checks over a repository.
 //!
-//! By default it audits `--root` (the current directory) with `--config`, or
-//! `<root>/spodeian-audit.toml`, or the built-in commercial defaults when neither exists.
+//! It audits `--root` (the current directory) with the config file from `--config`, which
+//! defaults to `<root>/spodeian-audit.toml`. When that file does not exist, even one named with
+//! `--config`, the built-in commercial defaults are used.
 //! `--doc-truth <public|private|template>` checks the documentation instead and ignores the config.
 //! It exits with failure when there is an error-level finding or the audit cannot run.
 //! On `wasm32` it only prints the usage.
