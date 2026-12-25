@@ -147,6 +147,36 @@ git checkout -q dev
 expect 1 "main has changes dev lacks" release
 git merge -q -m back main && git push -q origin dev
 expect 0 "until dev takes them" release
+# Mutation tests of changed critical code, with a stand-in cargo that exits as told.
+printf '#!/bin/sh\n[ "$2" = --version ] && exit "$(cat "%s-have")"\necho "$*" >>"%s-mutants"\nexit "$(cat "%s-mutants-status")"\n' \
+  "$tmp" "$tmp" "$tmp" >bin/cargo
+chmod +x bin/cargo
+trap 'rm -rf "$tmp" "$tmp-wt" "$tmp-slots" "$tmp-origin" "$tmp-gh" "$tmp-have" "$tmp-mutants" "$tmp-mutants-status"' EXIT
+mutants() { # --version's status, the run's status
+  echo "$1" >"$tmp-have" && echo "$2" >"$tmp-mutants-status"
+  : >"$tmp-mutants"
+}
+printf '[classes]\ncritical = ["core/"]\n' >tools/repo.toml
+mkdir core && echo "fn a() {}" >core/a.rs
+commit critical >/dev/null && git push -q origin dev
+expect 1 "a base git cannot read is not an empty diff" bash tools/coverage.sh critical nosuchref
+mutants 0 2
+expect 1 "a surviving mutant stops a release" release
+grep -q "mutants --in-diff" "$tmp-mutants" || { echo "FAILED: mutants did not run"; exit 1; }
+mutants 0 3
+expect 0 "a mutant that only hangs a test does not" release
+mutants 1 0
+expect 1 "changed critical code needs cargo-mutants" release
+printf '[[gap]]\ncheck = "mutation tests"\nreason = "none here"\nreview = "2999-01-01"\n' >>tools/repo.toml
+commit "listed mutants" >/dev/null && git push -q origin dev
+expect 0 "unless its absence is listed" release
+git checkout -q main && git merge -q dev && git push -q --no-verify origin main && git checkout -q dev
+mutants 0 2
+expect 0 "nothing critical changed since main, so nothing to mutate" release
+[ ! -s "$tmp-mutants" ] || { echo "FAILED: mutants ran"; exit 1; }
+echo 'exit 1' >tools/release-steps.sh
+commit steps >/dev/null && git push -q origin dev
+expect 1 "a repo's own release step can stop it" release
 echo "release: all cases pass"
 
 # Only in spodeian-core: the hook that projects get, with a stand-in cargo.

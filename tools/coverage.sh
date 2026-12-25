@@ -118,10 +118,12 @@ case ${1:-} in
     if kinds <<<"$(changed_lines "$2")" | grep -qE '^(critical|standard) '; then echo yes; else echo no; fi
     ;;
   critical)
+    # Read first: a git failure inside <(...) would pass as "nothing changed".
+    names=$(git diff --name-only "$2" -- '*.rs')
     files=()
     while read -r kind f; do
       [ "$kind" != critical ] || files+=("$f")
-    done < <(git diff --name-only "$2" -- '*.rs' | tr -d '\r' | kinds)
+    done < <(tr -d '\r' <<<"$names" | kinds)
     # With no file named, git would show every change.
     [ ${#files[@]} = 0 ] ||
       git diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$2" -- "${files[@]}"
