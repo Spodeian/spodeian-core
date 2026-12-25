@@ -6,15 +6,15 @@
     "items": [
       {
         "id": 1,
-        "title": "Monsoon Canopy Preset",
-        "description": "Balanced spatial rainscape",
+        "title": "Sample Preset",
+        "description": "Sample description",
         "priority": "High",
         "completed": false
       }
     ],
     "next_id": 2
   },
-  "rain": {
+  "weather": {
     "precipitation_mm_h": 18.5,
     "active_profile": "Balanced Adaptive (Default)"
   }

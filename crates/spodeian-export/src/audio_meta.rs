@@ -717,7 +717,7 @@ mod tests {
                 generator_name: "Spodeian Audio".to_string(),
                 generator_version: "3.0".to_string(),
                 digital_source_type: IPTC_TRAINED_ALGORITHMIC_MEDIA.to_string(),
-                model_id: Some("rainai-v3-eco".to_string()),
+                model_id: Some("example-v3-eco".to_string()),
             },
             credits: vec![AudioCreditEntry {
                 creator: "Alice Field".to_string(),

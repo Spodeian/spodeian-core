@@ -1,8 +1,8 @@
 #![deny(missing_docs)]
 //! Shared Web & Leptos UI primitives, accessibility helpers, and view models.
 //!
-//! Designed to be consumed directly by Leptos frontends (`efficient-leptos-template`,
-//! `page-portal`, and future web apps) without imposing a pinned `leptos` patch version
+//! Designed to be consumed directly by Leptos frontends (`efficient-leptos-template`
+//! and other web apps) without imposing a pinned `leptos` patch version
 //! on non-web workspace members.
 
 #[cfg(all(feature = "csr", feature = "hydrate"))]

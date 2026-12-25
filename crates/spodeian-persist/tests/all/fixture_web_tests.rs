@@ -11,13 +11,13 @@ fn unique(name: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct RainAiMigratedState {
+struct WeatherMigratedState {
     theme: String,
     preset_titles: Vec<String>,
     precipitation_mm_h: f64,
 }
 
-impl StoreState for RainAiMigratedState {
+impl StoreState for WeatherMigratedState {
     const SCHEMA: u32 = 2;
 
     fn migrate(from_schema: u32, raw: serde_json::Value) -> Result<Self, StorageError> {
@@ -32,7 +32,7 @@ impl StoreState for RainAiMigratedState {
                     .flatten()
                     .filter_map(|item| item["title"].as_str().map(str::to_owned))
                     .collect(),
-                precipitation_mm_h: raw["rain"]["precipitation_mm_h"].as_f64().unwrap_or(0.0),
+                precipitation_mm_h: raw["weather"]["precipitation_mm_h"].as_f64().unwrap_or(0.0),
             }),
             other => Err(StorageError::DeserializationFailed(format!(
                 "unsupported schema {other}"
@@ -42,14 +42,14 @@ impl StoreState for RainAiMigratedState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct AiDesignerMigratedState {
+struct DesignerMigratedState {
     theme: String,
     active_page: String,
     spec_name: Option<String>,
     bottom_dock_visible: bool,
 }
 
-impl StoreState for AiDesignerMigratedState {
+impl StoreState for DesignerMigratedState {
     const SCHEMA: u32 = 2;
 
     fn migrate(from_schema: u32, raw: serde_json::Value) -> Result<Self, StorageError> {
@@ -70,13 +70,13 @@ impl StoreState for AiDesignerMigratedState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct AlgebraMigratedState {
+struct NotebookMigratedState {
     document: String,
     sliders: HashMap<String, f64>,
     plots: Vec<String>,
 }
 
-impl StoreState for AlgebraMigratedState {
+impl StoreState for NotebookMigratedState {
     const SCHEMA: u32 = 2;
 
     fn migrate(from_schema: u32, raw: serde_json::Value) -> Result<Self, StorageError> {
@@ -153,57 +153,60 @@ impl StoreState for IpipMigratedState {
 async fn real_app_save_fixtures_migrate_to_indexeddb_in_browser() {
     let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
 
-    // RainAI
-    let rain_key = unique("serverless_template_app_state");
-    let rain_id = unique("rainai");
+    // Nested config and collection
+    let weather_key = unique("serverless_template_app_state");
+    let weather_id = unique("weather-app");
     storage
-        .set_item(&rain_key, include_str!("../fixtures/rainai_legacy.json"))
+        .set_item(
+            &weather_key,
+            include_str!("../fixtures/weather_app_legacy.json"),
+        )
         .unwrap();
-    let (s, loaded) = AppStore::<RainAiMigratedState>::open(&rain_id, &[&rain_key])
+    let (s, loaded) = AppStore::<WeatherMigratedState>::open(&weather_id, &[&weather_key])
         .await
         .unwrap();
-    assert_eq!(loaded.unwrap().preset_titles, ["Monsoon Canopy Preset"]);
-    assert!(storage.get_item(&rain_key).unwrap().is_some());
+    assert_eq!(loaded.unwrap().preset_titles, ["Sample Preset"]);
+    assert!(storage.get_item(&weather_key).unwrap().is_some());
     s.close();
-    let (s2, reloaded) = AppStore::<RainAiMigratedState>::open(&rain_id, &[])
+    let (s2, reloaded) = AppStore::<WeatherMigratedState>::open(&weather_id, &[])
         .await
         .unwrap();
     assert_eq!(reloaded.unwrap().precipitation_mm_h, 18.5);
     s2.close();
 
-    // AI Designer
-    let aid_key = unique("ai_designer_studio_session");
-    let aid_id = unique("ai-designer");
+    // Flat keys
+    let designer_key = unique("designer_app_session");
+    let designer_id = unique("designer-app");
     storage
         .set_item(
-            &aid_key,
-            include_str!("../fixtures/ai_designer_legacy.json"),
+            &designer_key,
+            include_str!("../fixtures/designer_app_legacy.json"),
         )
         .unwrap();
-    let (s, loaded) = AppStore::<AiDesignerMigratedState>::open(&aid_id, &[&aid_key])
+    let (s, loaded) = AppStore::<DesignerMigratedState>::open(&designer_id, &[&designer_key])
         .await
         .unwrap();
     assert_eq!(
         loaded.unwrap().spec_name.as_deref(),
         Some("tiny-decoder-v1")
     );
-    assert!(storage.get_item(&aid_key).unwrap().is_some());
+    assert!(storage.get_item(&designer_key).unwrap().is_some());
     s.close();
 
-    // Algebra Engine
-    let alg_key = unique("urae_notebook_session.json");
-    let alg_id = unique("algebra-engine");
+    // Maps and lists
+    let notebook_key = unique("notebook_app_session.json");
+    let notebook_id = unique("notebook-app");
     storage
         .set_item(
-            &alg_key,
-            include_str!("../fixtures/algebra_engine_legacy.json"),
+            &notebook_key,
+            include_str!("../fixtures/notebook_app_legacy.json"),
         )
         .unwrap();
-    let (s, loaded) = AppStore::<AlgebraMigratedState>::open(&alg_id, &[&alg_key])
+    let (s, loaded) = AppStore::<NotebookMigratedState>::open(&notebook_id, &[&notebook_key])
         .await
         .unwrap();
     assert_eq!(loaded.unwrap().sliders.get("c"), Some(&-3.0));
-    assert!(storage.get_item(&alg_key).unwrap().is_some());
+    assert!(storage.get_item(&notebook_key).unwrap().is_some());
     s.close();
 
     // Revisited IPIP-NEO v1.6.2

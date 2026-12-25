@@ -34,23 +34,12 @@ exceptions = [
 version = 2
 yanked = "warn"
 
-# Direction rule (§4.2): spodeian-ml, spodeian-labs, audio/worklet, and heavy ML/GPU/FFI deps
-# must never flow back into core.
+# Direction rule (§4.2): heavy ML/GPU/FFI deps must never flow into core. Private crates cannot:
+# `[sources]` below rejects every git dependency.
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
 deny = [
-    { name = "sml-schema" },
-    { name = "sml-runtime" },
-    { name = "sml-kernel" },
-    { name = "sml-lake" },
-    { name = "sml-infer" },
-    { name = "sml-py-bridge" },
-    { name = "spodeian-stats" },
-    { name = "spodeian-forecast" },
-    { name = "spodeian-crypto" },
-    { name = "spodeian-audio" },
-    { name = "spodeian-worklet" },
     { name = "candle-core" },
     { name = "candle-nn" },
     { name = "wgpu" },
@@ -60,6 +49,3 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-
-[sources.allow-org]
-github = ["Spodeian"]

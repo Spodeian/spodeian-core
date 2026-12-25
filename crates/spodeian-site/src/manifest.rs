@@ -33,7 +33,7 @@ use spodeian_tokens::ThemeMode;
 /// **Stability: Experimental** · **Contexts: const | build | browser | worker | native**
 #[derive(Debug, Clone, Copy)]
 pub struct SiteManifest {
-    /// Prefix for every storage key, database and cache name, such as `"btw"`.
+    /// Prefix for every storage key, database and cache name, such as `"acme"`.
     pub id: &'static str,
     /// Who the site belongs to.
     pub brand: Brand,
