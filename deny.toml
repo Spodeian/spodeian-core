@@ -17,8 +17,6 @@ allow = [
     "Unicode-3.0",
     "MPL-2.0",
     "CC0-1.0",
-    # This workspace's own crates and other spodeian-core git dependencies.
-    "PolyForm-Noncommercial-1.0.0",
 ]
 exceptions = [
     # The Atkinson Hyperlegible font it embeds.

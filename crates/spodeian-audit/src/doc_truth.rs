@@ -456,7 +456,8 @@ mod tests {
         for name in [
             "Cargo.toml",
             "README.md",
-            "LICENSE.md",
+            "LICENSE-APACHE",
+            "LICENSE-MIT",
             "CHANGELOG.md",
             "tools/ci-steps.sh",
             "vendor/webauthn-rs-core/PATCH.md",

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Spodeian/spodeian-core/actions/workflows/ci.yml/badge.svg)](https://github.com/Spodeian/spodeian-core/actions)
 [![Docs](https://github.com/Spodeian/spodeian-core/actions/workflows/docs.yml/badge.svg)](https://spodeian.github.io/spodeian-core/)
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE.md)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-APACHE)
 
 **Shared libraries of the Spodeian ecosystem: parallelism, caching and persistence, design tokens, telemetry, export, web utilities, egui and Leptos UI, a site kit, provenance and auditing.**
 
@@ -100,7 +100,9 @@ cargo check --workspace --target wasm32-unknown-unknown
 
 ## License
 
-Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use,
-change and share this software for any noncommercial purpose. For a
-commercial license, contact [Spodeian](https://github.com/Spodeian). Earlier
-releases keep the license they were published under.
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the
+[MIT license](LICENSE-MIT), at your option. Releases published before this change
+keep the license they were published under.
+
+Unless you state otherwise, any contribution you intentionally submit for inclusion, as
+defined in the Apache-2.0 license, is dual licensed as above, without additional terms.
