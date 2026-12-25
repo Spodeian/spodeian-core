@@ -20,6 +20,8 @@ permissions:
 
 jobs:
   list:
+    # A fork has no BUMP_TOKEN; `bump` needs this job.
+    if: github.repository_owner == 'Spodeian'
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}

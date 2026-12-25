@@ -5,7 +5,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added
+
+- `spodeian-site`: `Profiles::republish_batch` and `Republished` republish profiles a hundred at a
+  time, resuming from a cursor.
+
+### Fixed
+
+- `spodeian-site`: a site with many members can republish. The `profiles-republish` route does one
+  batch per request when given a body, and `xtask republish` posts them until none is left, waiting
+  a minute and trying again (three times per batch) after the route's rate limit, a server error or
+  a dropped connection. A request with no body still does everything at once.
+- `spodeian-site`: `Profiles::take_down` removes files left at a handle that has no profile.
+
 ### Changed
+- `tools/release.sh` runs mutation tests (`cargo-mutants`) on the critical code changed since
+  `main`, and a repo's `tools/release-steps.sh` where it has one. Core's builds both templates
+  against the release when a commit is marked breaking. A repo with changed critical code needs
+  `cargo-mutants` to release, or a listed `"mutation tests"` gap. `tools/coverage.sh` gains
+  `critical <base>`.
 - `spodeian-site`: `xtask ci` (alone, or with `--quick` / `--with "step name"`) now runs the repo's
   `tools/local-ci.sh`, where it has one. A repo's `tools/ci-steps.sh` must not call it. With the
   older flags (`--e2e`, `--env`, `--test`, `--skip-check`) it works as before, so `project.yml` and
