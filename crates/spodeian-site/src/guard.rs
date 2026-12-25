@@ -300,7 +300,7 @@ mod tests {
             .collect()
     }
 
-    /// Behaviour That Works' `test_strict_non_clinical_separation`.
+    /// A coaching site's rule that nothing reads as clinical.
     #[test]
     fn non_clinical_separation() {
         const RULES: GuardRules = GuardRules {
@@ -311,7 +311,7 @@ mod tests {
                 "medicare",
                 "mhtp",
                 "loubris",
-                "leah dique",
+                "sample clinic",
                 "halaxy",
                 "psyba",
             ],
@@ -323,7 +323,7 @@ mod tests {
         assert!(patterns("Workshops and coaching for teams", &RULES).is_empty());
     }
 
-    /// The counselling site's "not monitored 24/7" tests.
+    /// A site's "not monitored 24/7" notice.
     #[test]
     fn required_notice() {
         const RULES: GuardRules = GuardRules {
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(allowed("home"), None);
     }
 
-    /// The Behaviour That Works pre-renderer's placeholder check.
+    /// A pre-renderer's placeholder check.
     #[test]
     fn placeholders() {
         let html = r#"<section data-spodeian-placeholder="Client testimonials pending"></section>

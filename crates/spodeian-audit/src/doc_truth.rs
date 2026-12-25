@@ -13,7 +13,8 @@ pub struct DocTruthConfig {
     pub is_public_repo: bool,
     /// Skips the template-residue check, as this repository is a template.
     pub is_template_repo: bool,
-    /// Strings a public repository must not contain.
+    /// Strings a public repository must not contain. Empty by default: the names are private, so
+    /// a list of them must not ship in public code.
     pub private_markers: Vec<String>,
     /// Strings left over from a template that a real project must not contain.
     pub template_residue_markers: Vec<String>,
@@ -36,7 +37,7 @@ impl DocTruthConfig {
         Self {
             is_public_repo: true,
             is_template_repo: false,
-            private_markers: default_private_markers(),
+            private_markers: Vec::new(),
             template_residue_markers: default_template_residue_markers(),
             check_workspace_members: true,
             check_relative_links: true,
@@ -61,25 +62,6 @@ impl DocTruthConfig {
             ..Self::public_repo()
         }
     }
-}
-
-fn default_private_markers() -> Vec<String> {
-    [
-        "sml-",
-        "sml_",
-        "spodeian-ml",
-        "spodeian-labs",
-        "spodeian-stats",
-        "spodeian-forecast",
-        "spodeian-crypto",
-        "RainAI",
-        "ai-designer",
-        "algebra-engine",
-        "Risky-Business",
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect()
 }
 
 fn default_template_residue_markers() -> Vec<String> {
@@ -355,18 +337,22 @@ mod tests {
         let mut files = BTreeMap::new();
         files.insert(
             "docs/GUIDE.md".to_string(),
-            "Use `sml-kernel` from `spodeian-ml`.".to_string(),
+            "Use `secret-kernel` from `secret-repo`.".to_string(),
         );
         files.insert(
             "src/lib.rs".to_string(),
-            "/// Integrates with `RainAI`.\npub fn ok() {}\n".to_string(),
+            "/// Integrates with `SecretApp`.\npub fn ok() {}\n".to_string(),
         );
         files.insert(
-            "tests/fixtures/rainai_legacy.json".to_string(),
-            "RainAI".to_string(),
+            "tests/fixtures/secret_app.json".to_string(),
+            "SecretApp".to_string(),
         );
 
-        let public_findings = audit_doc_truth(&files, &DocTruthConfig::public_repo());
+        let mut public = DocTruthConfig::public_repo();
+        public.private_markers = ["secret-kernel", "secret-repo", "SecretApp"]
+            .map(String::from)
+            .into();
+        let public_findings = audit_doc_truth(&files, &public);
         assert_eq!(public_findings.len(), 3);
         assert!(
             public_findings

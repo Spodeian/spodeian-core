@@ -19,6 +19,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 - `spodeian-site`: `Profiles::take_down` removes files left at a handle that has no profile.
 
 ### Changed
+
+- The list of repositories that get core bump PRs, and the workflow that opens them, moved to a
+  private repository, so this repository no longer names private ones. Before the next release,
+  `BUMP_TOKEN` must be a secret there. `scripts/bump-dependent.sh` stays here.
+- `spodeian-audit`: `DocTruthConfig` presets now start with no `private_markers`, as the names are
+  private. A caller that wants the visibility check sets them.
 - `tools/release.sh` runs mutation tests (`cargo-mutants`) on the critical code changed since
   `main`, and a repo's `tools/release-steps.sh` where it has one. Core's builds both templates
   against the release when a commit is marked breaking. A repo with changed critical code needs
@@ -562,7 +568,7 @@ and `spodeian-export` 2.1.1. Breaking changes are marked below.
 - `sml-py-bridge`: `PySelfOptimizingMeta`, `py_meta_integrate`, and `spodeian_ml_optim.py`.
 
 ### Changed
-- Separated `AI-Examples` curriculum crates (`sml-candle`, `sml-tools`, curriculum `kernels/`/`weights/`) out of `spodeian-core` into `ai-tests/curriculum/`.
+- Separated `AI-Examples` curriculum crates (`sml-candle`, `sml-tools`, curriculum `kernels/`/`weights/`) out of `spodeian-core` into a private repository.
 - Salvaged `dir_walk` (`dir2txt`) and `serde_compat` (`u64_i64_compat`) into `spodeian-export`.
 
 ### Removed

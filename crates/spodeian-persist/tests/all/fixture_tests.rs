@@ -19,13 +19,13 @@ fn block_on<F: Future>(fut: F) -> F::Output {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct RainAiMigratedState {
+struct WeatherMigratedState {
     theme: String,
     preset_titles: Vec<String>,
     precipitation_mm_h: f64,
 }
 
-impl StoreState for RainAiMigratedState {
+impl StoreState for WeatherMigratedState {
     const SCHEMA: u32 = 2;
 
     fn migrate(from_schema: u32, raw: serde_json::Value) -> Result<Self, StorageError> {
@@ -40,7 +40,7 @@ impl StoreState for RainAiMigratedState {
                     .flatten()
                     .filter_map(|item| item["title"].as_str().map(str::to_owned))
                     .collect(),
-                precipitation_mm_h: raw["rain"]["precipitation_mm_h"].as_f64().unwrap_or(0.0),
+                precipitation_mm_h: raw["weather"]["precipitation_mm_h"].as_f64().unwrap_or(0.0),
             }),
             other => Err(StorageError::DeserializationFailed(format!(
                 "unsupported schema {other}"
@@ -50,14 +50,14 @@ impl StoreState for RainAiMigratedState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct AiDesignerMigratedState {
+struct DesignerMigratedState {
     theme: String,
     active_page: String,
     spec_name: Option<String>,
     bottom_dock_visible: bool,
 }
 
-impl StoreState for AiDesignerMigratedState {
+impl StoreState for DesignerMigratedState {
     const SCHEMA: u32 = 2;
 
     fn migrate(from_schema: u32, raw: serde_json::Value) -> Result<Self, StorageError> {
@@ -78,13 +78,13 @@ impl StoreState for AiDesignerMigratedState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct AlgebraMigratedState {
+struct NotebookMigratedState {
     document: String,
     sliders: HashMap<String, f64>,
     plots: Vec<String>,
 }
 
-impl StoreState for AlgebraMigratedState {
+impl StoreState for NotebookMigratedState {
     const SCHEMA: u32 = 2;
 
     fn migrate(from_schema: u32, raw: serde_json::Value) -> Result<Self, StorageError> {
@@ -163,45 +163,49 @@ impl StoreState for IpipMigratedState {
 
 #[test]
 fn real_app_save_fixtures_load_and_migrate_on_native() {
-    // RainAI
+    // Nested config and collection
     {
         let dir = tempdir().unwrap();
         let legacy = dir.path().join("serverless_template_app_state.json");
-        std::fs::write(&legacy, include_str!("../fixtures/rainai_legacy.json")).unwrap();
-        let (store, loaded) = block_on(AppStore::<RainAiMigratedState>::open_in_dir(
+        std::fs::write(&legacy, include_str!("../fixtures/weather_app_legacy.json")).unwrap();
+        let (store, loaded) = block_on(AppStore::<WeatherMigratedState>::open_in_dir(
             dir.path(),
-            "rainai",
+            "weather-app",
             &["serverless_template_app_state", "app"],
         ))
         .unwrap();
         assert_eq!(
             loaded,
-            Some(RainAiMigratedState {
+            Some(WeatherMigratedState {
                 theme: "Dark".into(),
-                preset_titles: vec!["Monsoon Canopy Preset".into()],
+                preset_titles: vec!["Sample Preset".into()],
                 precipitation_mm_h: 18.5,
             })
         );
         assert!(legacy.exists(), "the original stays for a rollback");
-        let saved: VersionedSnapshot<RainAiMigratedState> =
+        let saved: VersionedSnapshot<WeatherMigratedState> =
             serde_json::from_str(&std::fs::read_to_string(store.primary_path()).unwrap()).unwrap();
         assert_eq!(saved.schema_version, 2);
     }
 
-    // AI Designer
+    // Flat keys
     {
         let dir = tempdir().unwrap();
-        let legacy = dir.path().join("ai_designer_studio_session.json");
-        std::fs::write(&legacy, include_str!("../fixtures/ai_designer_legacy.json")).unwrap();
-        let (_, loaded) = block_on(AppStore::<AiDesignerMigratedState>::open_in_dir(
+        let legacy = dir.path().join("designer_app_session.json");
+        std::fs::write(
+            &legacy,
+            include_str!("../fixtures/designer_app_legacy.json"),
+        )
+        .unwrap();
+        let (_, loaded) = block_on(AppStore::<DesignerMigratedState>::open_in_dir(
             dir.path(),
-            "ai-designer",
-            &["ai_designer_studio_session", "app"],
+            "designer-app",
+            &["designer_app_session", "app"],
         ))
         .unwrap();
         assert_eq!(
             loaded,
-            Some(AiDesignerMigratedState {
+            Some(DesignerMigratedState {
                 theme: "Light".into(),
                 active_page: "Designer".into(),
                 spec_name: Some("tiny-decoder-v1".into()),
@@ -211,19 +215,19 @@ fn real_app_save_fixtures_load_and_migrate_on_native() {
         assert!(legacy.exists(), "the original stays for a rollback");
     }
 
-    // Algebra Engine (urae-notebook)
+    // Maps and lists
     {
         let dir = tempdir().unwrap();
-        let legacy = dir.path().join("urae_notebook_session.json");
+        let legacy = dir.path().join("notebook_app_session.json");
         std::fs::write(
             &legacy,
-            include_str!("../fixtures/algebra_engine_legacy.json"),
+            include_str!("../fixtures/notebook_app_legacy.json"),
         )
         .unwrap();
-        let (_, loaded) = block_on(AppStore::<AlgebraMigratedState>::open_in_dir(
+        let (_, loaded) = block_on(AppStore::<NotebookMigratedState>::open_in_dir(
             dir.path(),
-            "algebra-engine",
-            &["urae_notebook_session.json"],
+            "notebook-app",
+            &["notebook_app_session.json"],
         ))
         .unwrap();
         let loaded = loaded.unwrap();

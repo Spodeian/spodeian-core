@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(Preferences::decode(&value.replace("%3B", "%3b")), prefs);
         assert!(cookie.contains("; Domain=example.test; "));
         assert!(!prefs.cookie_string("").contains("Domain"));
-        assert_eq!(storage_key("btw"), "btw.prefs");
+        assert_eq!(storage_key("acme"), "acme.prefs");
     }
 
     #[test]

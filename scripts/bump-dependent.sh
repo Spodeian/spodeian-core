@@ -3,6 +3,7 @@
 # Opens (or updates) a PR in <owner/repo> that moves every spodeian-core git tag to <new-tag>,
 # with the version requirements to match, and brings core's shared files with it. Opens none if
 # the dependencies would not resolve.
+# Run by the private repository that holds the list of dependents.
 # Self-check: bash tools/test-bump-dependent.sh
 # Needs GH_TOKEN (contents + pull requests on that repo) and git, cargo, gh.
 # Replaced by `xtask bump-core` once P3d lands (plan §11.3).
