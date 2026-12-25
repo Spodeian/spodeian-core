@@ -14,6 +14,7 @@ use spodeian_site::manifest::PageDef;
 const HEAD: &str = "<link rel=\"stylesheet\" href=\"/kit.css\">\
     <script type=\"module\">import init, { hydrate } from '/pkg/web.js'; await init({ module_or_path: '/pkg/web.wasm' }); hydrate();</script>";
 
+/// Renders the whole `App` for the page's path, with the module script that hydrates it.
 fn render(page: &PageDef) -> Result<String, Error> {
     let path = page.path.to_string();
     Ok(render_document(

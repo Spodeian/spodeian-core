@@ -4,6 +4,8 @@ use leptos::prelude::*;
 use shared::SITE;
 use spodeian_leptos_ui::site::{PageMeta, SiteShell};
 
+/// The page for `path` with a counter button, or a "Page not found" page. A trailing slash is
+/// ignored.
 #[component]
 fn App(path: String) -> impl IntoView {
     let trimmed = path.trim_end_matches('/');

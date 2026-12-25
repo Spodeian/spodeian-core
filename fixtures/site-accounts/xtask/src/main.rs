@@ -12,6 +12,7 @@ use spodeian_site::manifest::PageDef;
 
 const STYLE: &str = "<link rel=\"stylesheet\" href=\"/kit.css\">";
 
+/// Renders a page with the account menu, adding the sign-in form on the `sign-in` page.
 fn render(page: &PageDef) -> Result<String, Error> {
     let id = page.id;
     Ok(render_document(&SITE, STYLE, move || {

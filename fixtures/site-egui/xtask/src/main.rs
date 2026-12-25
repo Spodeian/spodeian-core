@@ -12,6 +12,7 @@ use spodeian_site::manifest::PageDef;
 
 const STYLE: &str = "<link rel=\"stylesheet\" href=\"/kit.css\">";
 
+/// Renders a page, mounting the egui viewer surface on the `classes` page.
 fn render(page: &PageDef) -> Result<String, Error> {
     // The renderer is handed a copy; the components borrow the manifest's own entry.
     let id = page.id;
