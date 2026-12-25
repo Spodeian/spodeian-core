@@ -93,6 +93,9 @@ pub enum Command {
         env: Env,
     },
     /// Local CI: `check`, `cargo test --workspace`, and `build`, recording pass/fail per commit.
+    ///
+    /// The older form: from the command line, a bare `ci`, `ci --quick` and `ci --with "step"`
+    /// run `tools/local-ci.sh` instead (see [`main_with`]). This goes in the next major version.
     Ci {
         /// Target environment.
         env: Env,
@@ -658,7 +661,31 @@ pub fn run(config: &XtaskConfig<'_>, cmd: Command) -> Result<String, Error> {
     })
 }
 
+/// The arguments for `tools/local-ci.sh`, if these ask for it: `ci` alone where the repo has
+/// the script, or followed by the script's own flags. Any other `ci` flag keeps [`Command::Ci`].
+fn local_ci_args<'a>(root: &Path, args: &'a [String]) -> Option<&'a [String]> {
+    let (command, rest) = args.split_first()?;
+    let shared = match rest.first().map(String::as_str) {
+        Some(flag) => matches!(flag, "--quick" | "--with"),
+        None => root.join("tools/local-ci.sh").is_file(),
+    };
+    (command == "ci" && shared).then_some(rest)
+}
+
+fn run_args<F>(config: &XtaskConfig<'_>, args: &[String], render_page: F) -> Result<String, Error>
+where
+    F: FnMut(&PageDef) -> Result<String, Error>,
+{
+    match local_ci_args(config.root, args) {
+        Some(rest) => deploy::ci(config.root, rest),
+        None => run_with(config, parse_args(args)?, render_page),
+    }
+}
+
 /// Parses `std::env::args().skip(1)` and runs the matching `xtask` command with `render_page`.
+///
+/// `ci`, `ci --quick` and `ci --with "step"` run the repo's `tools/local-ci.sh`, which keeps
+/// records and posts the status; so its `tools/ci-steps.sh` must not call `xtask ci` itself.
 ///
 /// **Stability: Experimental** · **Contexts: build**
 ///
@@ -669,8 +696,7 @@ where
     F: FnMut(&PageDef) -> Result<String, Error>,
 {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let cmd = parse_args(args)?;
-    run_with(config, cmd, render_page)
+    run_args(config, &args, render_page)
 }
 
 #[cfg(test)]
@@ -842,6 +868,42 @@ mod tests {
         );
         assert!(parse_args_with_site_env(["deploy"], Some("production")).is_err());
         assert!(parse_args_with_site_env(["build"], Some("bogus")).is_err());
+    }
+
+    #[test]
+    fn ci_runs_the_repos_script_unless_given_the_older_flags() {
+        let root = std::env::temp_dir().join(format!("xtask-ci-{}", std::process::id()));
+        fs::create_dir_all(root.join("tools")).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let args = |line: &[&str]| line.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+        let asks = |line: &[&str]| local_ci_args(&root, &args(line)).is_some();
+        let config = XtaskConfig::new(&root, &SiteManifest::DEFAULTS, &[]);
+        let go = |line: &[&str]| run_args(&config, &args(line), |_| Ok(String::new()));
+
+        // Without the script, a bare `ci` is the older command.
+        assert!(!asks(&["ci"]));
+        let error = go(&["ci", "--quick"]).unwrap_err().to_string();
+        assert!(error.contains("no tools/local-ci.sh"), "{error}");
+
+        fs::write(
+            root.join("tools/local-ci.sh"),
+            "printf '[%s]' \"$@\" >ran\n",
+        )
+        .unwrap();
+        assert!(asks(&["ci"]));
+        assert!(!asks(&["ci", "--e2e", "--env", "production"]));
+        assert!(!asks(&["check"]));
+        assert!(!asks(&[]));
+        go(&["ci", "--quick", "--with", "two words"]).unwrap();
+        let ran = fs::read_to_string(root.join("ran")).unwrap();
+        assert_eq!(ran, "[--quick][--with][two words]");
+        assert!(go(&["nonsense"]).is_err());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
