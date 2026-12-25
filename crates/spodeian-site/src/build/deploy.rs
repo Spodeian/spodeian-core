@@ -655,23 +655,27 @@ pub(crate) fn seed(project: &Project<'_>) -> Result<String, Error> {
     Ok(format!("loaded {loaded} seed file(s)"))
 }
 
-/// `xtask release`: the repo's `tools/release.sh`, the one way from `dev` to `main`. Run through
-/// a git alias, which git runs in its own shell: on Windows a plain `bash` is often WSL's.
-pub(crate) fn release(root: &Path) -> Result<String, Error> {
-    if !root.join("tools/release.sh").is_file() {
-        return Err(Error(
-            "release: this project has no tools/release.sh".into(),
-        ));
+/// Runs `tools/<name>`, the script every repo shares, so `xtask` keeps no second set of rules.
+/// Through a git alias, because `bash` on Windows may be WSL's rather than the one that came with git.
+fn repo_script(root: &Path, name: &str, args: &[String]) -> Result<(), Error> {
+    if !root.join("tools").join(name).is_file() {
+        return Err(Error(format!("this project has no tools/{name}")));
     }
-    call(
-        root,
-        "git",
-        &[
-            "-c",
-            "alias.kit-release=!bash tools/release.sh",
-            "kit-release",
-        ],
-    )?;
+    let alias = format!("alias.kit-script=!bash tools/{name}");
+    let mut command = vec!["-c", &alias, "kit-script"];
+    command.extend(args.iter().map(String::as_str));
+    call(root, "git", &command)
+}
+
+/// The local checks (ecosystem plan §11.4): `tools/local-ci.sh`.
+pub(crate) fn ci(root: &Path, args: &[String]) -> Result<String, Error> {
+    repo_script(root, "local-ci.sh", args)?;
+    Ok("ci passed".into())
+}
+
+/// `dev` → `main` (ecosystem plan §11.4): `tools/release.sh`.
+pub(crate) fn release(root: &Path) -> Result<String, Error> {
+    repo_script(root, "release.sh", &[])?;
     Ok("release finished".into())
 }
 
