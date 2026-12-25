@@ -1400,6 +1400,15 @@ mod tests {
     }
 
     #[test]
+    fn a_clean_up_batch_starts_after_the_handle_its_cursor_names() {
+        let (profiles, store) = raced();
+        block(store.rows.delete("id-alice")).expect("delete");
+        let past = block(profiles.republish_batch(Some("files:alice"))).expect("batch");
+        assert_eq!(past, Republished::default());
+        assert_eq!(store.files.keys(), [ALICE[0], BOB[0], ALICE[1], BOB[1]]);
+    }
+
+    #[test]
     fn a_publish_between_the_two_steps_of_an_erase_does_not_outlive_the_account() {
         // Between the files going and the row going, the row still says to publish.
         let between = "delete /data/u/alice.json";

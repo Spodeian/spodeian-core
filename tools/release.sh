@@ -12,6 +12,12 @@
 #   reason = "no Android NDK on this machine"
 #   review = "2027-03-18"
 #
+# After the checks come two that only a release needs:
+#   - tools/release-steps.sh, where the repo has one, given the ref being released into
+#   - mutation tests of the critical code changed since that ref, with cargo-mutants. A mutant
+#     that survives is answered with a test, or listed with its reason in .cargo/mutants.toml.
+#     Without cargo-mutants the release stops, unless "mutation tests" is a listed gap.
+#
 # A merge made on GitHub never runs the pre-push hook, and a private repo cannot require a
 # status, so this is what keeps main passing there. It never deletes dev.
 set -eu
@@ -52,6 +58,22 @@ while IFS= read -r gap; do
   [ -z "$gap" ] || listed "$gap" || unlisted+=" \"$gap\""
 done < <(tail -n 1 "$record" | sed -n 's/.*not set up: \([^;]*\).*/\1/p' | tr ',' '\n' | sed 's/^ *//')
 [ -z "$unlisted" ] || die "not set up, and not listed in date in tools/repo.toml:$unlisted"
+[ ! -f tools/release-steps.sh ] || bash tools/release-steps.sh origin/main || die "tools/release-steps.sh failed"
+mutants="$(dirname "$record")/mutants"
+mkdir -p "$mutants"
+: >"$mutants/critical.diff"
+[ ! -f tools/repo.toml ] || bash tools/coverage.sh critical origin/main >"$mutants/critical.diff"
+if [ ! -s "$mutants/critical.diff" ]; then
+  echo "mutation tests: no critical code changed"
+elif cargo mutants --version >/dev/null 2>&1; then
+  status=0
+  cargo mutants --in-diff "$mutants/critical.diff" -o "$mutants" || status=$?
+  # 3 is a mutant that hung a test, which counts as caught if none got through.
+  [ $status = 0 ] || { [ $status = 3 ] && [ ! -s "$mutants/mutants.out/missed.txt" ]; } ||
+    die "mutation tests failed ($status): add a test, or list the mutant and why in .cargo/mutants.toml"
+else
+  listed "mutation tests" || die "install cargo-mutants: cargo install cargo-mutants --locked"
+fi
 same_as_merged # the checks take a while
 if [ "$(gh pr list --base main --head dev --json number --jq length)" = 0 ]; then
   gh pr create --base main --head dev --title Release --body "The full local checks passed: $(tail -n 1 "$record")."

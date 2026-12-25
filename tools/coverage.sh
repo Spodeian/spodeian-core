@@ -5,6 +5,7 @@
 #   bash tools/coverage.sh check               repo.toml has only known keys
 #   bash tools/coverage.sh gate <lcov> <base>  lines changed since <base> meet their figure
 #   bash tools/coverage.sh judged <base>       "no" if gate would have no figure to meet
+#   bash tools/coverage.sh critical <base>     the diff of the critical .rs files changed since <base>
 #   bash tools/coverage.sh total <lcov>        no more than a point below repo.toml's coverage
 #   bash tools/coverage.sh clean <target>      removes a coverage build folder cargo cannot clean
 #
@@ -23,6 +24,17 @@ classes() {
     !on { next }
     /=/ { name = $0; sub(/[ \t]*=.*/, "", name); sub(/^[ \t]+/, "", name) }
     { while (match($0, /"[^"]*"/)) { print name, substr($0, RSTART + 1, RLENGTH - 2); $0 = substr($0, RSTART + RLENGTH) } }'
+}
+
+# "class file" for each file named on the first column of standard input.
+kinds() {
+  awk -v classes="$(classes)" '
+    BEGIN { n = split(classes, rows, "\n"); for (i = 1; i <= n; i++) { split(rows[i], part, " "); class[part[2]] = part[1] } }
+    NF {
+      kind = "standard"; best = -1
+      for (p in class) if (index($1, p) == 1 && length(p) > best) { best = length(p); kind = class[p] }
+      print kind, $1
+    }'
 }
 
 # "file line" for each changed line that wants a test.
@@ -103,14 +115,16 @@ case ${1:-} in
       }' "$2"
     ;;
   judged)
-    awk -v classes="$(classes)" '
-      BEGIN { n = split(classes, rows, "\n"); for (i = 1; i <= n; i++) { split(rows[i], part, " "); class[part[2]] = part[1] } }
-      NF {
-        kind = "standard"; best = -1
-        for (p in class) if (index($1, p) == 1 && length(p) > best) { best = length(p); kind = class[p] }
-        if (kind == "critical" || kind == "standard") found = 1
-      }
-      END { print found ? "yes" : "no" }' <<<"$(changed_lines "$2")"
+    if kinds <<<"$(changed_lines "$2")" | grep -qE '^(critical|standard) '; then echo yes; else echo no; fi
+    ;;
+  critical)
+    files=()
+    while read -r kind f; do
+      [ "$kind" != critical ] || files+=("$f")
+    done < <(git diff --name-only "$2" -- '*.rs' | tr -d '\r' | kinds)
+    # With no file named, git would show every change.
+    [ ${#files[@]} = 0 ] ||
+      git diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$2" -- "${files[@]}"
     ;;
   gate)
     lcov=$2 base=$3
@@ -173,5 +187,5 @@ case ${1:-} in
         exit bad
       }' <(printf '%s\n' "$changed") "$lcov"
     ;;
-  *) echo "usage: bash tools/coverage.sh check | gate <lcov> <base> | judged <base> | total <lcov> | clean <target>" >&2; exit 2 ;;
+  *) echo "usage: bash tools/coverage.sh check | gate <lcov> <base> | judged <base> | critical <base> | total <lcov> | clean <target>" >&2; exit 2 ;;
 esac
