@@ -5370,7 +5370,7 @@ dependencies = [
 name = "spodeian-cache"
 version = "2.0.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "js-sys",
  "pollster",
  "serde",
@@ -5388,7 +5388,7 @@ dependencies = [
 name = "spodeian-export"
 version = "3.0.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bson",
  "crc32fast",
  "criterion",
@@ -5548,7 +5548,7 @@ dependencies = [
 name = "spodeian-web-utils"
 version = "2.0.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "js-sys",
  "pollster",
  "sha2 0.10.9",
