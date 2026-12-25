@@ -34,6 +34,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
   `tools/local-ci.sh`, where it has one. A repo's `tools/ci-steps.sh` must not call it. With the
   older flags (`--e2e`, `--env`, `--test`, `--skip-check`) it works as before, so `project.yml` and
   `templates/pre-push` are unchanged. `Command::Ci` goes in the next major version.
+- The workspace is now licensed `MIT OR Apache-2.0` instead of PolyForm Noncommercial. Earlier releases keep their licence.
 - `spodeian-site`: `xtask release` now runs the repo's `tools/release.sh`, so both release a commit
   the same way. A project needs that script (the templates ship it). It builds with the preview
   settings `ci-steps.sh` uses, not a production build; `xtask deploy` still gates production.
