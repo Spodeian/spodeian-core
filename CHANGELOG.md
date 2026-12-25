@@ -6,10 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 ## [Unreleased]
 
 ### Changed
+- `spodeian-site`: `xtask release` now runs the repo's `tools/release.sh`, so both release a commit
+  the same way. A project needs that script (the templates ship it). It builds with the preview
+  settings `ci-steps.sh` uses, not a production build; `xtask deploy` still gates production.
 - `tools/coverage.sh`: a change that only adds `const` to functions needs no new test, as the run
   time is the same.
 
 ### Fixed
+- `spodeian-site`: `xtask release` no longer refuses a `dev` that is behind `main` only by merge
+  commits.
+- `spodeian-site`: a client-rendered shell keeps `<meta charset>` ahead of the preference scripts.
 - `spodeian-site`: with `pwa = true`, every page now registers the `sw.js` that `xtask` writes
   (not inside a Tauri window). A project's own registration can go.
 - `spodeian-site`: `xtask check` and `build` pass `app/ssr`, `app/hydrate` and `web/hydrate` only

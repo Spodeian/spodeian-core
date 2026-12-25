@@ -487,17 +487,27 @@ fn worker_step(project: &Project<'_>, release: bool) -> Step {
     )
 }
 
-/// The theme and menu scripts, as the first things in a shell's `<head>`.
+/// The theme and menu scripts, as early in a shell's `<head>` as they can be without pushing
+/// its `<meta charset>` back.
 fn with_prefs_scripts(html: &str, site: &SiteManifest) -> Result<String, Error> {
-    let scripts = format!(
-        "<head><script>{}</script><script>{}</script>",
-        crate::prefs::head_script(site),
-        crate::prefs::controls_script(site),
+    let head = html
+        .find("<head>")
+        .map(|at| at + "<head>".len())
+        .ok_or_else(|| Error("index.html has no <head> tag".to_string()))?;
+    let at = html
+        .find("<meta charset")
+        .and_then(|at| html.get(at..)?.find('>').map(|end| at + end + 1))
+        .map_or(head, |after| after.max(head));
+    let mut out = html.to_string();
+    out.insert_str(
+        at,
+        &format!(
+            "<script>{}</script><script>{}</script>",
+            crate::prefs::head_script(site),
+            crate::prefs::controls_script(site),
+        ),
     );
-    if !html.contains("<head>") {
-        return Err(Error("index.html has no <head> tag".to_string()));
-    }
-    Ok(html.replacen("<head>", &scripts, 1))
+    Ok(out)
 }
 
 /// Each workspace member's feature names.
@@ -1003,6 +1013,12 @@ mod tests {
         );
         let html = with_prefs_scripts("<html><head><title>a</title>", project.site).unwrap();
         assert!(html.starts_with("<html><head><script>"), "{html}");
+        let shell = "<html><head><meta charset=\"utf-8\"><title>a</title>";
+        let html = with_prefs_scripts(shell, project.site).unwrap();
+        assert!(
+            html.starts_with("<html><head><meta charset=\"utf-8\"><script>"),
+            "{html}"
+        );
         assert!(html.ends_with("</script><title>a</title>"), "{html}");
         assert!(with_prefs_scripts("<html>", project.site).is_err());
     }

@@ -161,7 +161,7 @@ pub enum Command {
         /// Target environment; required.
         env: Env,
     },
-    /// `ci --e2e` on `dev`, then the `dev` → `main` PR.
+    /// `tools/release.sh`: the full local checks on `dev`, then the `dev` → `main` merge.
     Release,
     /// Checks this machine's tools and clone; with `production`, the domain and email too.
     Doctor {
@@ -599,10 +599,7 @@ where
         Command::Seed { env } => deploy::seed(&config.project(env)),
         Command::Republish { env, url } => deploy::republish(&config.project(env), url.as_deref()),
         Command::Rollback { env } => deploy::rollback(&config.project(env)),
-        Command::Release => deploy::release(config.root, || {
-            let options = BuildOptions::default();
-            ci(config, Env::Production, true, options, render_page).map(|_| ())
-        }),
+        Command::Release => deploy::release(config.root),
         Command::Doctor { env } => deploy::doctor(&config.project(env)),
         Command::Prerender { out } => {
             let public = out.unwrap_or_else(|| config.root.join("dist/public"));

@@ -655,73 +655,24 @@ pub(crate) fn seed(project: &Project<'_>) -> Result<String, Error> {
     Ok(format!("loaded {loaded} seed file(s)"))
 }
 
-/// `xtask release`: `ci --e2e` on `dev`'s head, then the `dev` → `main` PR. Never deletes `dev`.
-pub(crate) fn release(
-    root: &Path,
-    ci: impl FnOnce() -> Result<(), Error>,
-) -> Result<String, Error> {
-    let branch = read(root, "git", &["branch", "--show-current"])?;
-    if branch.trim() != "dev" {
-        return Err(Error("release runs from the dev branch".into()));
+/// `xtask release`: the repo's `tools/release.sh`, the one way from `dev` to `main`. Run through
+/// a git alias, which git runs in its own shell: on Windows a plain `bash` is often WSL's.
+pub(crate) fn release(root: &Path) -> Result<String, Error> {
+    if !root.join("tools/release.sh").is_file() {
+        return Err(Error(
+            "release: this project has no tools/release.sh".into(),
+        ));
     }
-    if !is_clean(root)? {
-        return Err(Error("release refused: the tree is dirty".into()));
-    }
-    call(root, "git", &["fetch", "origin", "dev", "main"])?;
-    let head = read(root, "git", &["rev-parse", "HEAD"])?;
-    if head != read(root, "git", &["rev-parse", "origin/dev"])? {
-        return Err(Error("release refused: dev differs from origin/dev".into()));
-    }
-    let behind = || {
-        call(
-            root,
-            "git",
-            &["merge-base", "--is-ancestor", "origin/main", "HEAD"],
-        )
-        .map_err(|_| Error("release refused: merge main into dev first".into()))
-    };
-    // Otherwise the merge would put a tree on main that nothing checked.
-    if read(root, "git", &["ls-remote", "--heads", "origin", "main"])?.contains("refs/heads/main") {
-        behind()?;
-        ci()?;
-        call(root, "git", &["fetch", "origin", "main"])?;
-        behind()?;
-    } else {
-        return Err(Error("release refused: origin has no main branch".into()));
-    }
-    let head = head.trim();
-    let open = read(
-        root,
-        "gh",
-        &[
-            "pr", "list", "--base", "main", "--head", "dev", "--json", "number", "--jq", "length",
-        ],
-    )?;
-    if open.trim() == "0" {
-        call(
-            root,
-            "gh",
-            &[
-                "pr",
-                "create",
-                "--base",
-                "main",
-                "--head",
-                "dev",
-                "--title",
-                "Release",
-                "--body",
-                "Opened by `xtask release` after `xtask ci --e2e` passed.",
-            ],
-        )?;
-    }
-    // Only the commit that was checked; never `--delete-branch` (§16.2).
     call(
         root,
-        "gh",
-        &["pr", "merge", "dev", "--merge", "--match-head-commit", head],
+        "git",
+        &[
+            "-c",
+            "alias.kit-release=!bash tools/release.sh",
+            "kit-release",
+        ],
     )?;
-    Ok(format!("released {head}"))
+    Ok("release finished".into())
 }
 
 /// The commit a check result may describe: HEAD of a clean tree whose root is the repository.
