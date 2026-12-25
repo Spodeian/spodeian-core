@@ -21,6 +21,8 @@ env:
 jobs:
   prepare:
     name: Build doc-site tool & overview
+    # A fork has no Pages site and often no `dev`; the other jobs need this one.
+    if: github.repository_owner == 'Spodeian'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
