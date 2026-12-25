@@ -288,6 +288,26 @@ if bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out"; then fail "but n
 printf 'pub use a::b;\nconst U: &str = "https://x";\nroutes! { get => h }\n' >a/src/reexport.rs
 if bash tools/coverage.sh gate "$tmp/lcov" "$base" >"$tmp/out"; then fail "nor one with a macro call"; fi
 git rm -qf a/src/reexport.rs
+# Adding "const" to a function needs no test, however rustfmt wraps it; anything more does.
+printf 'pub fn k(a: u8) -> u8 {\n    a\n}\nunsafe fn u() {}\npub fn long(a: u8) {}\n' >a/src/c.rs
+git add -A && git commit -qm plain
+plain=$(git rev-parse HEAD)
+only_const() { [ "$(bash tools/coverage.sh judged "$plain")" = "$1" ] || fail "$2"; }
+sed -i 's/pub fn k/pub const fn k/; s/unsafe fn u/const unsafe fn u/' a/src/c.rs
+sed -i 's/^pub fn long(a: u8) {}/pub const fn long(\n    a: u8,\n) {}/' a/src/c.rs
+only_const no "adding const alone is nothing to test"
+sed -i 's/^    a$/    a + 1/' a/src/c.rs
+only_const yes "but a changed body beside it is judged"
+printf 'pub const fn k(a: u8) -> u16 {\n    a\n}\nunsafe fn u() {}\npub fn long(a: u8) {}\n' >a/src/c.rs
+only_const yes "and so is a signature that changes more than const"
+printf 'pub fn k(a: u8) -> u8 {\n    a\n}\nunsafe fn u() {}\npub fn long(a: u8) {}\nconst fn new() {}\n' >a/src/c.rs
+only_const yes "and a new const fn"
+printf 'pub const fn k(a: u8) -> u8 {\n    a\n}\nunsafe fn u() {}\npub fn long(a: u8) {} // x\n' >a/src/c.rs
+only_const yes "a hunk holding a comment is judged"
+printf 'pub fn k(a: u8)\n    -> u8 {\n    a\n}\nunsafe fn u() {}\npub fn long(a: u8) {}\n' >a/src/c.rs
+only_const yes "and so is a change of layout alone"
+git checkout -q a/src/c.rs
+
 printf '[classes]\n  critcal = ["a/"]\n' >tools/repo.toml
 if bash tools/coverage.sh check >"$tmp/out"; then fail "a misspelled class is refused"; fi
 echo 'colour = "red"' >tools/repo.toml
