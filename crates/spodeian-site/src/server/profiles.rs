@@ -13,7 +13,7 @@
 use crate::SiteError;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     rc::Rc,
 };
 
@@ -28,10 +28,15 @@ use super::{LocalFuture, Problem, Request, Response, Router, SignedIn, json};
 /// Route id: takes `{"bio"}` and publishes the signed-in member's profile.
 pub const PROFILE_EDIT: &str = "profile-edit";
 
-/// Route id: an `Auth::Admin` `POST` that rebuilds every published profile from the store.
+/// Route id: an `Auth::Admin` `POST` that rebuilds published profiles from the store. With
+/// `{"after": null}`, or the last answer's `next` as `after`, it does one
+/// [`Profiles::republish_batch`] and answers `{"republished": n, "next": …}`, `next` being
+/// `null` when nothing is left. With no body it does them all, which only a small site can
+/// finish within one request.
 pub const PROFILES_REPUBLISH: &str = "profiles-republish";
 
-/// Profiles read per page when republishing.
+/// Profiles in one republish batch. Each takes four store calls, five hundred at most with
+/// the clean-up's, which leaves room under the thousand a free Worker may make per request.
 const PAGE: usize = 100;
 
 /// Longest bio, in characters.
@@ -51,6 +56,39 @@ pub struct Profile {
     /// Taken down by staff: never published, and the member cannot edit it. Not public.
     #[serde(skip)]
     pub removed: bool,
+}
+
+/// What one [`Profiles::republish_batch`] did.
+///
+/// **Stability: Experimental** · **Contexts: build | worker | native**
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Republished {
+    /// Profiles published by this batch.
+    pub published: usize,
+    /// Where the next batch starts; `None` when nothing is left.
+    pub next: Option<String>,
+}
+
+/// Where a republish has got to: the rows first, then the files left without one.
+enum Cursor<'a> {
+    /// Rows after this account id.
+    Rows(Option<&'a str>),
+    /// Files of handles after this one.
+    Files(&'a str),
+}
+
+impl<'a> Cursor<'a> {
+    fn parse(after: Option<&'a str>) -> Option<Self> {
+        let Some(after) = after else {
+            return Some(Self::Rows(None));
+        };
+        match after.split_once(':')? {
+            ("rows", id) => Some(Self::Rows(Some(id))),
+            ("files", handle) => Some(Self::Files(handle)),
+            _ => None,
+        }
+    }
 }
 
 /// Where profile rows live.
@@ -263,6 +301,12 @@ struct Edit {
     bio: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    after: Option<String>,
+}
+
 /// Plain text, trimmed, within the limit, with no control characters but newlines.
 fn clean_bio(raw: &str) -> Result<String, Problem> {
     let bio = raw.trim().replace("\r\n", "\n");
@@ -414,12 +458,17 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     }
 
     /// Takes the profile with this handle down: marks it removed and deletes its files.
-    /// Returns whether there was one. Safe to repeat.
+    /// Returns whether there was one. Files left at the handle without a profile are removed
+    /// all the same. Safe to repeat.
     ///
     /// # Errors
     /// When the store refuses.
     pub async fn take_down(&self, handle: &str) -> Result<bool, SiteError> {
         let Some((user, _)) = self.store.by_handle(handle).await? else {
+            // Only a handle as published names files to remove.
+            if valid_handle(handle).is_ok_and(|valid| valid == handle) {
+                self.settle(handle).await?;
+            }
             return Ok(false);
         };
         // Marked first, so a failure in between never leaves a profile that can be republished.
@@ -435,35 +484,107 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
     /// profiles were published. Safe to repeat, and a failure part-way leaves what was done in
     /// place, so run it again.
     ///
+    /// A Worker limits the store calls of one request, so a route uses
+    /// [`Self::republish_batch`] instead.
+    ///
     /// # Errors
     /// When the store refuses.
     pub async fn republish_all(&self) -> Result<usize, SiteError> {
         let mut count = 0;
-        let mut seen = HashSet::new();
         let mut after: Option<String> = None;
         loop {
-            let page = self.store.list(after.as_deref(), PAGE).await?;
-            let Some(last) = page.last() else {
-                break;
-            };
-            after = Some(last.0.clone());
-            // The list is only who to look at: each row is read again when its turn comes.
-            for (_, listed) in page {
-                if self.settle(&listed.handle).await?.is_some() {
-                    count += 1;
-                }
-                seen.insert(listed.handle);
+            let batch = self.republish_batch(after.as_deref()).await?;
+            count += batch.published;
+            if batch.next.is_none() {
+                return Ok(count);
             }
+            after = batch.next;
         }
+    }
+
+    /// One bounded step of [`Self::republish_all`]: pass `None` to start, then each answer's
+    /// [`Republished::next`] until there is none. Profiles are published first, a hundred to a
+    /// batch, then leftover files are removed. Safe to repeat: after a failure, pass the same
+    /// cursor again.
+    ///
+    /// ```no_run
+    /// # use spodeian_site::{SiteError, server::{ProfileStore, Profiles, PublishStore}};
+    /// async fn run<S: ProfileStore + 'static, P: PublishStore + 'static>(
+    ///     profiles: &Profiles<S, P>,
+    /// ) -> Result<(), SiteError> {
+    ///     let mut after = None;
+    ///     loop {
+    ///         after = profiles.republish_batch(after.as_deref()).await?.next;
+    ///         if after.is_none() {
+    ///             return Ok(());
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    /// When the store refuses, or `after` is not a cursor this returned.
+    pub async fn republish_batch(&self, after: Option<&str>) -> Result<Republished, SiteError> {
+        let cursor = Cursor::parse(after)
+            .ok_or_else(|| SiteError::Config("unknown republish cursor".into()))?;
+        let mut done = Republished::default();
+        let after = match cursor {
+            Cursor::Rows(after) => {
+                let page = self.store.list(after, PAGE).await?;
+                if let Some((last, _)) = page.last() {
+                    done.next = Some(format!("rows:{last}"));
+                    // The list is only who to look at: each row is read again in its turn.
+                    for (_, listed) in page {
+                        if self.settle(&listed.handle).await?.is_some() {
+                            done.published += 1;
+                        }
+                    }
+                    return Ok(done);
+                }
+                ""
+            }
+            Cursor::Files(after) => after,
+        };
         // Only the files themselves tell of one that outlived its row.
         let mut files = self.published.list("/u/").await?;
         files.extend(self.published.list("/data/u/").await?);
-        for handle in files.iter().filter_map(|key| Self::handle_of(key)) {
-            if seen.insert(handle.to_string()) {
+        let handles: BTreeSet<&str> = files
+            .iter()
+            .filter_map(|key| Self::handle_of(key))
+            .filter(|handle| *handle > after)
+            .collect();
+        let mut handles = handles.into_iter();
+        let mut last = after;
+        for handle in handles.by_ref().take(PAGE) {
+            if self.live(handle).await?.is_none() {
                 self.settle(handle).await?;
             }
+            last = handle;
         }
-        Ok(count)
+        done.next = handles.next().map(|_| format!("files:{last}"));
+        Ok(done)
+    }
+
+    /// The handler of [`PROFILES_REPUBLISH`].
+    async fn republish(&self, request: Request) -> Result<Response, Problem> {
+        if request.body().is_empty() {
+            let count = self.republish_all().await.map_err(storage)?;
+            return Ok(json(
+                StatusCode::OK,
+                &serde_json::json!({ "republished": count }),
+            ));
+        }
+        let unclear = || Problem::new(StatusCode::BAD_REQUEST, "The request is not understood.");
+        let batch: Batch = serde_json::from_slice(request.body()).map_err(|_| unclear())?;
+        let after = batch.after.as_deref();
+        if Cursor::parse(after).is_none() {
+            return Err(unclear());
+        }
+        let done = self.republish_batch(after).await.map_err(storage)?;
+        Ok(json(
+            StatusCode::OK,
+            &serde_json::json!({ "republished": done.published, "next": done.next }),
+        ))
     }
 
     async fn edit(&self, request: Request) -> Result<Response, Problem> {
@@ -490,7 +611,6 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
         };
         self.store.put(&me.user, &profile).await.map_err(storage)?;
         // If publishing fails the row is saved and the member's next edit heals it.
-        // shortcut: no bulk republish yet; add one when a template change must reach every page.
         self.settle(&profile.handle).await.map_err(storage)?;
         // The account was deleted, or the profile taken down, while this edit ran.
         if self.store.get(&me.user).await.map_err(storage)?.is_none() {
@@ -524,15 +644,9 @@ impl<S: ProfileStore + 'static, P: PublishStore + 'static> Profiles<S, P> {
             async move { this.edit(request).await }
         });
         let again = this.clone();
-        let router = router.on(PROFILES_REPUBLISH, move |_| {
+        let router = router.on(PROFILES_REPUBLISH, move |request| {
             let this = again.clone();
-            async move {
-                let count = this.republish_all().await.map_err(storage)?;
-                Ok(json(
-                    StatusCode::OK,
-                    &serde_json::json!({ "republished": count }),
-                ))
-            }
+            async move { this.republish(request).await }
         });
         (router, this)
     }
@@ -1490,5 +1604,94 @@ mod tests {
         let problem = storage(SiteError::backend("table users is locked"));
         assert_eq!(problem.status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(!problem.detail.contains("users"), "{}", problem.detail);
+    }
+
+    /// `members` published profiles, over stores that note every call.
+    fn crowd(members: usize) -> (Raced, Rc<Racy>) {
+        let store = Rc::new(Racy::default());
+        let profiles = Rc::new(Profiles::new(
+            store.clone(),
+            store.clone(),
+            "https://club.test",
+            "Club",
+            TEMPLATE,
+        ));
+        for n in 0..members {
+            let (user, handle) = (format!("id-{n:03}"), format!("m{n:03}"));
+            assert_eq!(block(write(&profiles, &user, &handle, "words")), 200);
+        }
+        (profiles, store)
+    }
+
+    #[test]
+    fn a_republish_goes_in_batches_and_resumes_after_a_failure() {
+        let (profiles, store) = crowd(PAGE + 1);
+        let first = block(profiles.republish_batch(None)).expect("first");
+        assert_eq!(first.published, PAGE);
+        assert_eq!(first.next.as_deref(), Some("rows:id-099"));
+
+        store.fail("put /u/m100");
+        assert!(block(profiles.republish_batch(first.next.as_deref())).is_err());
+        let second = block(profiles.republish_batch(first.next.as_deref())).expect("again");
+        assert_eq!(second.published, 1);
+        assert_eq!(second.next.as_deref(), Some("rows:id-100"));
+
+        // The files are cleaned up in batches too, orphans on either side of a boundary alike.
+        for handle in ["aaa", "zzz"] {
+            let key = format!("/u/{handle}");
+            block(store.files.put(
+                &key,
+                Published {
+                    body: Vec::new(),
+                    content_type: "text/html".into(),
+                },
+            ))
+            .expect("leftover");
+        }
+        let third = block(profiles.republish_batch(second.next.as_deref())).expect("third");
+        assert_eq!(third.published, 0);
+        assert_eq!(third.next.as_deref(), Some("files:m098"));
+        let last = block(profiles.republish_batch(third.next.as_deref())).expect("last");
+        assert_eq!(last, Republished::default());
+        assert_eq!(store.files.keys().len(), 2 * (PAGE + 1));
+    }
+
+    #[test]
+    fn the_republish_route_takes_a_cursor_or_does_everything() {
+        let (profiles, _) = raced();
+        let call = |body: &str| {
+            let request = Request::new(body.as_bytes().to_vec());
+            match block(profiles.republish(request)) {
+                Ok(response) => (
+                    response.status().as_u16(),
+                    String::from_utf8(response.into_body()).expect("utf8"),
+                ),
+                Err(problem) => (problem.status.as_u16(), String::new()),
+            }
+        };
+        assert_eq!(call(""), (200, r#"{"republished":2}"#.into()));
+        assert_eq!(
+            call(r#"{"after":null}"#),
+            (200, r#"{"next":"rows:id-bob","republished":2}"#.into())
+        );
+        assert_eq!(
+            call(r#"{"after":"rows:id-bob"}"#),
+            (200, r#"{"next":null,"republished":0}"#.into())
+        );
+        for refused in [r#"{"after":"nonsense"}"#, r#"{"later":1}"#, "x"] {
+            assert_eq!(call(refused).0, 400, "{refused}");
+        }
+        assert!(block(profiles.republish_batch(Some("elsewhere:1"))).is_err());
+    }
+
+    #[test]
+    fn a_take_down_removes_files_that_have_no_profile() {
+        let (profiles, store) = raced();
+        block(store.rows.delete("id-alice")).expect("delete");
+        assert!(!block(profiles.take_down("alice")).expect("take down"));
+        assert_eq!(store.files.keys(), BOB);
+        // Not a handle, so it names no file.
+        assert!(!block(profiles.take_down("../bob")).expect("refused"));
+        assert_eq!(store.files.keys(), BOB);
     }
 }

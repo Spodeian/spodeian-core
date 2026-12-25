@@ -694,7 +694,7 @@ pub use moderation::{
 pub use profiles::D1Profiles;
 #[cfg(feature = "accounts")]
 pub use profiles::{
-    MemoryProfiles, PROFILE_EDIT, PROFILES_REPUBLISH, Profile, ProfileStore, Profiles,
+    MemoryProfiles, PROFILE_EDIT, PROFILES_REPUBLISH, Profile, ProfileStore, Profiles, Republished,
 };
 #[cfg(target_arch = "wasm32")]
 pub use publish::R2Published;
