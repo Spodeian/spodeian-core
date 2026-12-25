@@ -1,3 +1,11 @@
+//! `cargo spodeian-audit`: runs the `spodeian-audit` checks over a repository.
+//!
+//! By default it audits `--root` (the current directory) with `--config`, or
+//! `<root>/spodeian-audit.toml`, or the built-in commercial defaults when neither exists.
+//! `--doc-truth <public|private|template>` checks the documentation instead and ignores the config.
+//! It exits with failure when there is an error-level finding or the audit cannot run.
+//! On `wasm32` it only prints the usage.
+
 #![forbid(unsafe_code)]
 // A command-line tool: what it prints is its output.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -11,6 +19,7 @@ use spodeian_audit::{
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+/// Prints the usage text.
 fn print_help() {
     println!(
         "cargo-spodeian-audit — Static Spodeian Ecosystem & Business Practice Auditor\n\
@@ -19,6 +28,7 @@ fn print_help() {
     );
 }
 
+/// Prints each finding to standard error with its severity, rule, path and message.
 #[cfg(not(target_arch = "wasm32"))]
 fn print_findings(findings: &[AuditFinding]) {
     for f in findings {

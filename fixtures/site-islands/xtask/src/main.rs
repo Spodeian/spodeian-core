@@ -12,6 +12,7 @@ use spodeian_site::build::pipeline::Error;
 use spodeian_site::build::xtask::{XtaskConfig, main_with};
 use spodeian_site::manifest::PageDef;
 
+/// Renders the whole `App` for the page's path, with Leptos's loader for the islands.
 fn render(page: &PageDef) -> Result<String, Error> {
     // Leptos's own island loader, which the page must carry (plan §6.2 rule 8).
     let options = LeptosOptions::builder().output_name("web").build();

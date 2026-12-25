@@ -1,3 +1,10 @@
+//! `doc-site`: builds the pages that join the rustdoc of `main` and `dev`, native and wasm32,
+//! into one site. `.github/workflows/docs.yml` runs its subcommands in this order:
+//!
+//! - `banner` writes the version switcher that rustdoc injects into every page.
+//! - `branch-index` writes one view's index page and `meta.json`.
+//! - `root-index` writes the landing page from the four `meta.json` files.
+
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,6 +16,8 @@ use std::process::{Command, ExitCode};
 
 use serde::{Deserialize, Serialize};
 
+/// A library crate as listed on an index page: its package name, lib target name (with `-` as `_`),
+/// version and description.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CrateEntry {
     name: String,
@@ -17,6 +26,8 @@ struct CrateEntry {
     description: String,
 }
 
+/// File names rustdoc gave the shared assets in `static.files/`; each carries a hash, so they are
+/// looked up rather than assumed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Assets {
     normalize_css: String,
@@ -32,6 +43,8 @@ struct Assets {
     rust_logo_svg: Option<String>,
 }
 
+/// What one branch and target build of the docs contains. `branch-index` writes it to `meta.json`,
+/// and `root-index` reads the four of them back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct BranchMeta {
     #[serde(rename = "ref")]
@@ -44,11 +57,13 @@ struct BranchMeta {
     assets: Assets,
 }
 
+/// The part of `cargo metadata` output this tool reads.
 #[derive(Debug, Deserialize)]
 struct CargoMetadata {
     packages: Vec<CargoPackage>,
 }
 
+/// One package in `cargo metadata` output.
 #[derive(Debug, Deserialize)]
 struct CargoPackage {
     name: String,
@@ -57,6 +72,7 @@ struct CargoPackage {
     targets: Vec<CargoTarget>,
 }
 
+/// One build target of a package; `kind` tells libraries from the rest.
 #[derive(Debug, Deserialize)]
 struct CargoTarget {
     name: String,
@@ -79,6 +95,7 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Dispatches the subcommand (`banner`, `branch-index` or `root-index`) with its flags.
 fn run(args: &[String]) -> Result<(), String> {
     let Some((cmd, rest)) = args.split_first() else {
         return Err("usage: doc-site <banner|branch-index|root-index> [options]".into());
@@ -92,6 +109,8 @@ fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Parses `--name value` pairs into a map keyed without the dashes. A repeated flag keeps its last
+/// value; a bare word or a flag with no value is an error.
 fn parse_flags(args: &[String]) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     let mut i = 0;
@@ -108,6 +127,7 @@ fn parse_flags(args: &[String]) -> Result<BTreeMap<String, String>, String> {
     Ok(map)
 }
 
+/// The value of flag `key`, or an error naming it.
 fn require_flag<'a>(flags: &'a BTreeMap<String, String>, key: &str) -> Result<&'a str, String> {
     flags
         .get(key)
@@ -115,6 +135,7 @@ fn require_flag<'a>(flags: &'a BTreeMap<String, String>, key: &str) -> Result<&'
         .ok_or_else(|| format!("missing required flag --{key}"))
 }
 
+/// Turns a base path into either an empty string (the site root) or `/path` with no trailing slash.
 fn normalize_base_path(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() || trimmed == "/" {
@@ -126,6 +147,7 @@ fn normalize_base_path(raw: &str) -> String {
     }
 }
 
+/// Escapes `&`, `<`, `>` and both quote characters, for text and attribute values.
 fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -141,6 +163,7 @@ fn escape_html(text: &str) -> String {
     out
 }
 
+/// Writes a file, creating its parent directories first.
 fn write_file(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -151,10 +174,13 @@ fn write_file(path: &Path, content: &str) -> Result<(), String> {
     fs::write(path, content).map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
 
+/// Reads a file as UTF-8, naming the path in the error.
 fn read_file(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))
 }
 
+/// Runs a program and returns its standard output. A non-zero exit is an error carrying its
+/// standard error.
 fn run_stdout(program: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(program)
         .args(args)
@@ -171,6 +197,8 @@ fn run_stdout(program: &str, args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|e| format!("non-UTF-8 output from {program}: {e}"))
 }
 
+/// The `<style>` block for the version switcher bar, which also moves rustdoc's sidebar and top bar
+/// below it.
 fn render_banner_header() -> &'static str {
     r#"<style>
 :root { --spodeian-bar-h: 2.25rem; }
@@ -206,6 +234,11 @@ body.rustdoc > rustdoc-topbar { top: var(--spodeian-bar-h); }
 "#
 }
 
+/// The version switcher bar, linking the four views under `base_path`. `active` is the `(ref,
+/// target)` being viewed, or `None` on the root page.
+///
+/// On a view page it adds a script that tries the same page in the chosen view and falls back to
+/// that view's index.
 fn render_banner_before(base_path: &str, active: Option<(&str, &str)>) -> String {
     let base = normalize_base_path(base_path);
     let mut out = String::new();
@@ -262,6 +295,8 @@ fn render_banner_before(base_path: &str, active: Option<(&str, &str)>) -> String
     out
 }
 
+/// `banner`: writes the header and before-content fragments that rustdoc injects into every page of
+/// one view.
 fn cmd_banner(flags: &BTreeMap<String, String>) -> Result<(), String> {
     let git_ref = require_flag(flags, "ref")?;
     let target = require_flag(flags, "target")?;
@@ -277,6 +312,8 @@ fn cmd_banner(flags: &BTreeMap<String, String>) -> Result<(), String> {
     Ok(())
 }
 
+/// The alphabetically first file in `static_dir` whose name starts with `prefix` and ends with
+/// `suffix`, if any.
 fn find_asset(static_dir: &Path, prefix: &str, suffix: &str) -> Result<Option<String>, String> {
     let mut matches = Vec::new();
     for entry in fs::read_dir(static_dir)
@@ -292,6 +329,7 @@ fn find_asset(static_dir: &Path, prefix: &str, suffix: &str) -> Result<Option<St
     Ok(matches.into_iter().next())
 }
 
+/// Like `find_asset`, but a missing asset is an error.
 fn require_asset(static_dir: &Path, prefix: &str, suffix: &str) -> Result<String, String> {
     find_asset(static_dir, prefix, suffix)?.ok_or_else(|| {
         format!(
@@ -301,6 +339,8 @@ fn require_asset(static_dir: &Path, prefix: &str, suffix: &str) -> Result<String
     })
 }
 
+/// Finds the assets in a rustdoc output directory. The two stylesheets and the storage and main
+/// scripts are required; the rest are optional.
 fn discover_assets(doc_dir: &Path) -> Result<Assets, String> {
     let static_dir = doc_dir.join("static.files");
     Ok(Assets {
@@ -318,6 +358,7 @@ fn discover_assets(doc_dir: &Path) -> Result<Assets, String> {
     })
 }
 
+/// The `version` set under `[workspace.package]`, read line by line.
 fn parse_workspace_version(cargo_toml: &str) -> Option<String> {
     let mut in_section = false;
     for raw_line in cargo_toml.lines() {
@@ -342,6 +383,9 @@ fn parse_workspace_version(cargo_toml: &str) -> Option<String> {
     None
 }
 
+/// The page head in rustdoc's own shape, from `<!DOCTYPE html>` to `</head>`, so rustdoc's styles
+/// and scripts work on the pages this tool writes. `root_prefix` leads from the page to the
+/// directory holding `static.files/`.
 fn render_rustdoc_head(
     title: &str,
     description: &str,
@@ -417,6 +461,7 @@ fn render_rustdoc_head(
     out
 }
 
+/// The index page for one branch and target, listing its crates.
 fn render_branch_index(meta: &BranchMeta, banner_header: &str, banner_before: &str) -> String {
     let target_label = if meta.target == "wasm" {
         "wasm32"
@@ -510,6 +555,10 @@ fn render_branch_index(meta: &BranchMeta, banner_header: &str, banner_before: &s
     out
 }
 
+/// `branch-index`: run at the repository root after `cargo doc`. Writes `meta.json` and
+/// `index.html` into the doc directory for the library crates that were documented.
+///
+/// The version is the latest git tag on `main`, otherwise the workspace version.
 fn cmd_branch_index(flags: &BTreeMap<String, String>) -> Result<(), String> {
     let git_ref = require_flag(flags, "ref")?;
     let target = require_flag(flags, "target")?;
@@ -586,6 +635,8 @@ fn cmd_branch_index(flags: &BTreeMap<String, String>) -> Result<(), String> {
     Ok(())
 }
 
+/// The content of a page rustdoc rendered from Markdown, without its title and surrounding
+/// document.
 fn extract_rustdoc_md_body(html: &str) -> String {
     let body_start = if let Some(h1_idx) = html.find("<h1 class=\"title\">") {
         html[h1_idx..]
@@ -607,6 +658,7 @@ fn extract_rustdoc_md_body(html: &str) -> String {
     rest[..body_end].trim().to_owned()
 }
 
+/// The version and commit shown on a branch card, or the commit alone when there is no version.
 fn badge(meta: &BranchMeta) -> String {
     if meta.version.is_empty() {
         meta.sha.clone()
@@ -615,6 +667,8 @@ fn badge(meta: &BranchMeta) -> String {
     }
 }
 
+/// A crate's native and wasm32 links for one branch in the root table, or a dash when it was built
+/// for neither.
 fn branch_cell(prefix: &str, native_c: Option<&CrateEntry>, wasm_c: Option<&CrateEntry>) -> String {
     let mut parts = Vec::new();
     if let Some(c) = native_c {
@@ -636,6 +690,8 @@ fn branch_cell(prefix: &str, native_c: Option<&CrateEntry>, wasm_c: Option<&Crat
     }
 }
 
+/// The root landing page: the overview, a card for each branch and a table of every crate in any of
+/// the four views.
 fn render_root_index(
     base_path: &str,
     main_native: &BranchMeta,
@@ -784,11 +840,14 @@ fn render_root_index(
     out
 }
 
+/// Reads a `meta.json` written by `branch-index`.
 fn load_meta(path: &Path) -> Result<BranchMeta, String> {
     let raw = read_file(path)?;
     serde_json::from_str(&raw).map_err(|e| format!("invalid {}: {e}", path.display()))
 }
 
+/// `root-index`: writes the site's `index.html` from the four views' metadata and the overview
+/// page, plus `.nojekyll` so GitHub Pages serves the files as they are.
 fn cmd_root_index(flags: &BTreeMap<String, String>) -> Result<(), String> {
     let site_dir = PathBuf::from(require_flag(flags, "site-dir")?);
     let base_path = require_flag(flags, "base-path")?;
