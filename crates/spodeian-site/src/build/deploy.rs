@@ -539,15 +539,11 @@ pub(crate) fn serve(project: &Project<'_>) -> Result<String, Error> {
     Ok("server stopped".into())
 }
 
-/// `xtask seed`: `fixtures/seed/<BINDING>.sql` into D1 and `<BINDING>.json` into KV, in local
-/// state for `--env dev` and in the preview bindings for `--env preview`.
 /// Calls the site's `profiles-republish` route with the Cloudflare Access service token from
 /// `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. The token goes to `curl` on its
-/// standard input, so it is in no command line, log or output.
+/// standard input, so it is in no command line, log or output. Posts one batch after another
+/// until every profile is done.
 pub(crate) fn republish(project: &Project<'_>, url: Option<&str>) -> Result<String, Error> {
-    use std::io::Write as _;
-    use std::process::Stdio;
-
     if project.env == Env::Dev {
         return Err(Error("republish is for preview or production".into()));
     }
@@ -576,19 +572,33 @@ pub(crate) fn republish(project: &Project<'_>, url: Option<&str>) -> Result<Stri
     );
     let target = format!("{base}{}", route.path);
     println!("$ POST {target}");
+    in_batches(
+        |body| post(&config, &target, body),
+        || std::thread::sleep(std::time::Duration::from_secs(60)),
+    )
+}
+
+/// One `POST` of `body` with `curl`, its headers read from `config`: the status and the answer.
+fn post(config: &str, target: &str, body: &str) -> Result<(u16, String), Error> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
     let mut child = Command::new("curl")
         .args([
             "--silent",
             "--show-error",
-            "--fail-with-body",
             "--max-time",
             "120",
             "-X",
             "POST",
-            "-K",
-            "-",
-            &target,
         ])
+        .args([
+            "--header",
+            "Content-Type: application/json",
+            "--data-raw",
+            body,
+        ])
+        .args(["--write-out", "\n%{http_code}", "-K", "-", target])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -600,17 +610,54 @@ pub(crate) fn republish(project: &Project<'_>, url: Option<&str>) -> Result<Stri
         .ok_or_else(|| Error("curl has no input".into()))?
         .write_all(config.as_bytes())?;
     let out = child.wait_with_output()?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    } else {
-        Err(Error(format!(
-            "republish failed: {}{}",
-            String::from_utf8_lossy(&out.stdout),
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let answer = stdout
+        .rsplit_once('\n')
+        .and_then(|(body, status)| Some((status.parse().ok()?, body.trim().to_string())));
+    match answer {
+        Some(answer) if out.status.success() => Ok(answer),
+        _ => Err(Error(format!(
+            "republish failed: {stdout}{}",
             String::from_utf8_lossy(&out.stderr)
-        )))
+        ))),
     }
 }
 
+/// Sends batches until the route names no `next` one, and returns the total as the route
+/// answers it. Calls `wait` when the route's rate limit refuses a batch.
+fn in_batches(
+    mut send: impl FnMut(&str) -> Result<(u16, String), Error>,
+    mut wait: impl FnMut(),
+) -> Result<String, Error> {
+    let (mut total, mut waits, mut after) = (0, 0, None::<String>);
+    loop {
+        let (status, answer) = send(&serde_json::json!({ "after": after }).to_string())?;
+        if status == 429 && waits < 3 {
+            waits += 1;
+            println!("too many requests; waiting a minute");
+            wait();
+            continue;
+        }
+        let failed = || Error(format!("republish failed with {status}: {answer}"));
+        if !(200..300).contains(&status) {
+            return Err(failed());
+        }
+        let reply: serde_json::Value = serde_json::from_str(&answer).map_err(|_| failed())?;
+        total += reply["republished"].as_u64().ok_or_else(failed)?;
+        let next = reply["next"].as_str().map(str::to_string);
+        if next.is_none() {
+            return Ok(serde_json::json!({ "republished": total }).to_string());
+        }
+        // A cursor that does not move would never end.
+        if next == after {
+            return Err(failed());
+        }
+        (after, waits) = (next, 0);
+    }
+}
+
+/// `xtask seed`: `fixtures/seed/<BINDING>.sql` into D1 and `<BINDING>.json` into KV, in local
+/// state for `--env dev` and in the preview bindings for `--env preview`.
 pub(crate) fn seed(project: &Project<'_>) -> Result<String, Error> {
     let root = project.root;
     let (shape, ..) = metadata(root)?;
@@ -800,6 +847,92 @@ pub(crate) fn doctor(project: &Project<'_>) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_batch_is_posted_with_its_headers_and_read_with_its_status() {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let target = format!("http://{}/", listener.local_addr().expect("address"));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = Vec::new();
+            let mut part = [0; 1024];
+            while !request.ends_with(b"{\"after\":null}") {
+                let read = stream.read(&mut part).expect("read");
+                assert!(read > 0, "the request ended early");
+                request.extend_from_slice(&part[..read]);
+            }
+            stream
+                .write_all(
+                    b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 4\r\n\
+                      Connection: close\r\n\r\nwait",
+                )
+                .expect("answer");
+            String::from_utf8(request).expect("utf8")
+        });
+        let answer = post("header = \"X-Staff: yes\"\n", &target, "{\"after\":null}");
+        assert_eq!(answer.expect("answered"), (429, "wait".to_string()));
+        let request = server.join().expect("server");
+        assert!(request.starts_with("POST / "), "{request}");
+        assert!(request.contains("X-Staff: yes"), "{request}");
+        // Nothing listens there any more.
+        assert!(post("", &target, "{}").is_err());
+    }
+
+    #[test]
+    fn batches_follow_the_cursor_and_wait_out_the_rate_limit() {
+        let mut answers = [
+            (200, r#"{"republished":100,"next":"rows:a"}"#),
+            (429, "Too many requests."),
+            (200, r#"{"republished":3,"next":null}"#),
+        ]
+        .into_iter();
+        let (mut sent, mut waits) = (Vec::new(), 0);
+        let total = in_batches(
+            |body| {
+                sent.push(body.to_string());
+                let (status, answer) = answers.next().expect("one more");
+                Ok((status, answer.to_string()))
+            },
+            || waits += 1,
+        );
+        assert_eq!(total.expect("done"), r#"{"republished":103}"#);
+        assert_eq!(waits, 1);
+        assert_eq!(
+            sent,
+            [
+                r#"{"after":null}"#,
+                r#"{"after":"rows:a"}"#,
+                r#"{"after":"rows:a"}"#
+            ]
+        );
+        // An answer without `next` is the whole job, as an older route gives it.
+        let old = in_batches(|_| Ok((200, r#"{"republished":7}"#.into())), || {});
+        assert_eq!(old.expect("done"), r#"{"republished":7}"#);
+    }
+
+    #[test]
+    fn batches_stop_on_a_refusal_and_on_a_cursor_that_does_not_move() {
+        for (status, answer) in [
+            (403, "Staff only."),
+            (429, "Too many requests."),
+            (200, "not json"),
+            (200, "{}"),
+            (200, r#"{"republished":1,"next":"rows:a"}"#),
+        ] {
+            let mut calls = 0;
+            let failed = in_batches(
+                |_| {
+                    calls += 1;
+                    Ok((status, answer.to_string()))
+                },
+                || {},
+            );
+            assert!(failed.is_err(), "{status} {answer}");
+            assert!(calls <= 4, "{status} {answer}: {calls}");
+        }
+    }
 
     #[test]
     fn the_worker_budget_reads_wranglers_size() {

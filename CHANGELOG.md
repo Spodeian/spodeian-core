@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added
+
+- `spodeian-site`: `Profiles::republish_batch` and `Republished` republish profiles a hundred at a
+  time, resuming from a cursor.
+
+### Fixed
+
+- `spodeian-site`: a site with many members can republish. The `profiles-republish` route does one
+  batch per request when given a body, and `xtask republish` posts them until none is left, waiting
+  out the route's rate limit. A request with no body still does everything at once.
+- `spodeian-site`: `Profiles::take_down` removes files left at a handle that has no profile.
+
 ### Changed
 - `spodeian-site`: `xtask ci` (alone, or with `--quick` / `--with "step name"`) now runs the repo's
   `tools/local-ci.sh`, where it has one. A repo's `tools/ci-steps.sh` must not call it. With the
