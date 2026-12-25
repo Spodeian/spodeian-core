@@ -3,7 +3,7 @@
 28e3dcbc403ad4a74d292318a34d3e3cd971d3d6 .github/pull_request_template.md
 afaec8d06209a3b2c31c3e3275d944752c396ad4 AGENTS.md
 43c994c2d3617f947bcb5adf1933e21dabe46bb5 CLAUDE.md
-162aca34cd073fbe10c42b2a4ff902e517f1d16a tools/coverage.sh
+7752731137eeb898bb26f15bca512e9730715a55 tools/coverage.sh
 071ee845af74c6d535f223336de6e018aebbc340 tools/deny-baseline.toml
 1300cca4b001826fbb64d9a5c32c18925b1fd692 tools/local-ci.sh
 cd0cc4ef66540c1095da0fa88b9b47544f754c85 tools/merge.sh

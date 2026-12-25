@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Changed
+- `tools/coverage.sh`: a change that only adds `const` to functions needs no new test, as the run
+  time is the same.
+
 ### Fixed
 - `spodeian-site`: with `pwa = true`, every page now registers the `sw.js` that `xtask` writes
   (not inside a Tauri window). A project's own registration can go.

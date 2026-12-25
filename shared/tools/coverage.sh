@@ -8,6 +8,7 @@
 #   bash tools/coverage.sh total <lcov>        no more than a point below repo.toml's coverage
 #   bash tools/coverage.sh clean <target>      removes a coverage build folder cargo cannot clean
 #
+# A hunk whose only change is adding "const" before "fn" needs no test: the run time is the same.
 # A line that can't sensibly be tested carries "// no-cover: reason". A changed critical file that
 # no test builds (wasm only, a feature off, build.rs) fails unless it says "// no-cover-file: reason"
 # or has nothing to run (no function, closure or macro call: re-exports, types, constants).
@@ -29,6 +30,26 @@ changed_lines() {
     # Test code is not judged, nor are lines with nothing to run, such as a lone attribute.
     git diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ "$1" -- '*.rs' |
       tr -d '\r' | awk '
+      # Prints what the hunk added, unless all it did was add "const" to functions.
+      function flush() {
+        if (consts(now) <= consts(was) || (was now) ~ /\/\/|\/\*|"/ || bare(was) != bare(now)) printf "%s", held
+        was = now = held = ""
+      }
+      function consts(s) { return gsub(/const[ \t]+(unsafe[ \t]+)?fn /, "", s) }
+      # Ignores layout, so a signature rustfmt wraps differently still matches. Layout can change
+      # what runs beside a comment or inside a string, so flush() judges hunks that hold either.
+      function bare(s) {
+        gsub(/[ \t]+/, " ", s)
+        gsub(/const (unsafe )?fn /, "\001&", s)
+        gsub(/\001const /, "", s)
+        gsub(/ /, "", s)
+        gsub(/,\)/, ")", s)
+        return s
+      }
+      !/^\+/ || /^\+\+\+ / {
+        if (/^-/ && !/^--- /) { was = was " " substr($0, 2); next }
+        flush()
+      }
       /^\+\+\+ / {
         file = substr($0, 7)
         test = file ~ /(^|\/)(tests|benches|examples)\// || file ~ /(^|\/|_)tests?\.rs$/
@@ -36,11 +57,13 @@ changed_lines() {
       }
       /^@@/ { split($3, at, ","); line = substr(at[1], 2) + 0; next }
       /^\+/ {
+        now = now " " substr($0, 2)
         if (!test && $0 !~ /\/\/ no-cover: ./ &&
             $0 !~ /^\+[ \t]*($|\/\/|(pub(\([a-z]+\))? )?(use|mod) )/ &&
-            $0 !~ /^\+[ \t]*#!?\[[A-Za-z0-9_:]+([ \t]*\(.*\)|[ \t]*=[ \t]*"[^"]*")?\][ \t\r]*$/) print file " " line
+            $0 !~ /^\+[ \t]*#!?\[[A-Za-z0-9_:]+([ \t]*\(.*\)|[ \t]*=[ \t]*"[^"]*")?\][ \t\r]*$/) held = held file " " line "\n"
         line++
-      }'
+      }
+      END { flush() }'
 }
 
 case ${1:-} in
