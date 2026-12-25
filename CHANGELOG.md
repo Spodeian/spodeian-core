@@ -14,7 +14,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 - `spodeian-site`: a site with many members can republish. The `profiles-republish` route does one
   batch per request when given a body, and `xtask republish` posts them until none is left, waiting
-  out the route's rate limit. A request with no body still does everything at once.
+  a minute and trying again (three times per batch) after the route's rate limit, a server error or
+  a dropped connection. A request with no body still does everything at once.
 - `spodeian-site`: `Profiles::take_down` removes files left at a handle that has no profile.
 
 ### Changed
